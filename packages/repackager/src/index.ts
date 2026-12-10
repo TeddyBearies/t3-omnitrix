@@ -304,10 +304,11 @@ export function repackMacAppFromDists(params: {
     throw new Error(`Official T3 Code app not found at ${upstreamAppPath}`);
   }
 
-  // Create side-by-side copy if target does not exist yet (official app is NEVER modified)
+  // Create side-by-side copy if target does not exist yet (official app is NEVER modified).
+  // Use `ditto` on macOS to preserve all Electron.framework symlinks cleanly for codesign.
   fs.mkdirSync(path.dirname(targetAppPath), { recursive: true });
   if (!fs.existsSync(targetAppPath)) {
-    fs.cpSync(upstreamAppPath, targetAppPath, { recursive: true });
+    runExec("ditto", [upstreamAppPath, targetAppPath]);
   } else {
     // Refresh base app.asar from upstream reference before patching
     const upAsar = path.join(upstreamAppPath, "Contents", "Resources", "app.asar");
@@ -319,7 +320,7 @@ export function repackMacAppFromDists(params: {
     const dstUnpacked = path.join(targetAppPath, "Contents", "Resources", "app.asar.unpacked");
     if (fs.existsSync(upUnpacked) && path.resolve(upUnpacked) !== path.resolve(dstUnpacked)) {
       fs.rmSync(dstUnpacked, { recursive: true, force: true });
-      fs.cpSync(upUnpacked, dstUnpacked, { recursive: true });
+      runExec("ditto", [upUnpacked, dstUnpacked]);
     }
   }
 
@@ -393,7 +394,7 @@ export function repackMacAppFromDists(params: {
   }
 
   // Ad-hoc sign side-by-side bundle on macOS so Gatekeeper/Electron launches cleanly
-  runExec("codesign", ["--force", "--deep", "--sign", "-", targetAppPath], { check: false });
+  runExec("codesign", ["--force", "--deep", "--sign", "-", targetAppPath], { check: true });
 
   return { appPath: targetAppPath, asarIntegrity };
 }
