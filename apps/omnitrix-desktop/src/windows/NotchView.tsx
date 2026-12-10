@@ -5,6 +5,7 @@ import {
   getNotchGeometry,
   openChatWindow,
   openHubWindow,
+  setNotchBounds,
   setNotchIgnoreCursor,
   type NotchGeometry,
 } from "../lib/tauri";
@@ -25,6 +26,20 @@ export function NotchView() {
   }, []);
 
   const isMacNotch = geom ? geom.platform === "darwin" && geom.hasHardwareNotch : true;
+
+  // Dynamically resize & re-center the native notch window so transparent regions
+  // never intercept clicks on macOS menu bar items or app windows underneath.
+  useEffect(() => {
+    if (mode === "compact") {
+      void setNotchBounds(isMacNotch ? 286 : 172, isMacNotch ? 36 : 44);
+    } else if (mode === "peek") {
+      void setNotchBounds(454, 60);
+    } else if (mode === "drop") {
+      void setNotchBounds(410, 140);
+    } else {
+      void setNotchBounds(474, 340);
+    }
+  }, [mode, isMacNotch]);
   const hasDecision = live.waiting.some((t) => (t.pendingRequestCount ?? 0) > 0);
   const heroThread = live.waiting[0] ?? live.running[0] ?? null;
 

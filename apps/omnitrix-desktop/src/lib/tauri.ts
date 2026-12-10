@@ -89,6 +89,11 @@ export async function setNotchIgnoreCursor(ignore: boolean): Promise<void> {
   await invokeTauri("set_notch_ignore_cursor", { ignore });
 }
 
+export async function setNotchBounds(width: number, height: number): Promise<void> {
+  if (!isTauri()) return;
+  await invokeTauri("set_notch_bounds", { width, height });
+}
+
 export async function openChatWindow(mode: "chat" | "new" | "settings" = "chat", threadId?: string) {
   if (!isTauri()) return;
   await invokeTauri("open_chat_window", { mode, threadId: threadId ?? null });

@@ -113,6 +113,27 @@ fn set_notch_ignore_cursor(app: AppHandle, ignore: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn set_notch_bounds(
+    app: AppHandle,
+    state: State<AppState>,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    if let Some(notch) = app.get_webview_window("notch") {
+        let geom = state.notch_geometry.lock().unwrap().clone();
+        let x = ((geom.screen_width - width) / 2.0).max(0.0);
+        let y = if geom.platform == "win32" { 6.0 } else { 0.0 };
+        notch
+            .set_size(tauri::Size::Logical(tauri::LogicalSize::new(width, height)))
+            .map_err(|e| e.to_string())?;
+        notch
+            .set_position(tauri::Position::Logical(tauri::LogicalPosition::new(x, y)))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn open_chat_window(app: AppHandle, mode: Option<String>, thread_id: Option<String>) {
     if let Some(chat) = app.get_webview_window("chat") {
         let _ = chat.show();
@@ -252,6 +273,7 @@ pub fn run() {
             get_token,
             set_token,
             set_notch_ignore_cursor,
+            set_notch_bounds,
             open_chat_window,
             hide_chat_window,
             set_chat_pin,
