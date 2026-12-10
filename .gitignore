@@ -1,0 +1,13 @@
+node_modules/
+dist/
+build/
+.turbo/
+.vite/
+*.tsbuildinfo
+apps/omnitrix-desktop/src-tauri/target/
+apps/jetray-raycast/dist/
+.DS_Store
+Thumbs.db
+*.log
+.env
+.env.local

@@ -1,0 +1,22 @@
+{
+  "name": "t3-omnitrix",
+  "private": true,
+  "version": "0.1.0",
+  "description": "T3 Omnitrix — Cross-platform T3 Code Super-Suite: Dynamic Notch / Windows 11 Pill, Floating Live-Chat, Modular Mod Repackager & Jetray Raycast Extension",
+  "packageManager": "pnpm@12.6.0",
+  "scripts": {
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "build:repackager": "pnpm --filter @t3-omnitrix/repackager build",
+    "dev:desktop": "pnpm --filter @t3-omnitrix/desktop dev",
+    "build:desktop": "pnpm --filter @t3-omnitrix/desktop build",
+    "dev:jetray": "pnpm --filter jetray dev",
+    "build:jetray": "pnpm --filter jetray build"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
+  }
+}

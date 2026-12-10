@@ -1,0 +1,45 @@
+name: Release T3 Omnitrix
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  build-desktop:
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            args: "--target aarch64-apple-darwin"
+          - platform: windows-latest
+            args: ""
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - run: pnpm install
+      - run: pnpm build
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: apps/omnitrix-desktop
+          tagName: v__VERSION__
+          releaseName: "T3 Omnitrix v__VERSION__"
+          releaseBody: "Cross-platform T3 Omnitrix Desktop (macOS .dmg + Windows .exe) & Jetray Raycast Companion."
+          releaseDraft: true
+          args: ${{ matrix.args }}

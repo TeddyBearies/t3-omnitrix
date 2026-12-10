@@ -1,0 +1,21 @@
+{
+  "name": "@t3-omnitrix/repackager",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "omnitrix-repack": "./dist/omnitrix-repack.mjs"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && esbuild src/cli.ts --bundle --platform=node --format=esm --target=node20 --banner:js=\"#!/usr/bin/env node\" --outfile=dist/omnitrix-repack.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@t3-omnitrix/config": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0"
+  }
+}

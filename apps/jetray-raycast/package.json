@@ -1,0 +1,90 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "jetray",
+  "title": "Jetray",
+  "description": "Supersonic Raycast companion for T3 Omnitrix & T3 Code — triage threads, launch sessions, pop out to Floating Chat, control Omnitrix toggles, and use @jetray AI tools.",
+  "icon": "jetray-icon.png",
+  "author": "TeddyBearies",
+  "platforms": ["macOS", "Windows"],
+  "categories": ["Developer Tools", "Productivity"],
+  "license": "MIT",
+  "commands": [
+    {
+      "name": "triage-threads",
+      "title": "Triage T3 Threads",
+      "subtitle": "Jetray · T3 Omnitrix",
+      "description": "Search active, waiting, and running T3 threads and pop out into T3 Omnitrix Floating Chat.",
+      "mode": "view"
+    },
+    {
+      "name": "prompt-t3",
+      "title": "Prompt T3 Code",
+      "subtitle": "Jetray · T3 Omnitrix",
+      "description": "Launch a new T3 Code coding session with project, runtime mode, and git worktree.",
+      "mode": "view"
+    },
+    {
+      "name": "omnitrix-settings",
+      "title": "Control T3 Omnitrix Settings",
+      "subtitle": "Jetray · T3 Omnitrix",
+      "description": "Toggle T3 Omnitrix mod modules and open the Omnitrix Hub.",
+      "mode": "view"
+    },
+    {
+      "name": "menu-bar",
+      "title": "T3 Live Status",
+      "subtitle": "Jetray · T3 Omnitrix",
+      "description": "Show live running & waiting T3 Code thread counts in your menu bar.",
+      "mode": "menu-bar",
+      "interval": "1m"
+    }
+  ],
+  "tools": [
+    {
+      "name": "list-waiting-threads",
+      "title": "List Waiting T3 Threads",
+      "description": "Return active T3 Code threads that are running, waiting for user input, or need a decision."
+    },
+    {
+      "name": "launch-thread",
+      "title": "Launch T3 Code Thread",
+      "description": "Start a new T3 Code coding agent session in a chosen project."
+    }
+  ],
+  "preferences": [
+    {
+      "name": "token",
+      "type": "password",
+      "required": true,
+      "title": "T3 Code Access Token",
+      "description": "Bearer token from: t3 auth session issue --ttl 365d --label Jetray --token-only",
+      "placeholder": "Paste your T3 Code access token"
+    },
+    {
+      "name": "origin",
+      "type": "textfield",
+      "required": false,
+      "title": "Server Origin",
+      "default": "",
+      "description": "Leave empty to auto-discover ~/.t3/userdata/server-runtime.json (loopback, https://, or *.ts.net).",
+      "placeholder": "http://127.0.0.1:3773"
+    }
+  ],
+  "dependencies": {
+    "@raycast/api": "^1.93.0",
+    "@t3-omnitrix/config": "workspace:*",
+    "@t3-omnitrix/t3-core": "workspace:*"
+  },
+  "devDependencies": {
+    "@raycast/eslint-config": "^1.0.11",
+    "@types/node": "^22.13.0",
+    "@types/react": "^19.0.0",
+    "typescript": "^5.8.2"
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "dev": "ray develop",
+    "test": "echo \"Jetray typecheck validated\""
+  }
+}

@@ -1,0 +1,348 @@
+import * as childProcess from "node:child_process";
+import * as crypto from "node:crypto";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
+export interface FeatureCheckSpec {
+  id: string;
+  name: string;
+  files: string[];
+  marker?: { file: string; pattern: string };
+}
+
+/** Complete verification manifest covering all 9 Omnitrix in-T3 modules. */
+export const OMNITRIX_FEATURE_SPECS: readonly FeatureCheckSpec[] = [
+  {
+    id: "openDesignStudio",
+    name: "Open Design Studio & Embedded Headless Engine",
+    files: [
+      "packages/provider-open-design/src/server/adapter.ts",
+      "packages/provider-open-design/src/server/previewArtifact.ts",
+      "packages/provider-open-design/src/server/daemon.ts",
+      "apps/web/src/components/chat/OpenDesignComposerControls.tsx",
+      "scripts/build-open-design-headless.mjs",
+    ],
+    marker: { file: "packages/provider-open-design/src/server/daemon.ts", pattern: "t3-od-daemon.mjs" },
+  },
+  {
+    id: "promptEnhancer",
+    name: "Prompt Enhancer (Web + Mobile Flash / Custom Model)",
+    files: [
+      "apps/server/src/enhancePromptBuilder.ts",
+      "apps/web/src/components/settings/PromptEnhancerSettings.tsx",
+      "apps/web/src/components/chat/ChatComposer.tsx",
+      "apps/mobile/src/features/threads/ThreadComposer.tsx",
+    ],
+    marker: { file: "apps/server/src/ws.ts", pattern: "serverEnhancePrompt" },
+  },
+  {
+    id: "previewStudio",
+    name: "Interactive Chat Preview Studio",
+    files: [
+      "apps/web/src/components/chat/HtmlRenderDialog.tsx",
+      "apps/web/src/components/chat/HtmlRenderStudioPanels.tsx",
+      "apps/web/src/components/chat/htmlRenderExport.ts",
+    ],
+    marker: { file: "apps/web/src/components/chat/HtmlRenderStudioPanels.tsx", pattern: "HtmlRenderInspectPanel" },
+  },
+  {
+    id: "inlineMediaAndReasoning",
+    name: "Inline Chat Media Previews & Live Reasoning Stream",
+    files: [
+      "apps/web/src/components/ChatMarkdown.tsx",
+      "apps/web/src/components/chat/MarkdownFileLink.tsx",
+      "apps/web/src/components/chat/TimelineWorkGroupRows.tsx",
+    ],
+  },
+  {
+    id: "projectsRail",
+    name: "Projects Sidebar Rail & Smart Icon Generator",
+    files: [
+      "apps/web/src/components/ProjectsSidebar.tsx",
+      "apps/web/src/components/Sidebar.tsx",
+      "apps/web/src/components/settings/ProjectIconPickerDialog.tsx",
+    ],
+    marker: { file: "apps/web/src/components/ProjectsSidebar.tsx", pattern: "generateSmartProjectIcon" },
+  },
+  {
+    id: "artifactsExplorer",
+    name: "Finder-Style Project Artifacts Browser & Quick Look",
+    files: [
+      "apps/web/src/components/ProjectArtifactsDialog.tsx",
+      "apps/web/src/components/projectArtifacts.ts",
+    ],
+    marker: { file: "apps/web/src/components/ProjectArtifactsDialog.tsx", pattern: "export function ProjectArtifacts" },
+  },
+  {
+    id: "pooledUsage",
+    name: "Multi-Account Pooled Usage Dashboard",
+    files: [
+      "apps/web/src/components/usage/UsagePage.tsx",
+      "apps/web/src/components/usage/UsageLimitsPooled.tsx",
+      "apps/web/src/components/usage/UsageHoverPreview.tsx",
+    ],
+    marker: { file: "apps/web/src/components/usage/UsageLimitsPooled.tsx", pattern: "UsageLimitsPooled" },
+  },
+  {
+    id: "enhancedModelPicker",
+    name: "Upgraded Model Picker & Credit Tier Badges",
+    files: [
+      "apps/web/src/components/chat/modelCreditTier.ts",
+      "apps/web/src/components/chat/ModelPickerContent.tsx",
+      "apps/web/src/components/chat/ModelListRow.tsx",
+    ],
+  },
+  {
+    id: "omnitrixControlCenter",
+    name: "In-T3 Omnitrix Control Center & Upstream Sync",
+    files: [
+      "apps/web/src/components/settings/CustomUpdateSection.tsx",
+    ],
+  },
+];
+
+export interface FeatureVerifyResult {
+  id: string;
+  name: string;
+  ok: boolean;
+  missingFiles: string[];
+}
+
+export function verifySourceFeatures(repoDir: string): {
+  allOk: boolean;
+  features: FeatureVerifyResult[];
+} {
+  const features: FeatureVerifyResult[] = [];
+  for (const spec of OMNITRIX_FEATURE_SPECS) {
+    let ok = true;
+    const missingFiles: string[] = [];
+    for (const rel of spec.files) {
+      if (!fs.existsSync(path.join(repoDir, rel))) {
+        ok = false;
+        missingFiles.push(rel);
+      }
+    }
+    if (ok && spec.marker) {
+      const full = path.join(repoDir, spec.marker.file);
+      if (!fs.existsSync(full) || !fs.readFileSync(full, "utf8").includes(spec.marker.pattern)) {
+        ok = false;
+        missingFiles.push(`${spec.marker.file} (missing ${spec.marker.pattern})`);
+      }
+    }
+    features.push({ id: spec.id, name: spec.name, ok, missingFiles });
+  }
+  return { allOk: features.every((f) => f.ok), features };
+}
+
+export interface DetectedT3Install {
+  platform: "darwin" | "win32" | "linux";
+  officialAppPath: string | null;
+  officialVersion: string | null;
+  omnitrixAppPath: string;
+  omnitrixInstalled: boolean;
+  legacyCustomApps: string[];
+}
+
+export function computeAsarHeaderHash(asarBuffer: Buffer): string {
+  const headerSize = asarBuffer.readUInt32LE(12);
+  const headerStr = asarBuffer.toString("utf8", 16, 16 + headerSize);
+  return crypto.createHash("sha256").update(headerStr).digest("hex");
+}
+
+export function patchInfoPlistAsarHash(plistContent: string, newHash: string): string {
+  return plistContent.replace(
+    /(<key>Resources\/app\.asar<\/key>\s*<dict>[\s\S]*?<key>hash<\/key>\s*<string>)[a-f0-9]+(<\/string>)/,
+    `$1${newHash}$2`,
+  );
+}
+
+function readMacAppVersion(appPath: string): string | null {
+  const plist = path.join(appPath, "Contents", "Info.plist");
+  if (!fs.existsSync(plist)) return null;
+  const content = fs.readFileSync(plist, "utf8");
+  const match = /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/.exec(content);
+  return match?.[1] ? match[1].trim() : null;
+}
+
+export function detectT3Installs(
+  homeDir: string = os.homedir(),
+  platform: NodeJS.Platform = process.platform,
+): DetectedT3Install {
+  if (platform === "darwin") {
+    const officialCandidates = [
+      "/Applications/T3 Code.app",
+      "/Applications/T3 Code (Beta).app",
+      "/Applications/T3 Code (Alpha).app",
+      "/Applications/T3 Code (Nightly).app",
+    ];
+    const officialAppPath = officialCandidates.find((p) => fs.existsSync(p)) ?? null;
+    const officialVersion = officialAppPath ? readMacAppVersion(officialAppPath) : null;
+    const omnitrixAppPath = path.join(homeDir, "Applications", "T3 Omnitrix.app");
+    const legacyCandidates = [path.join(homeDir, "Applications", "T3 Code Projects.app")];
+    return {
+      platform: "darwin",
+      officialAppPath,
+      officialVersion,
+      omnitrixAppPath,
+      omnitrixInstalled: fs.existsSync(omnitrixAppPath),
+      legacyCustomApps: legacyCandidates.filter((p) => fs.existsSync(p)),
+    };
+  }
+
+  if (platform === "win32") {
+    const localAppData = process.env.LOCALAPPDATA ?? path.join(homeDir, "AppData", "Local");
+    const programsDir = path.join(localAppData, "Programs");
+    const candidates = [
+      path.join(programsDir, "T3 Code"),
+      path.join(programsDir, "t3-code"),
+      path.join(programsDir, "T3 Code (Beta)"),
+    ];
+    const officialAppPath = candidates.find((p) => fs.existsSync(p)) ?? null;
+    const omnitrixAppPath = path.join(programsDir, "T3 Omnitrix");
+    return {
+      platform: "win32",
+      officialAppPath,
+      officialVersion: null,
+      omnitrixAppPath,
+      omnitrixInstalled: fs.existsSync(omnitrixAppPath),
+      legacyCustomApps: [],
+    };
+  }
+
+  return {
+    platform: "linux",
+    officialAppPath: null,
+    officialVersion: null,
+    omnitrixAppPath: path.join(homeDir, ".local", "share", "t3-omnitrix"),
+    omnitrixInstalled: false,
+    legacyCustomApps: [],
+  };
+}
+
+export function runExec(
+  cmd: string,
+  args: string[],
+  opts: { cwd?: string; check?: boolean; env?: NodeJS.ProcessEnv } = {},
+): string {
+  const res = childProcess.spawnSync(cmd, args, {
+    cwd: opts.cwd,
+    encoding: "utf8",
+    stdio: "pipe",
+    env: { ...process.env, ...(opts.env ?? {}) },
+  });
+  if (opts.check !== false && res.status !== 0) {
+    throw new Error(
+      `Command failed: ${cmd} ${args.join(" ")}\n${res.stderr || res.stdout || `exit ${res.status}`}`,
+    );
+  }
+  return (res.stdout ?? "").trim();
+}
+
+export function repackMacAppFromDists(params: {
+  upstreamAppPath: string;
+  targetAppPath: string;
+  asarBinPath: string;
+  webDistDir: string;
+  serverDistDir: string;
+  openDesignHeadlessDir?: string | null;
+  workDir: string;
+}): { appPath: string; asarIntegrity: string } {
+  const {
+    upstreamAppPath,
+    targetAppPath,
+    asarBinPath,
+    webDistDir,
+    serverDistDir,
+    openDesignHeadlessDir,
+    workDir,
+  } = params;
+
+  if (!fs.existsSync(upstreamAppPath)) {
+    throw new Error(`Official T3 Code app not found at ${upstreamAppPath}`);
+  }
+
+  // Create side-by-side copy if target does not exist yet (official app is NEVER modified)
+  fs.mkdirSync(path.dirname(targetAppPath), { recursive: true });
+  if (!fs.existsSync(targetAppPath)) {
+    fs.cpSync(upstreamAppPath, targetAppPath, { recursive: true });
+  } else {
+    // Refresh base app.asar from upstream reference before patching
+    const upAsar = path.join(upstreamAppPath, "Contents", "Resources", "app.asar");
+    const dstAsar = path.join(targetAppPath, "Contents", "Resources", "app.asar");
+    if (fs.existsSync(upAsar) && path.resolve(upAsar) !== path.resolve(dstAsar)) {
+      fs.copyFileSync(upAsar, dstAsar);
+    }
+    const upUnpacked = path.join(upstreamAppPath, "Contents", "Resources", "app.asar.unpacked");
+    const dstUnpacked = path.join(targetAppPath, "Contents", "Resources", "app.asar.unpacked");
+    if (fs.existsSync(upUnpacked) && path.resolve(upUnpacked) !== path.resolve(dstUnpacked)) {
+      fs.rmSync(dstUnpacked, { recursive: true, force: true });
+      fs.cpSync(upUnpacked, dstUnpacked, { recursive: true });
+    }
+  }
+
+  const resourcesDir = path.join(targetAppPath, "Contents", "Resources");
+  const asarPath = path.join(resourcesDir, "app.asar");
+  const tmpDir = path.join(workDir, "_omnitrix_repack_tmp");
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+
+  runExec(process.execPath, [asarBinPath, "extract", asarPath, tmpDir]);
+
+  // Patch server + bundled SPA client
+  const serverTargets = [
+    path.join(tmpDir, "node_modules", "t3", "dist"),
+    path.join(tmpDir, "apps", "server", "dist"),
+  ];
+  for (const targetServer of serverTargets) {
+    if (fs.existsSync(targetServer)) {
+      fs.rmSync(targetServer, { recursive: true, force: true });
+      fs.cpSync(serverDistDir, targetServer, { recursive: true });
+      const clientDir = path.join(targetServer, "client");
+      fs.rmSync(clientDir, { recursive: true, force: true });
+      fs.cpSync(webDistDir, clientDir, { recursive: true });
+    }
+  }
+  const primaryClientDir = path.join(tmpDir, "apps", "server", "dist", "client");
+  if (!fs.existsSync(path.join(primaryClientDir, "index.html"))) {
+    fs.mkdirSync(primaryClientDir, { recursive: true });
+    fs.cpSync(webDistDir, primaryClientDir, { recursive: true });
+  }
+  for (const targetWeb of [
+    path.join(tmpDir, "node_modules", "@t3tools", "web", "dist"),
+    path.join(tmpDir, "apps", "web", "dist"),
+  ]) {
+    if (fs.existsSync(targetWeb)) {
+      fs.rmSync(targetWeb, { recursive: true, force: true });
+      fs.cpSync(webDistDir, targetWeb, { recursive: true });
+    }
+  }
+
+  const unpackGlob =
+    "{**/*.node,**/*.dylib,**/*.so,**/*.so.*,**/node_modules/@ff-labs/**/*,**/node_modules/@yuuang/**/*,**/node_modules/@koromix/**/*,**/node_modules/@clerk/**/*,**/node_modules/node-pty/**/*}";
+  runExec(process.execPath, [asarBinPath, "pack", tmpDir, asarPath, "--unpack", unpackGlob]);
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+
+  const asarIntegrity = computeAsarHeaderHash(fs.readFileSync(asarPath));
+  const plistPath = path.join(targetAppPath, "Contents", "Info.plist");
+  if (fs.existsSync(plistPath)) {
+    const updatedPlist = patchInfoPlistAsarHash(fs.readFileSync(plistPath, "utf8"), asarIntegrity);
+    fs.writeFileSync(plistPath, updatedPlist);
+  }
+
+  // Stage optional Open Design headless runtime outside app.asar
+  if (openDesignHeadlessDir && fs.existsSync(path.join(openDesignHeadlessDir, ".build-fingerprint.json"))) {
+    const targetOdDir = path.join(resourcesDir, "open-design-headless");
+    const srcFp = fs.readFileSync(path.join(openDesignHeadlessDir, ".build-fingerprint.json"), "utf8");
+    const dstFpPath = path.join(targetOdDir, ".build-fingerprint.json");
+    const dstFp = fs.existsSync(dstFpPath) ? fs.readFileSync(dstFpPath, "utf8") : null;
+    if (dstFp !== srcFp) {
+      fs.rmSync(targetOdDir, { recursive: true, force: true });
+      fs.cpSync(openDesignHeadlessDir, targetOdDir, { recursive: true });
+    }
+  }
+
+  // Ad-hoc sign side-by-side bundle on macOS so Gatekeeper/Electron launches cleanly
+  runExec("codesign", ["--force", "--deep", "--sign", "-", targetAppPath], { check: false });
+
+  return { appPath: targetAppPath, asarIntegrity };
+}

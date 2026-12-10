@@ -1,0 +1,631 @@
+export type OmnitrixPresetId = "full" | "essentials" | "vanilla" | "custom";
+
+export type ServerModuleId =
+  | "openDesignStudio"
+  | "promptEnhancer"
+  | "previewStudio"
+  | "inlineMediaAndReasoning"
+  | "projectsRail"
+  | "artifactsExplorer"
+  | "pooledUsage"
+  | "enhancedModelPicker"
+  | "omnitrixControlCenter";
+
+export type DeviceModuleId =
+  | "notchHud"
+  | "floatingChat"
+  | "trayCommandDeck"
+  | "jetrayRaycast";
+
+export type OmnitrixModuleId = ServerModuleId | DeviceModuleId;
+
+export interface OmnitrixServerModules {
+  openDesignStudio: {
+    enabled: boolean;
+    autoStartHeadlessDaemon: boolean;
+  };
+  promptEnhancer: {
+    enabled: boolean;
+  };
+  previewStudio: {
+    enabled: boolean;
+    autoApplyLiveCode: boolean;
+  };
+  inlineMediaAndReasoning: {
+    enabled: boolean;
+  };
+  projectsRail: {
+    enabled: boolean;
+    collapsibleIconRail: boolean;
+    smartIconGenerator: boolean;
+  };
+  artifactsExplorer: {
+    enabled: boolean;
+  };
+  pooledUsage: {
+    enabled: boolean;
+  };
+  enhancedModelPicker: {
+    enabled: boolean;
+    showCreditTiers: boolean;
+  };
+  omnitrixControlCenter: {
+    enabled: boolean;
+  };
+}
+
+export interface OmnitrixServerConfig {
+  schemaVersion: 1;
+  preset: OmnitrixPresetId;
+  modules: OmnitrixServerModules;
+  updatedAt: string;
+}
+
+export type NotchDisplayTarget = "notch-or-primary" | "cursor-display" | "primary";
+
+export interface RemoteServerEntry {
+  id: string;
+  label: string;
+  origin: string;
+  /** Stored securely in OS Keychain / Credential Manager under this key. */
+  credentialKey: string;
+}
+
+export interface OmnitrixDeviceConfig {
+  schemaVersion: 1;
+  modules: {
+    notchHud: {
+      enabled: boolean;
+      displayTarget: NotchDisplayTarget;
+      hoverDwellMs: number;
+      hideInScreenShare: boolean;
+      hideInFullscreenGames: boolean;
+      soundCues: boolean;
+      showIdleWhisperBarOnWindows: boolean;
+    };
+    floatingChat: {
+      enabled: boolean;
+      hotkey: string;
+      pinOnTop: boolean;
+      autoAttachClipboardScreenshot: boolean;
+      compactSidebar: boolean;
+    };
+    trayCommandDeck: {
+      enabled: boolean;
+      showMenuBarCount: boolean;
+      launchAtLogin: boolean;
+    };
+    jetrayRaycast: {
+      enabled: boolean;
+      protocolScheme: "t3omnitrix";
+    };
+  };
+  repackager: {
+    mode: "fast-mod-pack" | "dev-source";
+    customSourceRepoPath: string | null;
+    autoCheckUpstream: boolean;
+    githubReleaseRepo: string;
+  };
+  servers: {
+    localOriginOverride: string | null;
+    extraServers: RemoteServerEntry[];
+  };
+  updatedAt: string;
+}
+
+export interface OmnitrixRuntimeInfo {
+  version: string;
+  pid: number;
+  platform: "darwin" | "win32" | "linux";
+  notchSupported: boolean;
+  ipcPort: number;
+  ipcNonce: string;
+  raycastInstalled: boolean;
+  startedAt: string;
+}
+
+export interface OmnitrixModuleDescriptor {
+  id: OmnitrixModuleId;
+  scope: "server" | "device";
+  category: "workspace" | "ai-studio" | "overlay" | "integrations";
+  name: string;
+  tagline: string;
+  description: string;
+  canDisable: boolean;
+  accent: "emerald" | "indigo" | "amber" | "coral";
+}
+
+export const OMNITRIX_MODULE_CATALOG: readonly OmnitrixModuleDescriptor[] = [
+  {
+    id: "notchHud",
+    scope: "device",
+    category: "overlay",
+    name: "Dynamic Notch & Top-Bezel Pill",
+    tagline: "Live agent telemetry hugging your MacBook notch or Windows 11 top edge",
+    description:
+      "Concave liquid-obsidian notch HUD on MacBook Pro and focus-free Mica pill on Windows 11 with live 3-bar waveform, event peeks, inline 1/2/3 decisions, quick reply, and file drop zone.",
+    canDisable: true,
+    accent: "emerald",
+  },
+  {
+    id: "floatingChat",
+    scope: "device",
+    category: "overlay",
+    name: "Floating Live-Chat & Quick Launcher",
+    tagline: "Continue chatting or spin up threads from anywhere via global hotkey",
+    description:
+      "Resizable glass window with live streaming Markdown, Shiki code blocks, Linear tool timeline, queue/steer/interrupt, and single-ribbon preset + worktree launcher.",
+    canDisable: true,
+    accent: "emerald",
+  },
+  {
+    id: "trayCommandDeck",
+    scope: "device",
+    category: "overlay",
+    name: "Menu Bar & System Tray Deck",
+    tagline: "Grouped triage inbox across local and Tailscale T3 Code servers",
+    description:
+      "Always-accessible Needs You & Running Now triage, Projects, Scheduled Tasks (1-click Run Now), and offline Launch T3 Code.",
+    canDisable: true,
+    accent: "indigo",
+  },
+  {
+    id: "jetrayRaycast",
+    scope: "device",
+    category: "integrations",
+    name: "Jetray — Raycast Extension",
+    tagline: "Optional supersonic Raycast extension & @jetray AI tools (macOS & Windows)",
+    description:
+      "Search & triage threads, prompt T3, control Omnitrix & T3 Settings from Raycast, and pop out directly into the Floating Chat Window.",
+    canDisable: true,
+    accent: "coral",
+  },
+  {
+    id: "openDesignStudio",
+    scope: "server",
+    category: "ai-studio",
+    name: "Open Design Studio & Headless Engine",
+    tagline: "Native design workbench, design systems, live previews & GUI-free daemon",
+    description:
+      "Master-detail Studio Workbench, side-by-side compare, pin annotations, deck mode, Design System Browser + Remix, and embedded headless engine. Disabling keeps historical threads readable.",
+    canDisable: true,
+    accent: "indigo",
+  },
+  {
+    id: "promptEnhancer",
+    scope: "server",
+    category: "ai-studio",
+    name: "Prompt Enhancer (Flash / Custom Model)",
+    tagline: "Chat-context-aware prompt upgrading in desktop & mobile composers",
+    description:
+      "One-click prompt enhancement with configurable model, creativity, style, and custom instructions across Web and Mobile chatboxes.",
+    canDisable: true,
+    accent: "amber",
+  },
+  {
+    id: "previewStudio",
+    scope: "server",
+    category: "ai-studio",
+    name: "Interactive Chat Preview Studio",
+    tagline: "Code, Split, Inspect, Element Picker & SVG/PNG Export inside chat",
+    description:
+      "Full interactive preview workbench with draggable viewport width, orientation toggle, live code auto-apply, and Quick Iterate.",
+    canDisable: true,
+    accent: "indigo",
+  },
+  {
+    id: "inlineMediaAndReasoning",
+    scope: "server",
+    category: "workspace",
+    name: "Inline Media Previews & Live Reasoning",
+    tagline: "Rich inline media rendering and live collapsible reasoning traces",
+    description:
+      "Enhances chat Markdown with inline media previews and surfaces real-time reasoning progress inside work-group rows.",
+    canDisable: true,
+    accent: "emerald",
+  },
+  {
+    id: "projectsRail",
+    scope: "server",
+    category: "workspace",
+    name: "Projects Sidebar Rail & Smart Icons",
+    tagline: "Draggable resizable sidebar, icon-only rail mode & smart icon generator",
+    description:
+      "Upgrades T3 Code's sidebar with pixel-synced drag resize, compact icon-only rail collapse, clean expanded project tree, and automatic smart project icons.",
+    canDisable: true,
+    accent: "emerald",
+  },
+  {
+    id: "artifactsExplorer",
+    scope: "server",
+    category: "workspace",
+    name: "Finder-Style Project Artifacts Browser",
+    tagline: "Hierarchical folder tree, sorting, grid/list views & split Quick Look",
+    description:
+      "Browse project artifacts with Finder-grade filtering, Markdown/text/media split previews, and instant keyboard navigation.",
+    canDisable: true,
+    accent: "emerald",
+  },
+  {
+    id: "pooledUsage",
+    scope: "server",
+    category: "workspace",
+    name: "Multi-Account Pooled Usage Dashboard",
+    tagline: "Unified quota & limit visibility across pooled provider accounts",
+    description:
+      "Aggregates multi-account usage limits with hover breakdowns and clear remaining-capacity indicators.",
+    canDisable: true,
+    accent: "amber",
+  },
+  {
+    id: "enhancedModelPicker",
+    scope: "server",
+    category: "workspace",
+    name: "Upgraded Model Picker",
+    tagline: "Credit tier badges, engine icons & 1-click live model refresh",
+    description:
+      "Cleaner model rows with credit tier badges, provider icons, collapsed effort variants, and live catalog refresh.",
+    canDisable: true,
+    accent: "indigo",
+  },
+  {
+    id: "omnitrixControlCenter",
+    scope: "server",
+    category: "workspace",
+    name: "In-T3 Omnitrix Control Center",
+    tagline: "Manage every Omnitrix module, helper & T3 upstream sync inside Settings",
+    description:
+      "Always available under T3 Code → Settings → Omnitrix so you can toggle any feature or restore vanilla T3 Code at any time.",
+    canDisable: false,
+    accent: "emerald",
+  },
+];
+
+export function createDefaultServerConfig(
+  preset: OmnitrixPresetId = "full",
+): OmnitrixServerConfig {
+  const modEnabled = preset !== "vanilla";
+  const powerEnabled = preset === "full";
+  return {
+    schemaVersion: 1,
+    preset,
+    modules: {
+      openDesignStudio: {
+        enabled: powerEnabled,
+        autoStartHeadlessDaemon: powerEnabled,
+      },
+      promptEnhancer: { enabled: modEnabled },
+      previewStudio: { enabled: modEnabled, autoApplyLiveCode: false },
+      inlineMediaAndReasoning: { enabled: modEnabled },
+      projectsRail: {
+        enabled: modEnabled,
+        collapsibleIconRail: modEnabled,
+        smartIconGenerator: modEnabled,
+      },
+      artifactsExplorer: { enabled: modEnabled },
+      pooledUsage: { enabled: powerEnabled },
+      enhancedModelPicker: { enabled: modEnabled, showCreditTiers: modEnabled },
+      omnitrixControlCenter: { enabled: true },
+    },
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function createDefaultDeviceConfig(
+  platform: "darwin" | "win32" | "linux" = "darwin",
+): OmnitrixDeviceConfig {
+  return {
+    schemaVersion: 1,
+    modules: {
+      notchHud: {
+        enabled: true,
+        displayTarget: "notch-or-primary",
+        hoverDwellMs: 180,
+        hideInScreenShare: true,
+        hideInFullscreenGames: true,
+        soundCues: true,
+        showIdleWhisperBarOnWindows: true,
+      },
+      floatingChat: {
+        enabled: true,
+        hotkey: platform === "darwin" ? "Alt+Space" : "Alt+Space",
+        pinOnTop: false,
+        autoAttachClipboardScreenshot: true,
+        compactSidebar: false,
+      },
+      trayCommandDeck: {
+        enabled: true,
+        showMenuBarCount: true,
+        launchAtLogin: false,
+      },
+      jetrayRaycast: {
+        enabled: false,
+        protocolScheme: "t3omnitrix",
+      },
+    },
+    repackager: {
+      mode: "fast-mod-pack",
+      customSourceRepoPath: null,
+      autoCheckUpstream: true,
+      githubReleaseRepo: "TeddyBearies/t3-omnitrix",
+    },
+    servers: {
+      localOriginOverride: null,
+      extraServers: [],
+    },
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function asObj(v: unknown): Record<string, unknown> {
+  return v && typeof v === "object" && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : {};
+}
+
+function asBool(v: unknown, fallback: boolean): boolean {
+  return typeof v === "boolean" ? v : fallback;
+}
+
+function asNum(v: unknown, fallback: number, min: number, max: number): number {
+  return typeof v === "number" && Number.isFinite(v)
+    ? Math.min(max, Math.max(min, v))
+    : fallback;
+}
+
+export function normalizeServerConfig(raw: unknown): OmnitrixServerConfig {
+  const def = createDefaultServerConfig("full");
+  const obj = asObj(raw);
+  const m = asObj(obj.modules);
+
+  const od = asObj(m.openDesignStudio);
+  const pe = asObj(m.promptEnhancer);
+  const ps = asObj(m.previewStudio);
+  const im = asObj(m.inlineMediaAndReasoning);
+  const pr = asObj(m.projectsRail);
+  const ae = asObj(m.artifactsExplorer);
+  const pu = asObj(m.pooledUsage);
+  const mp = asObj(m.enhancedModelPicker);
+
+  const presetRaw = obj.preset;
+  const preset: OmnitrixPresetId =
+    presetRaw === "full" ||
+    presetRaw === "essentials" ||
+    presetRaw === "vanilla" ||
+    presetRaw === "custom"
+      ? presetRaw
+      : def.preset;
+
+  return {
+    schemaVersion: 1,
+    preset,
+    modules: {
+      openDesignStudio: {
+        enabled: asBool(od.enabled, def.modules.openDesignStudio.enabled),
+        autoStartHeadlessDaemon: asBool(
+          od.autoStartHeadlessDaemon,
+          def.modules.openDesignStudio.autoStartHeadlessDaemon,
+        ),
+      },
+      promptEnhancer: {
+        enabled: asBool(pe.enabled, def.modules.promptEnhancer.enabled),
+      },
+      previewStudio: {
+        enabled: asBool(ps.enabled, def.modules.previewStudio.enabled),
+        autoApplyLiveCode: asBool(
+          ps.autoApplyLiveCode,
+          def.modules.previewStudio.autoApplyLiveCode,
+        ),
+      },
+      inlineMediaAndReasoning: {
+        enabled: asBool(im.enabled, def.modules.inlineMediaAndReasoning.enabled),
+      },
+      projectsRail: {
+        enabled: asBool(pr.enabled, def.modules.projectsRail.enabled),
+        collapsibleIconRail: asBool(
+          pr.collapsibleIconRail,
+          def.modules.projectsRail.collapsibleIconRail,
+        ),
+        smartIconGenerator: asBool(
+          pr.smartIconGenerator,
+          def.modules.projectsRail.smartIconGenerator,
+        ),
+      },
+      artifactsExplorer: {
+        enabled: asBool(ae.enabled, def.modules.artifactsExplorer.enabled),
+      },
+      pooledUsage: {
+        enabled: asBool(pu.enabled, def.modules.pooledUsage.enabled),
+      },
+      enhancedModelPicker: {
+        enabled: asBool(mp.enabled, def.modules.enhancedModelPicker.enabled),
+        showCreditTiers: asBool(
+          mp.showCreditTiers,
+          def.modules.enhancedModelPicker.showCreditTiers,
+        ),
+      },
+      omnitrixControlCenter: {
+        // Control center is always enabled so users can always recover/manage toggles
+        enabled: true,
+      },
+    },
+    updatedAt:
+      typeof obj.updatedAt === "string" && obj.updatedAt.length > 0
+        ? obj.updatedAt
+        : def.updatedAt,
+  };
+}
+
+export function normalizeDeviceConfig(
+  raw: unknown,
+  platform: "darwin" | "win32" | "linux" = "darwin",
+): OmnitrixDeviceConfig {
+  const def = createDefaultDeviceConfig(platform);
+  const obj = asObj(raw);
+  const m = asObj(obj.modules);
+  const nh = asObj(m.notchHud);
+  const fc = asObj(m.floatingChat);
+  const tc = asObj(m.trayCommandDeck);
+  const jr = asObj(m.jetrayRaycast);
+  const rp = asObj(obj.repackager);
+  const sv = asObj(obj.servers);
+
+  const displayTarget: NotchDisplayTarget =
+    nh.displayTarget === "notch-or-primary" ||
+    nh.displayTarget === "cursor-display" ||
+    nh.displayTarget === "primary"
+      ? nh.displayTarget
+      : def.modules.notchHud.displayTarget;
+
+  const extraServers: RemoteServerEntry[] = Array.isArray(sv.extraServers)
+    ? sv.extraServers
+        .map((entry) => asObj(entry))
+        .filter(
+          (e) =>
+            typeof e.id === "string" &&
+            typeof e.origin === "string" &&
+            typeof e.credentialKey === "string",
+        )
+        .map((e) => ({
+          id: String(e.id),
+          label: typeof e.label === "string" ? e.label : String(e.origin),
+          origin: String(e.origin).replace(/\/$/, ""),
+          credentialKey: String(e.credentialKey),
+        }))
+    : [];
+
+  return {
+    schemaVersion: 1,
+    modules: {
+      notchHud: {
+        enabled: asBool(nh.enabled, def.modules.notchHud.enabled),
+        displayTarget,
+        hoverDwellMs: asNum(nh.hoverDwellMs, def.modules.notchHud.hoverDwellMs, 0, 1000),
+        hideInScreenShare: asBool(
+          nh.hideInScreenShare,
+          def.modules.notchHud.hideInScreenShare,
+        ),
+        hideInFullscreenGames: asBool(
+          nh.hideInFullscreenGames,
+          def.modules.notchHud.hideInFullscreenGames,
+        ),
+        soundCues: asBool(nh.soundCues, def.modules.notchHud.soundCues),
+        showIdleWhisperBarOnWindows: asBool(
+          nh.showIdleWhisperBarOnWindows,
+          def.modules.notchHud.showIdleWhisperBarOnWindows,
+        ),
+      },
+      floatingChat: {
+        enabled: asBool(fc.enabled, def.modules.floatingChat.enabled),
+        hotkey:
+          typeof fc.hotkey === "string" && fc.hotkey.trim().length > 0
+            ? fc.hotkey.trim()
+            : def.modules.floatingChat.hotkey,
+        pinOnTop: asBool(fc.pinOnTop, def.modules.floatingChat.pinOnTop),
+        autoAttachClipboardScreenshot: asBool(
+          fc.autoAttachClipboardScreenshot,
+          def.modules.floatingChat.autoAttachClipboardScreenshot,
+        ),
+        compactSidebar: asBool(
+          fc.compactSidebar,
+          def.modules.floatingChat.compactSidebar,
+        ),
+      },
+      trayCommandDeck: {
+        enabled: asBool(tc.enabled, def.modules.trayCommandDeck.enabled),
+        showMenuBarCount: asBool(
+          tc.showMenuBarCount,
+          def.modules.trayCommandDeck.showMenuBarCount,
+        ),
+        launchAtLogin: asBool(
+          tc.launchAtLogin,
+          def.modules.trayCommandDeck.launchAtLogin,
+        ),
+      },
+      jetrayRaycast: {
+        enabled: asBool(jr.enabled, def.modules.jetrayRaycast.enabled),
+        protocolScheme: "t3omnitrix",
+      },
+    },
+    repackager: {
+      mode: rp.mode === "dev-source" ? "dev-source" : "fast-mod-pack",
+      customSourceRepoPath:
+        typeof rp.customSourceRepoPath === "string" && rp.customSourceRepoPath.trim()
+          ? rp.customSourceRepoPath.trim()
+          : null,
+      autoCheckUpstream: asBool(rp.autoCheckUpstream, true),
+      githubReleaseRepo:
+        typeof rp.githubReleaseRepo === "string" && rp.githubReleaseRepo.trim()
+          ? rp.githubReleaseRepo.trim()
+          : def.repackager.githubReleaseRepo,
+    },
+    servers: {
+      localOriginOverride:
+        typeof sv.localOriginOverride === "string" && sv.localOriginOverride.trim()
+          ? sv.localOriginOverride.trim().replace(/\/$/, "")
+          : null,
+      extraServers,
+    },
+    updatedAt:
+      typeof obj.updatedAt === "string" && obj.updatedAt.length > 0
+        ? obj.updatedAt
+        : def.updatedAt,
+  };
+}
+
+export type PartialServerConfigPatch = {
+  preset?: OmnitrixPresetId;
+  modules?: {
+    [K in keyof OmnitrixServerModules]?: Partial<OmnitrixServerModules[K]>;
+  };
+};
+
+export function applyServerConfigPatch(
+  current: OmnitrixServerConfig,
+  patch: PartialServerConfigPatch,
+): OmnitrixServerConfig {
+  if (patch.preset && patch.preset !== "custom" && !patch.modules) {
+    return createDefaultServerConfig(patch.preset);
+  }
+  const mergedModules: OmnitrixServerModules = {
+    openDesignStudio: {
+      ...current.modules.openDesignStudio,
+      ...(patch.modules?.openDesignStudio ?? {}),
+    },
+    promptEnhancer: {
+      ...current.modules.promptEnhancer,
+      ...(patch.modules?.promptEnhancer ?? {}),
+    },
+    previewStudio: {
+      ...current.modules.previewStudio,
+      ...(patch.modules?.previewStudio ?? {}),
+    },
+    inlineMediaAndReasoning: {
+      ...current.modules.inlineMediaAndReasoning,
+      ...(patch.modules?.inlineMediaAndReasoning ?? {}),
+    },
+    projectsRail: {
+      ...current.modules.projectsRail,
+      ...(patch.modules?.projectsRail ?? {}),
+    },
+    artifactsExplorer: {
+      ...current.modules.artifactsExplorer,
+      ...(patch.modules?.artifactsExplorer ?? {}),
+    },
+    pooledUsage: {
+      ...current.modules.pooledUsage,
+      ...(patch.modules?.pooledUsage ?? {}),
+    },
+    enhancedModelPicker: {
+      ...current.modules.enhancedModelPicker,
+      ...(patch.modules?.enhancedModelPicker ?? {}),
+    },
+    omnitrixControlCenter: { enabled: true },
+  };
+  return {
+    schemaVersion: 1,
+    preset: patch.preset ?? "custom",
+    modules: mergedModules,
+    updatedAt: new Date().toISOString(),
+  };
+}

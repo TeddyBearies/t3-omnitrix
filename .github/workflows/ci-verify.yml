@@ -1,0 +1,45 @@
+name: CI Verify
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  ts-workspace:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install
+      - run: pnpm build
+      - run: pnpm typecheck
+      - run: pnpm test
+
+  tauri-check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: pnpm install
+      - run: pnpm --filter @t3-omnitrix/config build
+      - run: pnpm --filter @t3-omnitrix/t3-core build
+      - run: pnpm --filter @t3-omnitrix/desktop build
+      - run: cargo check --manifest-path apps/omnitrix-desktop/src-tauri/Cargo.toml
