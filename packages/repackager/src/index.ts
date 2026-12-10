@@ -11,8 +11,46 @@ export interface FeatureCheckSpec {
   marker?: { file: string; pattern: string };
 }
 
-/** Complete verification manifest covering all 9 Omnitrix in-T3 modules. */
+/** Complete verification manifest covering all 12 built-in Omnitrix modules. */
 export const OMNITRIX_FEATURE_SPECS: readonly FeatureCheckSpec[] = [
+  {
+    id: "flyingWatch",
+    name: "Flying Omnitrix Watch (Draggable In-T3 Dial)",
+    files: [
+      "apps/web/src/components/omnitrix/OmnitrixFlyingWatch.tsx",
+      "apps/web/src/routes/_chat.tsx",
+    ],
+    marker: {
+      file: "apps/web/src/components/omnitrix/OmnitrixFlyingWatch.tsx",
+      pattern: "OmnitrixFlyingWatch",
+    },
+  },
+  {
+    id: "notchHud",
+    name: "Native Electron Dynamic Notch HUD / Top-Bezel Pill",
+    files: [
+      "apps/desktop/src/omnitrix/OmnitrixOverlayManager.ts",
+      "apps/desktop/src/omnitrix/overlayHtml.ts",
+      "apps/desktop/src/omnitrix-overlay-preload.ts",
+      "apps/web/src/components/omnitrix/OmnitrixDesktopBridge.tsx",
+    ],
+    marker: {
+      file: "apps/desktop/src/omnitrix/OmnitrixOverlayManager.ts",
+      pattern: "startOmnitrixOverlayManager",
+    },
+  },
+  {
+    id: "quickChat",
+    name: "Native Floating Quick-Chat Overlay (Alt+Space)",
+    files: [
+      "apps/desktop/src/omnitrix/OmnitrixOverlayManager.ts",
+      "apps/desktop/src/omnitrix/overlayHtml.ts",
+    ],
+    marker: {
+      file: "apps/desktop/src/omnitrix/overlayHtml.ts",
+      pattern: "buildQuickChatOverlayHtml",
+    },
+  },
   {
     id: "openDesignStudio",
     name: "Open Design Studio & Embedded Headless Engine",
@@ -95,8 +133,10 @@ export const OMNITRIX_FEATURE_SPECS: readonly FeatureCheckSpec[] = [
   },
   {
     id: "omnitrixControlCenter",
-    name: "In-T3 Omnitrix Control Center & Upstream Sync",
+    name: "Dedicated T3 Settings → Omnitrix Control Center & Upstream Sync",
     files: [
+      "apps/web/src/routes/_chat.settings.omnitrix.tsx",
+      "apps/web/src/components/settings/OmnitrixSettingsPanel.tsx",
       "apps/web/src/components/settings/CustomUpdateSection.tsx",
     ],
   },
@@ -245,6 +285,7 @@ export function repackMacAppFromDists(params: {
   asarBinPath: string;
   webDistDir: string;
   serverDistDir: string;
+  desktopDistDir?: string | null;
   openDesignHeadlessDir?: string | null;
   workDir: string;
 }): { appPath: string; asarIntegrity: string } {
@@ -254,6 +295,7 @@ export function repackMacAppFromDists(params: {
     asarBinPath,
     webDistDir,
     serverDistDir,
+    desktopDistDir,
     openDesignHeadlessDir,
     workDir,
   } = params;
@@ -314,6 +356,15 @@ export function repackMacAppFromDists(params: {
     if (fs.existsSync(targetWeb)) {
       fs.rmSync(targetWeb, { recursive: true, force: true });
       fs.cpSync(webDistDir, targetWeb, { recursive: true });
+    }
+  }
+
+  // Patch Electron main + preload + Omnitrix native overlays (Notch HUD & Floating Quick Chat)
+  if (desktopDistDir && fs.existsSync(path.join(desktopDistDir, "main.cjs"))) {
+    const targetDesktopDist = path.join(tmpDir, "apps", "desktop", "dist-electron");
+    if (fs.existsSync(targetDesktopDist)) {
+      fs.rmSync(targetDesktopDist, { recursive: true, force: true });
+      fs.cpSync(desktopDistDir, targetDesktopDist, { recursive: true });
     }
   }
 

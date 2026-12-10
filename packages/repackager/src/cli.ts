@@ -88,14 +88,15 @@ function main() {
       const failed = verify.features.filter((f) => !f.ok).map((f) => f.name);
       throw new Error(`Feature integrity check failed: ${failed.join(", ")}`);
     }
-    runExec("pnpm", ["--filter", "@t3tools/web", "run", "build"], { cwd: sourceRepo });
-    runExec(path.join(sourceRepo, "node_modules", ".bin", "vp"), ["pack"], {
-      cwd: path.join(sourceRepo, "apps", "server"),
-    });
+    runExec(
+      path.join(sourceRepo, "node_modules", ".bin", "vp"),
+      ["run", "@t3tools/desktop#build:bundle"],
+      { cwd: sourceRepo },
+    );
 
     if (installs.platform !== "darwin") {
       throw new Error(
-        "On Windows, use the pre-built T3 Omnitrix Windows release artifact from GitHub Releases or run `pnpm dist:desktop:win` in source mode.",
+        "On Windows, run `pnpm dist:desktop:win` in source mode or apply the repacked app.asar to %LOCALAPPDATA%\\Programs\\T3 Omnitrix\\resources\\app.asar.",
       );
     }
     if (!installs.officialAppPath) {
@@ -104,12 +105,14 @@ function main() {
     const workDir = path.join(os.homedir(), ".t3", "omnitrix-repacker");
     fs.mkdirSync(workDir, { recursive: true });
     const odHeadlessDir = path.join(sourceRepo, ".open-design-headless");
+    const desktopDistDir = path.join(sourceRepo, "apps", "desktop", "dist-electron");
     const repacked = repackMacAppFromDists({
       upstreamAppPath: installs.officialAppPath,
       targetAppPath: installs.omnitrixAppPath,
       asarBinPath: findAsarBin(sourceRepo),
       webDistDir: path.join(sourceRepo, "apps", "web", "dist"),
       serverDistDir: path.join(sourceRepo, "apps", "server", "dist"),
+      desktopDistDir: fs.existsSync(desktopDistDir) ? desktopDistDir : null,
       openDesignHeadlessDir: fs.existsSync(odHeadlessDir) ? odHeadlessDir : null,
       workDir,
     });

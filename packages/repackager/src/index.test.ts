@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 import { computeAsarHeaderHash, OMNITRIX_FEATURE_SPECS, patchInfoPlistAsarHash } from "./index.js";
 
 describe("repackager", () => {
-  it("verifies all 9 Omnitrix modules are registered in the integrity manifest", () => {
+  it("verifies all 12 Omnitrix modules are registered in the integrity manifest", () => {
     const ids = OMNITRIX_FEATURE_SPECS.map((f) => f.id);
     expect(ids).toEqual([
+      "flyingWatch",
+      "notchHud",
+      "quickChat",
       "openDesignStudio",
       "promptEnhancer",
       "previewStudio",
