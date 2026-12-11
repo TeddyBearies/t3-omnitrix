@@ -2,35 +2,33 @@
   <defs>
     <linearGradient id="bg" x1="20" y1="16" x2="236" y2="240" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#141917"/>
-      <stop offset="100%" stop-color="#060807"/>
+      <stop offset="100%" stop-color="#050807"/>
     </linearGradient>
     <radialGradient id="glow" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#10B981" stop-opacity="0.32"/>
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.34"/>
       <stop offset="68%" stop-color="#10B981" stop-opacity="0.05"/>
       <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="chassis" x1="44" y1="36" x2="212" y2="220" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#4B5651"/>
-      <stop offset="50%" stop-color="#1D2421"/>
-      <stop offset="100%" stop-color="#313B36"/>
+    <linearGradient id="arc" x1="48" y1="44" x2="208" y2="212" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F1F5F3"/>
+      <stop offset="50%" stop-color="#9BA7A1"/>
+      <stop offset="100%" stop-color="#D7E0DC"/>
     </linearGradient>
-    <linearGradient id="prism" x1="84" y1="68" x2="172" y2="188" gradientUnits="userSpaceOnUse">
+    <linearGradient id="core" x1="88" y1="58" x2="168" y2="198" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#6EE7B7"/>
-      <stop offset="52%" stop-color="#10B981"/>
-      <stop offset="100%" stop-color="#047857"/>
+      <stop offset="50%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#059669"/>
     </linearGradient>
   </defs>
   <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bg)" stroke="#232B27" stroke-width="2"/>
   <circle cx="128" cy="128" r="102" fill="url(#glow)"/>
-  <!-- Subtle silicon circuit traces -->
-  <path d="M128 24V44M128 212V232M24 128H44M212 128H232M54 54L68 68M188 188L202 202M202 54L188 68M68 188L54 202" stroke="#2D3833" stroke-width="2.5" stroke-linecap="round"/>
-  <!-- Chamfered octagonal tech chassis -->
-  <polygon points="94,44 162,44 212,94 212,162 162,212 94,212 44,162 44,94" fill="#090D0B" stroke="url(#chassis)" stroke-width="6" stroke-linejoin="round"/>
-  <polygon points="100,58 156,58 198,100 198,156 156,198 100,198 58,156 58,100" stroke="#10B981" stroke-opacity="0.3" stroke-width="1.5" stroke-linejoin="round"/>
-  <!-- Original interlocking split-prism optical core -->
-  <path d="M84 82H172L144 114H112L84 82Z" fill="url(#prism)"/>
-  <path d="M112 142H144L172 174H84L112 142Z" fill="url(#prism)"/>
-  <path d="M114 120H142L128 136L114 120Z" fill="#A7F3D0"/>
-  <path d="M84 102L104 128L84 154V102Z" fill="#1F2924" stroke="#34D399" stroke-opacity="0.35" stroke-width="1.5"/>
-  <path d="M172 102L152 128L172 154V102Z" fill="#1F2924" stroke="#34D399" stroke-opacity="0.35" stroke-width="1.5"/>
+  <!-- Subtle dark tech trace lines -->
+  <path d="M128 24V40M128 216V232M24 128H40M216 128H232" stroke="#28332E" stroke-width="2.5" stroke-linecap="round"/>
+  <!-- Crisp open left & right satin-titanium Omnitrix bracket arcs -->
+  <path d="M96 42A92 92 0 0 0 96 214" stroke="url(#arc)" stroke-width="11" stroke-linecap="round"/>
+  <path d="M160 42A92 92 0 0 1 160 214" stroke="url(#arc)" stroke-width="11" stroke-linecap="round"/>
+  <!-- Unique tech-faceted vertical emerald hourglass core -->
+  <path d="M84 72A68 68 0 0 1 172 72L141 124H115L84 72Z" fill="url(#core)"/>
+  <path d="M115 132H141L172 184A68 68 0 0 1 84 184L115 132Z" fill="url(#core)"/>
+  <path d="M104 68A62 62 0 0 1 152 68L135 120H121L104 68Z" fill="#A7F3D0" fill-opacity="0.22"/>
 </svg>
