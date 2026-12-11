@@ -57,8 +57,8 @@
       "type": "password",
       "required": true,
       "title": "T3 Code Access Token",
-      "description": "Bearer token from: t3 auth session issue --ttl 365d --label Jetray --token-only",
-      "placeholder": "Paste your T3 Code access token"
+      "description": "Open T3 Omnitrix → Settings → Omnitrix → Jetray and click 'Copy Access Token' (or run: t3 auth session issue --ttl 365d --label Jetray --token-only).",
+      "placeholder": "Settings → Omnitrix → Jetray → Copy Access Token"
     },
     {
       "name": "origin",
