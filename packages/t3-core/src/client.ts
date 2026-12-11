@@ -46,6 +46,11 @@ export interface Thread {
   deletedAt: string | null;
   pinned?: boolean;
   pendingRequestCount?: number;
+  pendingRuntimeRequest?: {
+    id: string;
+    kind: string;
+    createdAt: string;
+  } | null;
   session: {
     status: string;
     activeTurnId: string | null;
@@ -70,6 +75,14 @@ export interface EnvironmentDescriptor {
   orchestrationProtocolVersion?: number;
 }
 
+export interface UploadedAttachment {
+  type: "image" | "file";
+  id: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+}
+
 export interface LaunchThreadInput {
   projectId: string;
   title: string;
@@ -85,20 +98,81 @@ export interface LaunchThreadInput {
         branch: string;
         startFromOrigin: boolean;
       };
-  attachments?: Array<{
-    type: "image" | "file";
-    id: string;
-    name: string;
-    mimeType: string;
-    sizeBytes: number;
+  attachments?: UploadedAttachment[];
+}
+
+export interface ReplyToThreadInput {
+  threadId: string;
+  text: string;
+  attachments?: UploadedAttachment[];
+  modelSelection?: ModelSelection;
+}
+
+export interface ThreadProjectionTurnItem {
+  id: string;
+  type: string;
+  text?: string;
+  detail?: string;
+  summary?: string;
+  createdAt?: string;
+}
+
+export interface ThreadProjection {
+  thread: Thread;
+  turnItems?: ThreadProjectionTurnItem[];
+  pendingRequests?: Array<{
+    requestId?: string;
+    id?: string;
+    kind?: string;
+    detail?: string;
+    reason?: string;
   }>;
 }
+
+export interface ProviderModelEntry {
+  slug: string;
+  name?: string;
+}
+
+export interface ProviderInstanceEntry {
+  instanceId: string;
+  driver: string;
+  displayName?: string;
+  enabled?: boolean;
+  models?: ProviderModelEntry[];
+}
+
+export interface ServerConfigSnapshot {
+  providers?: ProviderInstanceEntry[];
+  settings?: Record<string, unknown>;
+}
+
+export interface PullRequestListEntry {
+  number: number;
+  title: string;
+  repository: string;
+  url: string;
+  state?: string;
+  checksState?: string;
+  reviewDecision?: string | null;
+  updatedAt?: string;
+}
+
+export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+export const ALLOWED_IMAGE_MIMES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+]);
 
 const PROTOCOL_HEADER = "x-t3-orchestration-protocol";
 
 export function normalizeThread(thread: Thread): Thread {
+  const pendingCount =
+    thread.pendingRequestCount ?? (thread.pendingRuntimeRequest ? 1 : 0);
   if (thread.latestTurn != null || thread.status === undefined) {
-    return thread;
+    return { ...thread, pendingRequestCount: pendingCount };
   }
   const state: LatestTurn["state"] | null =
     thread.activeRunId || thread.status === "running"
@@ -112,6 +186,7 @@ export function normalizeThread(thread: Thread): Thread {
             : null;
   return {
     ...thread,
+    pendingRequestCount: pendingCount,
     latestTurn: state
       ? {
           turnId: thread.activeRunId ?? "",
@@ -147,7 +222,6 @@ export function waitingThreads(snapshot: ShellSnapshot): Thread[] {
   return activeThreads(snapshot)
     .filter((t) => t.latestTurn?.state !== "running")
     .sort((a, b) => {
-      // Decisions/pending questions float to top, then errors, then newest
       const aPri = (a.pendingRequestCount ?? 0) > 0 ? 2 : a.latestTurn?.state === "error" ? 1 : 0;
       const bPri = (b.pendingRequestCount ?? 0) > 0 ? 2 : b.latestTurn?.state === "error" ? 1 : 0;
       if (aPri !== bPri) return bPri - aPri;
@@ -164,6 +238,24 @@ export function liveProjects(snapshot: ShellSnapshot): Project[] {
   return snapshot.projects
     .filter((p) => !p.deletedAt)
     .sort((a, b) => (lastActivity.get(b.id) ?? 0) - (lastActivity.get(a.id) ?? 0));
+}
+
+export function validateAttachmentFile(file: {
+  type: "image" | "file";
+  name: string;
+  mimeType: string;
+  bytes: Uint8Array;
+}): void {
+  if (file.bytes.byteLength === 0) {
+    throw new T3Error("http", `Attachment ${file.name} is empty.`);
+  }
+  if (file.bytes.byteLength > MAX_ATTACHMENT_BYTES) {
+    const mb = (file.bytes.byteLength / (1024 * 1024)).toFixed(1);
+    throw new T3Error("http", `Attachment ${file.name} is too large (${mb} MB, max 20 MB).`);
+  }
+  if (file.type === "image" && !ALLOWED_IMAGE_MIMES.has(file.mimeType.toLowerCase())) {
+    throw new T3Error("http", `Unsupported image type: ${file.mimeType}. Use PNG, JPEG, WebP, or GIF.`);
+  }
 }
 
 function randomId(): string {
@@ -263,6 +355,16 @@ export class T3Client {
     }
   }
 
+  async getServerConfig(): Promise<ServerConfigSnapshot> {
+    return this.withRpc((rpc) => rpc.call<ServerConfigSnapshot>("server.getConfig", {}));
+  }
+
+  async getThreadProjection(threadId: string): Promise<ThreadProjection> {
+    return this.withRpc((rpc) =>
+      rpc.call<ThreadProjection>("orchestration.getThreadProjection", { threadId }),
+    );
+  }
+
   async launchThread(input: LaunchThreadInput): Promise<string> {
     return this.withRpc(async (rpc) => {
       const result = await rpc.call<{ threadId: string }>(
@@ -289,10 +391,135 @@ export class T3Client {
     });
   }
 
+  async launchThreadWithFiles(
+    input: Omit<LaunchThreadInput, "attachments">,
+    files: ReadonlyArray<{ type: "image" | "file"; name: string; mimeType: string; bytes: Uint8Array }>,
+  ): Promise<string> {
+    for (const f of files) validateAttachmentFile(f);
+    return this.withRpc(async (rpc) => {
+      const uploaded: UploadedAttachment[] = [];
+      for (const f of files) {
+        uploaded.push(await this.uploadAttachmentBytes(rpc, f));
+      }
+      const result = await rpc.call<{ threadId: string }>(
+        "orchestration.launchThread",
+        {
+          commandId: randomId(),
+          threadId: randomId(),
+          projectId: input.projectId,
+          title: input.title,
+          generateTitle: false,
+          modelSelection: input.modelSelection,
+          runtimeMode: input.runtimeMode,
+          interactionMode: input.interactionMode ?? "default",
+          workspaceStrategy: input.workspace,
+          initialMessage: {
+            messageId: randomId(),
+            text: input.prompt,
+            attachments: uploaded,
+          },
+        },
+        120_000,
+      );
+      return result.threadId;
+    });
+  }
+
+  async replyToThread(input: ReplyToThreadInput): Promise<void> {
+    await this.withRpc(async (rpc) => {
+      await rpc.call("orchestration.dispatchCommand", {
+        type: "message.dispatch",
+        commandId: randomId(),
+        createdBy: "user",
+        creationSource: "web",
+        threadId: input.threadId,
+        messageId: randomId(),
+        text: input.text,
+        attachments: input.attachments ?? [],
+        ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
+        dispatchMode: { type: "start_immediately" },
+      });
+    });
+  }
+
+  async replyToThreadWithFiles(
+    input: Omit<ReplyToThreadInput, "attachments">,
+    files: ReadonlyArray<{ type: "image" | "file"; name: string; mimeType: string; bytes: Uint8Array }>,
+  ): Promise<void> {
+    for (const f of files) validateAttachmentFile(f);
+    await this.withRpc(async (rpc) => {
+      const uploaded: UploadedAttachment[] = [];
+      for (const f of files) {
+        uploaded.push(await this.uploadAttachmentBytes(rpc, f));
+      }
+      await rpc.call("orchestration.dispatchCommand", {
+        type: "message.dispatch",
+        commandId: randomId(),
+        createdBy: "user",
+        creationSource: "web",
+        threadId: input.threadId,
+        messageId: randomId(),
+        text: input.text,
+        attachments: uploaded,
+        ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
+        dispatchMode: { type: "start_immediately" },
+      });
+    });
+  }
+
+  async respondToApproval(input: {
+    threadId: string;
+    requestId: string;
+    decision: "accept" | "acceptForSession" | "decline" | "cancel";
+    feedback?: string;
+  }): Promise<void> {
+    await this.withRpc(async (rpc) => {
+      await rpc.call("orchestration.dispatchCommand", {
+        type: "runtime-request.respond",
+        commandId: randomId(),
+        threadId: input.threadId,
+        requestId: input.requestId,
+        decision: input.decision,
+        ...(input.feedback ? { feedback: input.feedback } : {}),
+      });
+    });
+  }
+
+  async stopThread(threadId: string): Promise<void> {
+    await this.withRpc(async (rpc) => {
+      await rpc.call("orchestration.forceStopThread", { threadId });
+    });
+  }
+
+  async archiveThread(threadId: string): Promise<void> {
+    await this.withRpc(async (rpc) => {
+      await rpc.call("orchestration.dispatchCommand", {
+        type: "thread.archive",
+        commandId: randomId(),
+        threadId,
+      });
+    });
+  }
+
+  async listPullRequests(): Promise<PullRequestListEntry[]> {
+    try {
+      const res = await this.withRpc((rpc) =>
+        rpc.call<{ entries?: PullRequestListEntry[]; pullRequests?: PullRequestListEntry[] }>(
+          "pullRequests.list",
+          { state: "open" },
+        ),
+      );
+      return res.entries ?? res.pullRequests ?? [];
+    } catch {
+      return [];
+    }
+  }
+
   async uploadAttachmentBytes(
     rpc: RpcConnection,
     file: { type: "image" | "file"; name: string; mimeType: string; bytes: Uint8Array },
-  ): Promise<{ type: "image" | "file"; id: string; name: string; mimeType: string; sizeBytes: number }> {
+  ): Promise<UploadedAttachment> {
+    validateAttachmentFile(file);
     const slot = await rpc.call<{ attachmentId: string; relativeUrl: string }>(
       "attachments.createUploadUrl",
       {

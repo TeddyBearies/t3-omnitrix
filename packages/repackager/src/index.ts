@@ -400,7 +400,20 @@ export function repackMacAppFromDists(params: {
   const asarIntegrity = computeAsarHeaderHash(fs.readFileSync(asarPath));
   const plistPath = path.join(targetAppPath, "Contents", "Info.plist");
   if (fs.existsSync(plistPath)) {
-    const updatedPlist = patchInfoPlistAsarHash(fs.readFileSync(plistPath, "utf8"), asarIntegrity);
+    let updatedPlist = patchInfoPlistAsarHash(fs.readFileSync(plistPath, "utf8"), asarIntegrity);
+    if (!updatedPlist.includes("<string>t3omnitrix</string>")) {
+      if (updatedPlist.includes("<key>CFBundleURLSchemes</key>")) {
+        updatedPlist = updatedPlist.replace(
+          /(<key>CFBundleURLSchemes<\/key>\s*<array>)/,
+          "$1\n\t\t\t\t<string>t3omnitrix</string>",
+        );
+      } else {
+        updatedPlist = updatedPlist.replace(
+          /<\/dict>\s*<\/plist>/,
+          `\t<key>CFBundleURLTypes</key>\n\t<array>\n\t\t<dict>\n\t\t\t<key>CFBundleURLName</key>\n\t\t\t<string>T3 Omnitrix</string>\n\t\t\t<key>CFBundleURLSchemes</key>\n\t\t\t<array>\n\t\t\t\t<string>t3omnitrix</string>\n\t\t\t</array>\n\t\t</dict>\n\t</array>\n</dict>\n</plist>`,
+        );
+      }
+    }
     fs.writeFileSync(plistPath, updatedPlist);
   }
 

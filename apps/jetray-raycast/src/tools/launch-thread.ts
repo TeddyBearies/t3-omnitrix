@@ -1,41 +1,73 @@
-import { liveProjects } from "@t3-omnitrix/t3-core";
-import { createJetrayClient } from "../client";
+import { liveProjects, type RuntimeMode } from "@t3-omnitrix/t3-core";
+import { readShotBytes, toCapturedShot } from "../lib/capture";
+import { createJetrayClient } from "../lib/client";
 
 type Input = {
+  /** The coding prompt or task to run in T3 Code. */
   prompt: string;
-  projectTitle?: string;
-  useWorktree?: boolean;
+  /** Optional project name or ID. Defaults to the most recently active project. */
+  project?: string;
+  /** Optional model slug override (e.g. claude-sonnet-4-5). */
+  model?: string;
+  /** Optional runtime mode: auto, full-access, auto-accept-edits, approval-required. */
+  runtimeMode?: RuntimeMode;
+  /** Optional absolute file paths (images or files) to attach. */
+  attachmentPaths?: string[];
 };
 
-/** @jetray Raycast AI Tool: starts a new T3 Code session. */
 export default async function launchThreadTool(input: Input) {
   const client = createJetrayClient();
   const shell = await client.getShell();
   const projects = liveProjects(shell);
-  const project =
-    (input.projectTitle
-      ? projects.find((p) => p.title.toLowerCase().includes(input.projectTitle!.toLowerCase()))
-      : projects[0]) ?? projects[0];
-  if (!project) {
-    throw new Error("No active projects found in T3 Code.");
+  const match = input.project
+    ? projects.find(
+        (p) =>
+          p.id === input.project ||
+          p.title.toLowerCase().includes(input.project!.toLowerCase()),
+      )
+    : projects[0];
+  if (!match) {
+    throw new Error("No matching T3 Code project found.");
   }
-  const threadId = await client.launchThread({
-    projectId: project.id,
-    title: input.prompt.slice(0, 60),
-    prompt: input.prompt,
-    modelSelection: project.defaultModelSelection ?? {
-      instanceId: "claudeAgent",
-      model: "claude-sonnet-4-5",
-    },
-    runtimeMode: "full-access",
-    workspace: input.useWorktree
-      ? {
-          type: "worktree",
-          baseRef: "origin/main",
-          branch: `jetray/${Date.now().toString(36)}`,
-          startFromOrigin: true,
-        }
-      : { type: "root" },
-  });
-  return { threadId, project: project.title, deepLink: `t3omnitrix://thread/${threadId}` };
+
+  const baseModel = match.defaultModelSelection ?? {
+    instanceId: "claudeAgent",
+    model: "claude-sonnet-4-5",
+  };
+  const modelSelection = input.model ? { ...baseModel, model: input.model } : baseModel;
+  const title = input.prompt.trim().replace(/\s+/g, " ").slice(0, 60) || "Jetray task";
+
+  const files = (input.attachmentPaths ?? [])
+    .map((p) => toCapturedShot(p, false))
+    .filter((s): s is NonNullable<typeof s> => s !== null)
+    .map(readShotBytes);
+
+  const threadId =
+    files.length > 0
+      ? await client.launchThreadWithFiles(
+          {
+            projectId: match.id,
+            title,
+            prompt: input.prompt,
+            modelSelection,
+            runtimeMode: input.runtimeMode ?? "auto",
+            workspace: { type: "root" },
+          },
+          files,
+        )
+      : await client.launchThread({
+          projectId: match.id,
+          title,
+          prompt: input.prompt,
+          modelSelection,
+          runtimeMode: input.runtimeMode ?? "auto",
+          workspace: { type: "root" },
+        });
+
+  return {
+    threadId,
+    project: match.title,
+    attachedCount: files.length,
+    deepLink: `t3omnitrix://thread/${encodeURIComponent(threadId)}`,
+  };
 }

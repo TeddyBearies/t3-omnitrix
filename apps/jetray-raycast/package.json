@@ -2,7 +2,7 @@
   "$schema": "https://www.raycast.com/schemas/extension.json",
   "name": "jetray",
   "title": "Jetray",
-  "description": "Supersonic Raycast companion for T3 Omnitrix & T3 Code — triage threads, launch sessions, pop out to Floating Chat, control Omnitrix toggles, and use @jetray AI tools.",
+  "description": "Supersonic Raycast capture, triage, and AI hub for T3 Omnitrix & T3 Code. Capture & annotate screenshots straight into any thread, approve/reply/stop live runs, and invoke @jetray AI tools.",
   "icon": "jetray-icon.png",
   "author": "TeddyBearies",
   "platforms": ["macOS", "Windows"],
@@ -10,31 +10,66 @@
   "license": "MIT",
   "commands": [
     {
+      "name": "capture-and-send",
+      "title": "Capture & Send to T3",
+      "subtitle": "Jetray · T3 Omnitrix",
+      "description": "Capture screen region, window, clipboard image, or Finder files, annotate with Preview/CleanShot/Shottr, and send into any T3 thread.",
+      "mode": "view"
+    },
+    {
       "name": "triage-threads",
       "title": "Triage T3 Threads",
       "subtitle": "Jetray · T3 Omnitrix",
-      "description": "Search active, waiting, and running T3 threads and pop out into T3 Omnitrix Floating Chat.",
+      "description": "Auto-refreshing triage inbox with detail pane, inline Approve/Deny, Reply, Stop, Archive, and Quick Chat popout.",
       "mode": "view"
     },
     {
       "name": "prompt-t3",
       "title": "Prompt T3 Code",
       "subtitle": "Jetray · T3 Omnitrix",
-      "description": "Launch a new T3 Code coding session with project, runtime mode, and git worktree.",
+      "description": "Launch a new T3 Code coding session with real model catalog, Plan mode, attachments, remembered defaults, and worktree shortcut.",
+      "mode": "view"
+    },
+    {
+      "name": "reply-thread",
+      "title": "Reply to T3 Thread",
+      "subtitle": "Jetray · T3 Omnitrix",
+      "description": "Send a fast follow-up message or file attachment to any running or waiting T3 thread.",
+      "mode": "view"
+    },
+    {
+      "name": "ask-selection",
+      "title": "Ask T3 About Selection",
+      "subtitle": "Jetray · T3 Omnitrix",
+      "description": "Grab highlighted text or clipboard context from any app and launch a T3 Code thread with a one-line question.",
+      "mode": "view"
+    },
+    {
+      "name": "pull-requests",
+      "title": "T3 Pull Requests",
+      "subtitle": "Jetray · T3 Omnitrix",
+      "description": "View open pull requests with CI status dots and jump straight to review.",
       "mode": "view"
     },
     {
       "name": "omnitrix-settings",
-      "title": "Control T3 Omnitrix Settings",
+      "title": "Wheel & Modules",
       "subtitle": "Jetray · T3 Omnitrix",
-      "description": "Toggle T3 Omnitrix mod modules and open the Omnitrix Hub.",
+      "description": "Toggle T3 Omnitrix modules and jump straight to the Omnitrix Control Center.",
+      "mode": "view"
+    },
+    {
+      "name": "first-run-check",
+      "title": "Jetray Setup & Health Check",
+      "subtitle": "Jetray · T3 Omnitrix",
+      "description": "Verify auto-link auth, server reachability, t3omnitrix:// deep links, and macOS screen recording permissions with 1-click fixes.",
       "mode": "view"
     },
     {
       "name": "menu-bar",
       "title": "T3 Live Status",
       "subtitle": "Jetray · T3 Omnitrix",
-      "description": "Show live running & waiting T3 Code thread counts in your menu bar.",
+      "description": "Show live running & waiting T3 Code thread counts, top 5 threads, and Capture & Send in your menu bar.",
       "mode": "menu-bar",
       "interval": "1m"
     }
@@ -43,22 +78,47 @@
     {
       "name": "list-waiting-threads",
       "title": "List Waiting T3 Threads",
-      "description": "Return active T3 Code threads that are running, waiting for user input, or need a decision."
+      "description": "Return active T3 Code threads that are running, waiting for user input, or need approval."
     },
     {
       "name": "launch-thread",
       "title": "Launch T3 Code Thread",
-      "description": "Start a new T3 Code coding agent session in a chosen project."
+      "description": "Start a new T3 Code coding session in a chosen project with optional model and file/screenshot attachments."
+    },
+    {
+      "name": "reply-to-thread",
+      "title": "Reply to T3 Thread",
+      "description": "Send a follow-up message and optional file/screenshot attachments to an existing T3 thread."
+    },
+    {
+      "name": "approve-request",
+      "title": "Approve or Deny T3 Request",
+      "description": "Respond to a pending approval request on a waiting T3 Code thread."
+    },
+    {
+      "name": "stop-thread",
+      "title": "Stop T3 Thread Run",
+      "description": "Force-stop a currently running T3 Code thread."
+    },
+    {
+      "name": "capture-screen",
+      "title": "Capture Screen Image",
+      "description": "Capture a region, window, or full-screen screenshot on macOS and return its file path for attaching."
+    },
+    {
+      "name": "get-thread-summary",
+      "title": "Get T3 Thread Summary",
+      "description": "Read recent messages and pending requests for a T3 Code thread."
     }
   ],
   "preferences": [
     {
       "name": "token",
       "type": "password",
-      "required": true,
-      "title": "T3 Code Access Token",
-      "description": "Open T3 Omnitrix → Settings → Omnitrix → Jetray and click 'Copy Access Token' (or run: t3 auth session issue --ttl 365d --label Jetray --token-only).",
-      "placeholder": "Settings → Omnitrix → Jetray → Copy Access Token"
+      "required": false,
+      "title": "T3 Code Access Token (Optional if Linked)",
+      "description": "Recommended: Click 'Link Raycast' in T3 Omnitrix → Settings → Omnitrix → Jetray (auto-links via ~/.t3/jetray-link.json). Or paste your token manually.",
+      "placeholder": "Auto-linked via Settings → Omnitrix → Jetray → Link Raycast"
     },
     {
       "name": "origin",
@@ -66,7 +126,7 @@
       "required": false,
       "title": "Server Origin",
       "default": "",
-      "description": "Leave empty to auto-discover ~/.t3/userdata/server-runtime.json (loopback, https://, or *.ts.net).",
+      "description": "Leave empty to auto-discover ~/.t3/jetray-link.json or ~/.t3/userdata/server-runtime.json (loopback, https://, or *.ts.net).",
       "placeholder": "http://127.0.0.1:3773"
     }
   ],
@@ -79,12 +139,13 @@
     "@raycast/eslint-config": "^1.0.11",
     "@types/node": "^22.13.0",
     "@types/react": "^19.0.0",
-    "typescript": "^5.8.2"
+    "typescript": "^5.8.2",
+    "vitest": "^3.2.4"
   },
   "scripts": {
     "build": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "dev": "ray develop",
-    "test": "echo \"Jetray typecheck validated\""
+    "test": "vitest run"
   }
 }
