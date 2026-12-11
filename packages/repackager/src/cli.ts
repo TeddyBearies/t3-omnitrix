@@ -1,3 +1,4 @@
+import * as childProcess from "node:child_process";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -53,13 +54,32 @@ function findAsarBin(repoDir?: string | null): string | null {
   return fs.existsSync(direct) ? direct : null;
 }
 
-async function downloadFile(url: string, destPath: string): Promise<void> {
+async function downloadFile(url: string, destPath: string, showProgress: boolean): Promise<void> {
+  fs.mkdirSync(path.dirname(destPath), { recursive: true });
+  const curlCmd = process.platform === "win32" ? "curl.exe" : "curl";
+  const curlArgs = [
+    "-fL",
+    "--retry",
+    "3",
+    "--connect-timeout",
+    "15",
+    ...(showProgress ? ["--progress-bar"] : ["-sS"]),
+    "-o",
+    destPath,
+    url,
+  ];
+  const res = childProcess.spawnSync(curlCmd, curlArgs, {
+    stdio: showProgress ? "inherit" : "pipe",
+  });
+  if (res.status === 0 && fs.existsSync(destPath)) {
+    return;
+  }
+  // Fallback to native fetch if curl is unavailable
   const response = await fetch(url, { redirect: "follow" });
   if (!response.ok) {
     throw new Error(`Download failed (${response.status} ${response.statusText}): ${url}`);
   }
   const arrayBuffer = await response.arrayBuffer();
-  fs.mkdirSync(path.dirname(destPath), { recursive: true });
   fs.writeFileSync(destPath, Buffer.from(arrayBuffer));
 }
 
@@ -100,7 +120,7 @@ async function installFromModPack(params: {
   if (!params.explicitModpack) {
     const baseUrl = `https://github.com/${DEFAULT_RELEASE_REPO}/releases/latest/download`;
     log(`-> Downloading T3 Omnitrix Mod-Pack from github.com/${DEFAULT_RELEASE_REPO} ...`);
-    await downloadFile(`${baseUrl}/t3-omnitrix-modpack.tar.gz`, modpackArchive);
+    await downloadFile(`${baseUrl}/t3-omnitrix-modpack.tar.gz`, modpackArchive, !params.asJson);
 
     const expectedShaRaw = await downloadTextOptional(`${baseUrl}/t3-omnitrix-modpack.sha256`);
     if (expectedShaRaw) {
