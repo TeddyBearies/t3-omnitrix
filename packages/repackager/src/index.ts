@@ -279,59 +279,25 @@ export function runExec(
   return (res.stdout ?? "").trim();
 }
 
-export function repackMacAppFromDists(params: {
-  upstreamAppPath: string;
-  targetAppPath: string;
-  asarBinPath: string;
+export function runAsar(
+  asarRunner: { kind: "bin"; path: string } | { kind: "npx" },
+  asarArgs: string[],
+): string {
+  if (asarRunner.kind === "bin") {
+    return runExec(process.execPath, [asarRunner.path, ...asarArgs]);
+  }
+  const npxCmd = process.platform === "win32" ? "npx.cmd" : "npx";
+  return runExec(npxCmd, ["--yes", "@electron/asar", ...asarArgs]);
+}
+
+function patchExtractedAsarDir(params: {
+  tmpDir: string;
   webDistDir: string;
   serverDistDir: string;
   desktopDistDir?: string | null;
-  openDesignHeadlessDir?: string | null;
-  workDir: string;
-}): { appPath: string; asarIntegrity: string } {
-  const {
-    upstreamAppPath,
-    targetAppPath,
-    asarBinPath,
-    webDistDir,
-    serverDistDir,
-    desktopDistDir,
-    openDesignHeadlessDir,
-    workDir,
-  } = params;
+}): void {
+  const { tmpDir, webDistDir, serverDistDir, desktopDistDir } = params;
 
-  if (!fs.existsSync(upstreamAppPath)) {
-    throw new Error(`Official T3 Code app not found at ${upstreamAppPath}`);
-  }
-
-  // Create side-by-side copy if target does not exist yet (official app is NEVER modified).
-  // Use `ditto` on macOS to preserve all Electron.framework symlinks cleanly for codesign.
-  fs.mkdirSync(path.dirname(targetAppPath), { recursive: true });
-  if (!fs.existsSync(targetAppPath)) {
-    runExec("ditto", [upstreamAppPath, targetAppPath]);
-  } else {
-    // Refresh base app.asar from upstream reference before patching
-    const upAsar = path.join(upstreamAppPath, "Contents", "Resources", "app.asar");
-    const dstAsar = path.join(targetAppPath, "Contents", "Resources", "app.asar");
-    if (fs.existsSync(upAsar) && path.resolve(upAsar) !== path.resolve(dstAsar)) {
-      fs.copyFileSync(upAsar, dstAsar);
-    }
-    const upUnpacked = path.join(upstreamAppPath, "Contents", "Resources", "app.asar.unpacked");
-    const dstUnpacked = path.join(targetAppPath, "Contents", "Resources", "app.asar.unpacked");
-    if (fs.existsSync(upUnpacked) && path.resolve(upUnpacked) !== path.resolve(dstUnpacked)) {
-      fs.rmSync(dstUnpacked, { recursive: true, force: true });
-      runExec("ditto", [upUnpacked, dstUnpacked]);
-    }
-  }
-
-  const resourcesDir = path.join(targetAppPath, "Contents", "Resources");
-  const asarPath = path.join(resourcesDir, "app.asar");
-  const tmpDir = path.join(workDir, "_omnitrix_repack_tmp");
-  fs.rmSync(tmpDir, { recursive: true, force: true });
-
-  runExec(process.execPath, [asarBinPath, "extract", asarPath, tmpDir]);
-
-  // Patch server + bundled SPA client
   const serverTargets = [
     path.join(tmpDir, "node_modules", "t3", "dist"),
     path.join(tmpDir, "apps", "server", "dist"),
@@ -368,10 +334,67 @@ export function repackMacAppFromDists(params: {
       fs.cpSync(desktopDistDir, targetDesktopDist, { recursive: true });
     }
   }
+}
 
-  const unpackGlob =
-    "{**/*.node,**/*.dylib,**/*.so,**/*.so.*,**/node_modules/@ff-labs/**/*,**/node_modules/@yuuang/**/*,**/node_modules/@koromix/**/*,**/node_modules/@clerk/**/*,**/node_modules/node-pty/**/*}";
-  runExec(process.execPath, [asarBinPath, "pack", tmpDir, asarPath, "--unpack", unpackGlob]);
+const ASAR_UNPACK_GLOB =
+  "{**/*.node,**/*.dylib,**/*.dll,**/*.so,**/*.so.*,**/node_modules/@ff-labs/**/*,**/node_modules/@yuuang/**/*,**/node_modules/@koromix/**/*,**/node_modules/@clerk/**/*,**/node_modules/node-pty/**/*}";
+
+export function repackMacAppFromDists(params: {
+  upstreamAppPath: string;
+  targetAppPath: string;
+  asarBinPath?: string | null;
+  webDistDir: string;
+  serverDistDir: string;
+  desktopDistDir?: string | null;
+  openDesignHeadlessDir?: string | null;
+  iconIcnsPath?: string | null;
+  workDir: string;
+}): { appPath: string; asarIntegrity: string } {
+  const {
+    upstreamAppPath,
+    targetAppPath,
+    asarBinPath,
+    webDistDir,
+    serverDistDir,
+    desktopDistDir,
+    openDesignHeadlessDir,
+    iconIcnsPath,
+    workDir,
+  } = params;
+
+  if (!fs.existsSync(upstreamAppPath)) {
+    throw new Error(`Official T3 Code app not found at ${upstreamAppPath}`);
+  }
+
+  const asarRunner = asarBinPath ? ({ kind: "bin", path: asarBinPath } as const) : ({ kind: "npx" } as const);
+
+  // Create side-by-side copy if target does not exist yet (official app is NEVER modified).
+  // Use `ditto` on macOS to preserve all Electron.framework symlinks cleanly for codesign.
+  fs.mkdirSync(path.dirname(targetAppPath), { recursive: true });
+  if (!fs.existsSync(targetAppPath)) {
+    runExec("ditto", [upstreamAppPath, targetAppPath]);
+  } else {
+    const upAsar = path.join(upstreamAppPath, "Contents", "Resources", "app.asar");
+    const dstAsar = path.join(targetAppPath, "Contents", "Resources", "app.asar");
+    if (fs.existsSync(upAsar) && path.resolve(upAsar) !== path.resolve(dstAsar)) {
+      fs.copyFileSync(upAsar, dstAsar);
+    }
+    const upUnpacked = path.join(upstreamAppPath, "Contents", "Resources", "app.asar.unpacked");
+    const dstUnpacked = path.join(targetAppPath, "Contents", "Resources", "app.asar.unpacked");
+    if (fs.existsSync(upUnpacked) && path.resolve(upUnpacked) !== path.resolve(dstUnpacked)) {
+      fs.rmSync(dstUnpacked, { recursive: true, force: true });
+      runExec("ditto", [upUnpacked, dstUnpacked]);
+    }
+  }
+
+  const resourcesDir = path.join(targetAppPath, "Contents", "Resources");
+  const asarPath = path.join(resourcesDir, "app.asar");
+  const tmpDir = path.join(workDir, "_omnitrix_repack_tmp");
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+
+  runAsar(asarRunner, ["extract", asarPath, tmpDir]);
+  patchExtractedAsarDir({ tmpDir, webDistDir, serverDistDir, desktopDistDir });
+  runAsar(asarRunner, ["pack", tmpDir, asarPath, "--unpack", ASAR_UNPACK_GLOB]);
   fs.rmSync(tmpDir, { recursive: true, force: true });
 
   const asarIntegrity = computeAsarHeaderHash(fs.readFileSync(asarPath));
@@ -381,7 +404,6 @@ export function repackMacAppFromDists(params: {
     fs.writeFileSync(plistPath, updatedPlist);
   }
 
-  // Stage optional Open Design headless runtime outside app.asar
   if (openDesignHeadlessDir && fs.existsSync(path.join(openDesignHeadlessDir, ".build-fingerprint.json"))) {
     const targetOdDir = path.join(resourcesDir, "open-design-headless");
     const srcFp = fs.readFileSync(path.join(openDesignHeadlessDir, ".build-fingerprint.json"), "utf8");
@@ -393,8 +415,72 @@ export function repackMacAppFromDists(params: {
     }
   }
 
-  // Ad-hoc sign side-by-side bundle on macOS so Gatekeeper/Electron launches cleanly
-  runExec("codesign", ["--force", "--deep", "--sign", "-", targetAppPath], { check: true });
+  // Apply custom T3 Omnitrix macOS app icon if included in the mod-pack
+  if (iconIcnsPath && fs.existsSync(iconIcnsPath)) {
+    const iconCandidates = ["icon.icns", "electron.icns"];
+    for (const iconName of iconCandidates) {
+      const targetIcon = path.join(resourcesDir, iconName);
+      if (fs.existsSync(targetIcon)) {
+        fs.copyFileSync(iconIcnsPath, targetIcon);
+      }
+    }
+  }
 
+  runExec("codesign", ["--force", "--deep", "--sign", "-", targetAppPath], { check: true });
+  return { appPath: targetAppPath, asarIntegrity };
+}
+
+export function repackWinAppFromDists(params: {
+  upstreamAppPath: string;
+  targetAppPath: string;
+  asarBinPath?: string | null;
+  webDistDir: string;
+  serverDistDir: string;
+  desktopDistDir?: string | null;
+  workDir: string;
+}): { appPath: string; asarIntegrity: string } {
+  const {
+    upstreamAppPath,
+    targetAppPath,
+    asarBinPath,
+    webDistDir,
+    serverDistDir,
+    desktopDistDir,
+    workDir,
+  } = params;
+
+  if (!fs.existsSync(upstreamAppPath)) {
+    throw new Error(`Official T3 Code folder not found at ${upstreamAppPath}`);
+  }
+
+  const asarRunner = asarBinPath ? ({ kind: "bin", path: asarBinPath } as const) : ({ kind: "npx" } as const);
+
+  fs.mkdirSync(path.dirname(targetAppPath), { recursive: true });
+  if (!fs.existsSync(targetAppPath)) {
+    fs.cpSync(upstreamAppPath, targetAppPath, { recursive: true });
+  } else {
+    const upAsar = path.join(upstreamAppPath, "resources", "app.asar");
+    const dstAsar = path.join(targetAppPath, "resources", "app.asar");
+    if (fs.existsSync(upAsar) && path.resolve(upAsar) !== path.resolve(dstAsar)) {
+      fs.copyFileSync(upAsar, dstAsar);
+    }
+    const upUnpacked = path.join(upstreamAppPath, "resources", "app.asar.unpacked");
+    const dstUnpacked = path.join(targetAppPath, "resources", "app.asar.unpacked");
+    if (fs.existsSync(upUnpacked) && path.resolve(upUnpacked) !== path.resolve(dstUnpacked)) {
+      fs.rmSync(dstUnpacked, { recursive: true, force: true });
+      fs.cpSync(upUnpacked, dstUnpacked, { recursive: true });
+    }
+  }
+
+  const asarPath = path.join(targetAppPath, "resources", "app.asar");
+  const tmpDir = path.join(workDir, "_omnitrix_repack_tmp");
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+
+  runAsar(asarRunner, ["extract", asarPath, tmpDir]);
+  patchExtractedAsarDir({ tmpDir, webDistDir, serverDistDir, desktopDistDir });
+  runAsar(asarRunner, ["pack", tmpDir, asarPath, "--unpack", ASAR_UNPACK_GLOB]);
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+
+  const asarIntegrity = computeAsarHeaderHash(fs.readFileSync(asarPath));
   return { appPath: targetAppPath, asarIntegrity };
 }

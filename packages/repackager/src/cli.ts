@@ -1,3 +1,4 @@
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -5,9 +6,12 @@ import { readDeviceConfig, readServerConfig } from "@t3-omnitrix/config/node";
 import {
   detectT3Installs,
   repackMacAppFromDists,
+  repackWinAppFromDists,
   runExec,
   verifySourceFeatures,
 } from "./index.js";
+
+const DEFAULT_RELEASE_REPO = process.env.OMNITRIX_REPO ?? "TeddyBearies/t3-omnitrix";
 
 function findSourceRepo(explicitRepo?: string | null): string | null {
   const deviceCfg = readDeviceConfig();
@@ -26,27 +30,161 @@ function findSourceRepo(explicitRepo?: string | null): string | null {
   return null;
 }
 
-function findAsarBin(repoDir: string): string {
+function findAsarBin(repoDir?: string | null): string | null {
+  if (!repoDir) return null;
   const pnpmRoot = path.join(repoDir, "node_modules", ".pnpm");
   if (fs.existsSync(pnpmRoot)) {
     for (const entry of fs.readdirSync(pnpmRoot)) {
       if (entry.startsWith("@electron+asar@")) {
-        const candidate = path.join(pnpmRoot, entry, "node_modules", "@electron", "asar", "bin", "asar.js");
+        const candidate = path.join(
+          pnpmRoot,
+          entry,
+          "node_modules",
+          "@electron",
+          "asar",
+          "bin",
+          "asar.js",
+        );
         if (fs.existsSync(candidate)) return candidate;
       }
     }
   }
   const direct = path.join(repoDir, "node_modules", "@electron", "asar", "bin", "asar.js");
-  if (fs.existsSync(direct)) return direct;
-  throw new Error("Could not locate @electron/asar binary in source repository.");
+  return fs.existsSync(direct) ? direct : null;
 }
 
-function main() {
+async function downloadFile(url: string, destPath: string): Promise<void> {
+  const response = await fetch(url, { redirect: "follow" });
+  if (!response.ok) {
+    throw new Error(`Download failed (${response.status} ${response.statusText}): ${url}`);
+  }
+  const arrayBuffer = await response.arrayBuffer();
+  fs.mkdirSync(path.dirname(destPath), { recursive: true });
+  fs.writeFileSync(destPath, Buffer.from(arrayBuffer));
+}
+
+async function downloadTextOptional(url: string): Promise<string | null> {
+  try {
+    const response = await fetch(url, { redirect: "follow" });
+    if (!response.ok) return null;
+    return (await response.text()).trim();
+  } catch {
+    return null;
+  }
+}
+
+async function installFromModPack(params: {
+  explicitModpack?: string | null;
+  asJson: boolean;
+}): Promise<Record<string, unknown>> {
+  const installs = detectT3Installs();
+  if (!installs.officialAppPath) {
+    throw new Error(
+      installs.platform === "darwin"
+        ? "Official T3 Code was not found in /Applications. Install official T3 Code first, then re-run this installer."
+        : "Official T3 Code was not found in %LOCALAPPDATA%\\Programs. Install official T3 Code first, then re-run this installer.",
+    );
+  }
+
+  const log = (msg: string) => {
+    if (!params.asJson) console.log(msg);
+  };
+
+  const workDir = path.join(os.homedir(), ".t3", "omnitrix-repacker");
+  fs.mkdirSync(workDir, { recursive: true });
+
+  const modpackArchive = params.explicitModpack
+    ? path.resolve(params.explicitModpack)
+    : path.join(workDir, "t3-omnitrix-modpack.tar.gz");
+
+  if (!params.explicitModpack) {
+    const baseUrl = `https://github.com/${DEFAULT_RELEASE_REPO}/releases/latest/download`;
+    log(`-> Downloading T3 Omnitrix Mod-Pack from github.com/${DEFAULT_RELEASE_REPO} ...`);
+    await downloadFile(`${baseUrl}/t3-omnitrix-modpack.tar.gz`, modpackArchive);
+
+    const expectedShaRaw = await downloadTextOptional(`${baseUrl}/t3-omnitrix-modpack.sha256`);
+    if (expectedShaRaw) {
+      const expectedSha = expectedShaRaw.split(/\s+/)[0]?.toLowerCase();
+      const actualSha = crypto
+        .createHash("sha256")
+        .update(fs.readFileSync(modpackArchive))
+        .digest("hex")
+        .toLowerCase();
+      if (expectedSha && expectedSha !== actualSha) {
+        throw new Error(
+          `SHA-256 verification failed for mod-pack (expected ${expectedSha}, got ${actualSha}).`,
+        );
+      }
+      log(`-> Verified SHA-256 checksum (${actualSha.slice(0, 12)}...)`);
+    }
+  }
+
+  const extractDir = path.join(workDir, "_modpack_extract");
+  fs.rmSync(extractDir, { recursive: true, force: true });
+  fs.mkdirSync(extractDir, { recursive: true });
+
+  log("-> Extracting Omnitrix Mod-Pack...");
+  runExec("tar", ["-xzf", modpackArchive, "-C", extractDir]);
+
+  const webDistDir = path.join(extractDir, "web-dist");
+  const serverDistDir = path.join(extractDir, "server-dist");
+  const desktopDistDir = path.join(extractDir, "desktop-dist");
+  const iconIcnsPath = path.join(extractDir, "omnitrix.icns");
+
+  if (!fs.existsSync(path.join(webDistDir, "index.html")) || !fs.existsSync(serverDistDir)) {
+    throw new Error("Invalid mod-pack archive: missing web-dist/ or server-dist/.");
+  }
+
+  log(`-> Repacking side-by-side from ${installs.officialAppPath} ...`);
+  log("   (Your official T3 Code install is NEVER modified.)");
+
+  const repacked =
+    installs.platform === "darwin"
+      ? repackMacAppFromDists({
+          upstreamAppPath: installs.officialAppPath,
+          targetAppPath: installs.omnitrixAppPath,
+          asarBinPath: null,
+          webDistDir,
+          serverDistDir,
+          desktopDistDir: fs.existsSync(desktopDistDir) ? desktopDistDir : null,
+          iconIcnsPath: fs.existsSync(iconIcnsPath) ? iconIcnsPath : null,
+          workDir,
+        })
+      : installs.platform === "win32"
+        ? repackWinAppFromDists({
+            upstreamAppPath: installs.officialAppPath,
+            targetAppPath: installs.omnitrixAppPath,
+            asarBinPath: null,
+            webDistDir,
+            serverDistDir,
+            desktopDistDir: fs.existsSync(desktopDistDir) ? desktopDistDir : null,
+            workDir,
+          })
+        : (() => {
+            throw new Error(`Unsupported platform "${installs.platform}". Use macOS or Windows.`);
+          })();
+
+  fs.rmSync(extractDir, { recursive: true, force: true });
+
+  log(`\n✓ T3 Omnitrix installed at: ${repacked.appPath}`);
+  log("  Open T3 Omnitrix and visit Settings → Omnitrix to toggle all 12 modules.\n");
+
+  return {
+    action: "install",
+    platform: installs.platform,
+    officialAppUntouched: installs.officialAppPath,
+    repacked,
+  };
+}
+
+async function main() {
   const args = process.argv.slice(2);
-  const action = args[0] ?? "status";
+  const action = args[0] ?? "install";
   const asJson = args.includes("--json");
   const repoIdx = args.indexOf("--repo");
   const explicitRepo = repoIdx >= 0 ? args[repoIdx + 1] : null;
+  const modpackIdx = args.indexOf("--modpack");
+  const explicitModpack = modpackIdx >= 0 ? args[modpackIdx + 1] : null;
 
   const installs = detectT3Installs();
   const sourceRepo = findSourceRepo(explicitRepo);
@@ -54,7 +192,9 @@ function main() {
 
   let result: Record<string, unknown>;
 
-  if (action === "status") {
+  if (action === "install" || action === "update") {
+    result = await installFromModPack({ explicitModpack, asJson });
+  } else if (action === "status") {
     const verify = sourceRepo ? verifySourceFeatures(sourceRepo) : null;
     const branch = sourceRepo
       ? runExec("git", ["symbolic-ref", "--short", "HEAD"], { cwd: sourceRepo, check: false }) || "HEAD"
@@ -67,7 +207,9 @@ function main() {
       platform: installs.platform,
       branch,
       headSha,
-      upstreamTag: installs.officialVersion ? `v${installs.officialVersion.replace(/^v/, "")}` : "unknown",
+      upstreamTag: installs.officialVersion
+        ? `v${installs.officialVersion.replace(/^v/, "")}`
+        : "unknown",
       installs,
       sourceRepo,
       featuresVerified: verify?.allOk ?? true,
@@ -81,7 +223,9 @@ function main() {
     };
   } else if (action === "build-repack") {
     if (!sourceRepo) {
-      throw new Error("Source repository not configured. Pass --repo <path> or set customSourceRepoPath.");
+      throw new Error(
+        "Source repository not configured. Pass --repo <path> or use `install` for the prebuilt mod-pack.",
+      );
     }
     const verify = verifySourceFeatures(sourceRepo);
     if (!verify.allOk) {
@@ -94,28 +238,34 @@ function main() {
       { cwd: sourceRepo },
     );
 
-    if (installs.platform !== "darwin") {
-      throw new Error(
-        "On Windows, run `pnpm dist:desktop:win` in source mode or apply the repacked app.asar to %LOCALAPPDATA%\\Programs\\T3 Omnitrix\\resources\\app.asar.",
-      );
-    }
     if (!installs.officialAppPath) {
-      throw new Error("Official T3 Code app not found in /Applications.");
+      throw new Error("Official T3 Code app not found.");
     }
     const workDir = path.join(os.homedir(), ".t3", "omnitrix-repacker");
     fs.mkdirSync(workDir, { recursive: true });
     const odHeadlessDir = path.join(sourceRepo, ".open-design-headless");
     const desktopDistDir = path.join(sourceRepo, "apps", "desktop", "dist-electron");
-    const repacked = repackMacAppFromDists({
-      upstreamAppPath: installs.officialAppPath,
-      targetAppPath: installs.omnitrixAppPath,
-      asarBinPath: findAsarBin(sourceRepo),
-      webDistDir: path.join(sourceRepo, "apps", "web", "dist"),
-      serverDistDir: path.join(sourceRepo, "apps", "server", "dist"),
-      desktopDistDir: fs.existsSync(desktopDistDir) ? desktopDistDir : null,
-      openDesignHeadlessDir: fs.existsSync(odHeadlessDir) ? odHeadlessDir : null,
-      workDir,
-    });
+    const repacked =
+      installs.platform === "darwin"
+        ? repackMacAppFromDists({
+            upstreamAppPath: installs.officialAppPath,
+            targetAppPath: installs.omnitrixAppPath,
+            asarBinPath: findAsarBin(sourceRepo),
+            webDistDir: path.join(sourceRepo, "apps", "web", "dist"),
+            serverDistDir: path.join(sourceRepo, "apps", "server", "dist"),
+            desktopDistDir: fs.existsSync(desktopDistDir) ? desktopDistDir : null,
+            openDesignHeadlessDir: fs.existsSync(odHeadlessDir) ? odHeadlessDir : null,
+            workDir,
+          })
+        : repackWinAppFromDists({
+            upstreamAppPath: installs.officialAppPath,
+            targetAppPath: installs.omnitrixAppPath,
+            asarBinPath: findAsarBin(sourceRepo),
+            webDistDir: path.join(sourceRepo, "apps", "web", "dist"),
+            serverDistDir: path.join(sourceRepo, "apps", "server", "dist"),
+            desktopDistDir: fs.existsSync(desktopDistDir) ? desktopDistDir : null,
+            workDir,
+          });
     result = {
       action: "build-repack",
       repacked,
@@ -124,29 +274,30 @@ function main() {
       canonicalApps: [repacked.appPath],
       duplicateCount: 0,
     };
-  } else if (action === "restore-vanilla") {
+  } else if (action === "uninstall" || action === "restore-vanilla") {
     if (installs.omnitrixInstalled && fs.existsSync(installs.omnitrixAppPath)) {
       fs.rmSync(installs.omnitrixAppPath, { recursive: true, force: true });
     }
+    if (!asJson) {
+      console.log(`✓ Removed ${installs.omnitrixAppPath}. Official T3 Code is untouched.`);
+    }
     result = {
-      action: "restore-vanilla",
+      action: "uninstall",
       removedOmnitrixApp: installs.omnitrixAppPath,
       officialAppUntouched: installs.officialAppPath,
     };
   } else {
-    throw new Error(`Unknown action "${action}". Use: status | build-repack | restore-vanilla`);
+    throw new Error(
+      `Unknown action "${action}". Use: install | update | status | uninstall | build-repack`,
+    );
   }
 
   if (asJson) {
     console.log(JSON.stringify(result, null, 2));
-  } else {
-    console.log("T3 Omnitrix Repackager:", JSON.stringify(result, null, 2));
   }
 }
 
-try {
-  main();
-} catch (err) {
+main().catch((err) => {
   const msg = err instanceof Error ? err.message : String(err);
   if (process.argv.includes("--json")) {
     console.error(JSON.stringify({ error: msg }));
@@ -154,4 +305,4 @@ try {
     console.error("ERROR:", msg);
   }
   process.exit(1);
-}
+});
