@@ -78,7 +78,8 @@ describe("repackager", () => {
 </plist>`;
     const patched = patchInfoPlistIdentity(samplePlist);
     expect(patched).toContain(`<key>CFBundleIdentifier</key>\n  <string>${OMNITRIX_BUNDLE_ID}</string>`);
-    expect(patched).toContain(`<key>CFBundleName</key>\n  <string>${OMNITRIX_DISPLAY_NAME}</string>`);
+    // CFBundleName must stay intact so macOS Electron finds `<CFBundleName> Helper*.app`.
+    expect(patched).toContain("<key>CFBundleName</key>\n  <string>T3 Code (Beta)</string>");
     expect(patched).toContain(`<key>CFBundleDisplayName</key>\n\t<string>${OMNITRIX_DISPLAY_NAME}</string>`);
     expect(patched).toContain("<string>t3omnitrix</string>");
     expect(patched).not.toContain("<string>t3code</string>");

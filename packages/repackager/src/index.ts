@@ -219,7 +219,8 @@ function replaceOrInsertPlistString(plistContent: string, key: string, value: st
  */
 export function patchInfoPlistIdentity(plistContent: string): string {
   let updated = replaceOrInsertPlistString(plistContent, "CFBundleIdentifier", OMNITRIX_BUNDLE_ID);
-  updated = replaceOrInsertPlistString(updated, "CFBundleName", OMNITRIX_DISPLAY_NAME);
+  // Keep CFBundleName matching the upstream Electron Helper*.app names in Contents/Frameworks/
+  // (Electron resolves `<CFBundleName> Helper.app` at boot and aborts if renamed without renaming helpers).
   updated = replaceOrInsertPlistString(updated, "CFBundleDisplayName", OMNITRIX_DISPLAY_NAME);
   // Strip official t3code URL schemes so official T3 Code owns t3code:// links.
   updated = updated.replace(/[ \t]*<string>t3code(?:-dev)?<\/string>\r?\n?/g, "");
