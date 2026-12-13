@@ -482,7 +482,7 @@ export function repackMacAppFromDists(params: {
     const dstFp = fs.existsSync(dstFpPath) ? fs.readFileSync(dstFpPath, "utf8") : null;
     if (dstFp !== srcFp) {
       fs.rmSync(targetOdDir, { recursive: true, force: true });
-      fs.cpSync(openDesignHeadlessDir, targetOdDir, { recursive: true });
+      fs.cpSync(openDesignHeadlessDir, targetOdDir, { recursive: true, verbatimSymlinks: true });
     }
   }
 
@@ -530,7 +530,7 @@ export function repackWinAppFromDists(params: {
 
   fs.mkdirSync(path.dirname(targetAppPath), { recursive: true });
   if (!fs.existsSync(targetAppPath)) {
-    fs.cpSync(upstreamAppPath, targetAppPath, { recursive: true });
+    fs.cpSync(upstreamAppPath, targetAppPath, { recursive: true, verbatimSymlinks: true });
   } else {
     const upAsar = path.join(upstreamAppPath, "resources", "app.asar");
     const dstAsar = path.join(targetAppPath, "resources", "app.asar");
@@ -541,7 +541,7 @@ export function repackWinAppFromDists(params: {
     const dstUnpacked = path.join(targetAppPath, "resources", "app.asar.unpacked");
     if (fs.existsSync(upUnpacked) && path.resolve(upUnpacked) !== path.resolve(dstUnpacked)) {
       fs.rmSync(dstUnpacked, { recursive: true, force: true });
-      fs.cpSync(upUnpacked, dstUnpacked, { recursive: true });
+      fs.cpSync(upUnpacked, dstUnpacked, { recursive: true, verbatimSymlinks: true });
     }
   }
 
