@@ -13,8 +13,33 @@ import {
   type PartialServerConfigPatch,
 } from "./index.js";
 
+export function omnitrixPaths(
+  homeDir: string = os.homedir(),
+  t3Home: string | undefined = process.env.T3CODE_HOME,
+) {
+  const explicitHome = typeof t3Home === "string" && t3Home.trim().length > 0 ? t3Home.trim() : null;
+  const t3RootDir = explicitHome ?? path.join(homeDir, ".t3");
+  const omnitrixBaseDir = explicitHome ?? path.join(t3RootDir, "omnitrix");
+  const omnitrixStateDir = path.join(omnitrixBaseDir, "userdata");
+  const officialStateDir = path.join(t3RootDir, "userdata");
+  const stateDir =
+    explicitHome !== null
+      ? officialStateDir
+      : fs.existsSync(omnitrixStateDir)
+        ? omnitrixStateDir
+        : officialStateDir;
+  return {
+    t3RootDir,
+    officialStateDir,
+    omnitrixStateDir,
+    stateDir,
+    repackerDir: path.join(t3RootDir, "omnitrix-repacker"),
+    jetrayLinkPath: path.join(t3RootDir, "jetray-link.json"),
+  };
+}
+
 export function t3UserDataDir(homeDir: string = os.homedir()): string {
-  return path.join(homeDir, ".t3", "userdata");
+  return omnitrixPaths(homeDir).stateDir;
 }
 
 export function serverConfigPath(homeDir?: string): string {

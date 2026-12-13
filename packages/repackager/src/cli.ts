@@ -3,7 +3,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { readDeviceConfig, readServerConfig } from "@t3-omnitrix/config/node";
+import { omnitrixPaths, readDeviceConfig, readServerConfig } from "@t3-omnitrix/config/node";
 import {
   detectT3Installs,
   repackMacAppFromDists,
@@ -11,6 +11,7 @@ import {
   runExec,
   verifySourceFeatures,
 } from "./index.js";
+import { checkForUpdates, exportModpack, updateEverything } from "./updater.js";
 
 const DEFAULT_RELEASE_REPO = process.env.OMNITRIX_REPO ?? "TeddyBearies/t3-omnitrix";
 
@@ -110,7 +111,7 @@ async function installFromModPack(params: {
     if (!params.asJson) console.log(msg);
   };
 
-  const workDir = path.join(os.homedir(), ".t3", "omnitrix-repacker");
+  const workDir = omnitrixPaths(os.homedir()).repackerDir;
   fs.mkdirSync(workDir, { recursive: true });
 
   const modpackArchive = params.explicitModpack
@@ -199,7 +200,16 @@ async function installFromModPack(params: {
 
 async function main() {
   const args = process.argv.slice(2);
-  const action = args[0] ?? "install";
+  const action = args[0];
+  if (!action || action.startsWith("-")) {
+    // Never fall through to a default: an install overwrites the app.
+    console.log("Usage: omnitrix-repack <install|update|update-all|check|status|uninstall|build-repack|export-modpack> [--json]");
+    return;
+  }
+  const flagValue = (name: string) => {
+    const i = args.indexOf(name);
+    return i >= 0 ? (args[i + 1] ?? null) : null;
+  };
   const asJson = args.includes("--json");
   const repoIdx = args.indexOf("--repo");
   const explicitRepo = repoIdx >= 0 ? args[repoIdx + 1] : null;
@@ -212,7 +222,26 @@ async function main() {
 
   let result: Record<string, unknown>;
 
-  if (action === "install" || action === "update") {
+  if (action === "check") {
+    result = { action, ...(await checkForUpdates()) };
+  } else if (action === "update-all") {
+    await updateEverything({
+      relaunch: args.includes("--relaunch"),
+      skipOfficial: args.includes("--skip-official"),
+      skipOfficialIfRunning: args.includes("--skip-official-if-running"),
+      log: asJson ? undefined : (m) => console.log(`-> ${m}`),
+    });
+    result = { action, ok: true };
+  } else if (action === "export-modpack") {
+    const repo = flagValue("--repo") ?? sourceRepo;
+    const out = flagValue("--out");
+    if (!repo || !out) throw new Error("Usage: export-modpack --repo <fork checkout> --out <folder>");
+    const icon = flagValue("--icon");
+    result = {
+      action,
+      ...exportModpack({ repo, out, iconPath: icon, t3Version: flagValue("--t3-version") }),
+    };
+  } else if (action === "install" || action === "update") {
     result = await installFromModPack({ explicitModpack, asJson });
   } else if (action === "status") {
     const verify = sourceRepo ? verifySourceFeatures(sourceRepo) : null;
@@ -261,15 +290,17 @@ async function main() {
     if (!installs.officialAppPath) {
       throw new Error("Official T3 Code app not found.");
     }
-    const workDir = path.join(os.homedir(), ".t3", "omnitrix-repacker");
+    const workDir = omnitrixPaths(os.homedir()).repackerDir;
     fs.mkdirSync(workDir, { recursive: true });
     const odHeadlessDir = path.join(sourceRepo, ".open-design-headless");
     const desktopDistDir = path.join(sourceRepo, "apps", "desktop", "dist-electron");
+    const explicitOut = flagValue("--out");
+    const outPath = explicitOut ? path.resolve(explicitOut) : installs.omnitrixAppPath;
     const repacked =
       installs.platform === "darwin"
         ? repackMacAppFromDists({
             upstreamAppPath: installs.officialAppPath,
-            targetAppPath: installs.omnitrixAppPath,
+            targetAppPath: outPath,
             asarBinPath: findAsarBin(sourceRepo),
             webDistDir: path.join(sourceRepo, "apps", "web", "dist"),
             serverDistDir: path.join(sourceRepo, "apps", "server", "dist"),
@@ -279,7 +310,7 @@ async function main() {
           })
         : repackWinAppFromDists({
             upstreamAppPath: installs.officialAppPath,
-            targetAppPath: installs.omnitrixAppPath,
+            targetAppPath: outPath,
             asarBinPath: findAsarBin(sourceRepo),
             webDistDir: path.join(sourceRepo, "apps", "web", "dist"),
             serverDistDir: path.join(sourceRepo, "apps", "server", "dist"),
@@ -308,7 +339,7 @@ async function main() {
     };
   } else {
     throw new Error(
-      `Unknown action "${action}". Use: install | update | status | uninstall | build-repack`,
+      `Unknown action "${action}". Use: install | update | update-all | check | status | uninstall | build-repack | export-modpack`,
     );
   }
 

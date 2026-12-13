@@ -1,0 +1,49 @@
+name: Release Omnitrix Repacker
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and attach repacker assets to (e.g. v0.3.0)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish-repacker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --no-frozen-lockfile
+      - run: pnpm build
+      - run: pnpm typecheck
+      - run: pnpm test
+      - name: Generate repacker checksum
+        working-directory: packages/repackager/dist
+        run: sha256sum omnitrix-repack.mjs > omnitrix-repack.mjs.sha256
+      - name: Publish repacker assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              packages/repackager/dist/omnitrix-repack.mjs \
+              packages/repackager/dist/omnitrix-repack.mjs.sha256 \
+              --clobber
+          else
+            gh release create "$TAG" \
+              packages/repackager/dist/omnitrix-repack.mjs \
+              packages/repackager/dist/omnitrix-repack.mjs.sha256 \
+              --title "T3 Omnitrix $TAG" \
+              --generate-notes
+          fi

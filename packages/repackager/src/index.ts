@@ -47,8 +47,8 @@ export const OMNITRIX_FEATURE_SPECS: readonly FeatureCheckSpec[] = [
       "apps/desktop/src/omnitrix/overlayHtml.ts",
     ],
     marker: {
-      file: "apps/desktop/src/omnitrix/overlayHtml.ts",
-      pattern: "buildQuickChatOverlayHtml",
+      file: "apps/desktop/src/omnitrix/OmnitrixOverlayManager.ts",
+      pattern: "toggleQuickChat",
     },
   },
   {
@@ -190,10 +190,89 @@ export function computeAsarHeaderHash(asarBuffer: Buffer): string {
   return crypto.createHash("sha256").update(headerStr).digest("hex");
 }
 
+export const OMNITRIX_BUNDLE_ID = "com.t3tools.omnitrix";
+export const OMNITRIX_DISPLAY_NAME = "T3 Omnitrix";
+export const OMNITRIX_IDENTITY_MARKER_FILE = "omnitrix-identity.json";
+
 export function patchInfoPlistAsarHash(plistContent: string, newHash: string): string {
   return plistContent.replace(
     /(<key>Resources\/app\.asar<\/key>\s*<dict>[\s\S]*?<key>hash<\/key>\s*<string>)[a-f0-9]+(<\/string>)/,
     `$1${newHash}$2`,
+  );
+}
+
+function replaceOrInsertPlistString(plistContent: string, key: string, value: string): string {
+  const re = new RegExp(`(<key>${key}<\\/key>\\s*<string>)[^<]*(<\\/string>)`);
+  if (re.test(plistContent)) {
+    return plistContent.replace(re, `$1${value}$2`);
+  }
+  return plistContent.replace(
+    /<\/dict>\s*<\/plist>/,
+    `\t<key>${key}</key>\n\t<string>${value}</string>\n</dict>\n</plist>`,
+  );
+}
+
+/**
+ * Gives T3 Omnitrix its own macOS bundle identity (separate bundle id, display name, and URL
+ * schemes) so it can run side-by-side with official T3 Code without hijacking `t3code://` links
+ * or colliding on single-instance locks.
+ */
+export function patchInfoPlistIdentity(plistContent: string): string {
+  let updated = replaceOrInsertPlistString(plistContent, "CFBundleIdentifier", OMNITRIX_BUNDLE_ID);
+  updated = replaceOrInsertPlistString(updated, "CFBundleName", OMNITRIX_DISPLAY_NAME);
+  updated = replaceOrInsertPlistString(updated, "CFBundleDisplayName", OMNITRIX_DISPLAY_NAME);
+  // Strip official t3code URL schemes so official T3 Code owns t3code:// links.
+  updated = updated.replace(/[ \t]*<string>t3code(?:-dev)?<\/string>\r?\n?/g, "");
+  if (!updated.includes("<string>t3omnitrix</string>")) {
+    if (updated.includes("<key>CFBundleURLSchemes</key>")) {
+      updated = updated.replace(
+        /(<key>CFBundleURLSchemes<\/key>\s*<array>)/,
+        "$1\n\t\t\t\t<string>t3omnitrix</string>",
+      );
+    } else {
+      updated = updated.replace(
+        /<\/dict>\s*<\/plist>/,
+        `\t<key>CFBundleURLTypes</key>\n\t<array>\n\t\t<dict>\n\t\t\t<key>CFBundleURLName</key>\n\t\t\t<string>${OMNITRIX_DISPLAY_NAME}</string>\n\t\t\t<key>CFBundleURLSchemes</key>\n\t\t\t<array>\n\t\t\t\t<string>t3omnitrix</string>\n\t\t\t</array>\n\t\t</dict>\n\t</array>\n</dict>\n</plist>`,
+      );
+    }
+  }
+  return updated;
+}
+
+export function hasIsolatedOmnitrixIdentity(
+  appPath: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  if (!appPath || !fs.existsSync(appPath)) return false;
+  const markerPath =
+    platform === "darwin"
+      ? path.join(appPath, "Contents", "Resources", OMNITRIX_IDENTITY_MARKER_FILE)
+      : path.join(appPath, "resources", OMNITRIX_IDENTITY_MARKER_FILE);
+  if (fs.existsSync(markerPath)) return true;
+  if (platform === "darwin") {
+    const plistPath = path.join(appPath, "Contents", "Info.plist");
+    if (fs.existsSync(plistPath)) {
+      const content = fs.readFileSync(plistPath, "utf8");
+      if (content.includes(`<string>${OMNITRIX_BUNDLE_ID}</string>`)) return true;
+    }
+  }
+  return false;
+}
+
+function writeOmnitrixIdentityMarker(resourcesDir: string): void {
+  fs.mkdirSync(resourcesDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(resourcesDir, OMNITRIX_IDENTITY_MARKER_FILE),
+    `${JSON.stringify(
+      {
+        app: "t3-omnitrix",
+        bundleId: OMNITRIX_BUNDLE_ID,
+        displayName: OMNITRIX_DISPLAY_NAME,
+        isolatedData: true,
+      },
+      null,
+      2,
+    )}\n`,
   );
 }
 
@@ -287,7 +366,7 @@ export function runAsar(
     return runExec(process.execPath, [asarRunner.path, ...asarArgs]);
   }
   const npxCmd = process.platform === "win32" ? "npx.cmd" : "npx";
-  return runExec(npxCmd, ["--yes", "@electron/asar", ...asarArgs]);
+  return runExec(npxCmd, ["--yes", "@electron/asar@3.4.1", ...asarArgs]);
 }
 
 function patchExtractedAsarDir(params: {
@@ -368,23 +447,12 @@ export function repackMacAppFromDists(params: {
 
   const asarRunner = asarBinPath ? ({ kind: "bin", path: asarBinPath } as const) : ({ kind: "npx" } as const);
 
-  // Create side-by-side copy if target does not exist yet (official app is NEVER modified).
-  // Use `ditto` on macOS to preserve all Electron.framework symlinks cleanly for codesign.
+  // Always copy the full official bundle so Electron framework, native modules and Info.plist
+  // stay in sync (official app is NEVER modified). Use `ditto` on macOS to preserve symlinks.
   fs.mkdirSync(path.dirname(targetAppPath), { recursive: true });
-  if (!fs.existsSync(targetAppPath)) {
+  if (path.resolve(upstreamAppPath) !== path.resolve(targetAppPath)) {
+    fs.rmSync(targetAppPath, { recursive: true, force: true });
     runExec("ditto", [upstreamAppPath, targetAppPath]);
-  } else {
-    const upAsar = path.join(upstreamAppPath, "Contents", "Resources", "app.asar");
-    const dstAsar = path.join(targetAppPath, "Contents", "Resources", "app.asar");
-    if (fs.existsSync(upAsar) && path.resolve(upAsar) !== path.resolve(dstAsar)) {
-      fs.copyFileSync(upAsar, dstAsar);
-    }
-    const upUnpacked = path.join(upstreamAppPath, "Contents", "Resources", "app.asar.unpacked");
-    const dstUnpacked = path.join(targetAppPath, "Contents", "Resources", "app.asar.unpacked");
-    if (fs.existsSync(upUnpacked) && path.resolve(upUnpacked) !== path.resolve(dstUnpacked)) {
-      fs.rmSync(dstUnpacked, { recursive: true, force: true });
-      runExec("ditto", [upUnpacked, dstUnpacked]);
-    }
   }
 
   const resourcesDir = path.join(targetAppPath, "Contents", "Resources");
@@ -397,23 +465,13 @@ export function repackMacAppFromDists(params: {
   runAsar(asarRunner, ["pack", tmpDir, asarPath, "--unpack", ASAR_UNPACK_GLOB]);
   fs.rmSync(tmpDir, { recursive: true, force: true });
 
+  writeOmnitrixIdentityMarker(resourcesDir);
+
   const asarIntegrity = computeAsarHeaderHash(fs.readFileSync(asarPath));
   const plistPath = path.join(targetAppPath, "Contents", "Info.plist");
   if (fs.existsSync(plistPath)) {
     let updatedPlist = patchInfoPlistAsarHash(fs.readFileSync(plistPath, "utf8"), asarIntegrity);
-    if (!updatedPlist.includes("<string>t3omnitrix</string>")) {
-      if (updatedPlist.includes("<key>CFBundleURLSchemes</key>")) {
-        updatedPlist = updatedPlist.replace(
-          /(<key>CFBundleURLSchemes<\/key>\s*<array>)/,
-          "$1\n\t\t\t\t<string>t3omnitrix</string>",
-        );
-      } else {
-        updatedPlist = updatedPlist.replace(
-          /<\/dict>\s*<\/plist>/,
-          `\t<key>CFBundleURLTypes</key>\n\t<array>\n\t\t<dict>\n\t\t\t<key>CFBundleURLName</key>\n\t\t\t<string>T3 Omnitrix</string>\n\t\t\t<key>CFBundleURLSchemes</key>\n\t\t\t<array>\n\t\t\t\t<string>t3omnitrix</string>\n\t\t\t</array>\n\t\t</dict>\n\t</array>\n</dict>\n</plist>`,
-        );
-      }
-    }
+    updatedPlist = patchInfoPlistIdentity(updatedPlist);
     fs.writeFileSync(plistPath, updatedPlist);
   }
 
@@ -439,6 +497,8 @@ export function repackMacAppFromDists(params: {
     }
   }
 
+  // A quarantine flag copied from a browser-downloaded T3 Code makes Gatekeeper reject the re-signed copy.
+  runExec("xattr", ["-cr", targetAppPath], { check: false });
   runExec("codesign", ["--force", "--deep", "--sign", "-", targetAppPath], { check: true });
   return { appPath: targetAppPath, asarIntegrity };
 }
@@ -493,6 +553,7 @@ export function repackWinAppFromDists(params: {
   patchExtractedAsarDir({ tmpDir, webDistDir, serverDistDir, desktopDistDir });
   runAsar(asarRunner, ["pack", tmpDir, asarPath, "--unpack", ASAR_UNPACK_GLOB]);
   fs.rmSync(tmpDir, { recursive: true, force: true });
+  writeOmnitrixIdentityMarker(path.join(targetAppPath, "resources"));
 
   const asarIntegrity = computeAsarHeaderHash(fs.readFileSync(asarPath));
   return { appPath: targetAppPath, asarIntegrity };

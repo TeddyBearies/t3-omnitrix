@@ -1,5 +1,17 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { describe, expect, it } from "vitest";
-import { computeAsarHeaderHash, OMNITRIX_FEATURE_SPECS, patchInfoPlistAsarHash } from "./index.js";
+import {
+  computeAsarHeaderHash,
+  hasIsolatedOmnitrixIdentity,
+  OMNITRIX_BUNDLE_ID,
+  OMNITRIX_DISPLAY_NAME,
+  OMNITRIX_FEATURE_SPECS,
+  OMNITRIX_IDENTITY_MARKER_FILE,
+  patchInfoPlistAsarHash,
+  patchInfoPlistIdentity,
+} from "./index.js";
 
 describe("repackager", () => {
   it("verifies all 12 Omnitrix modules are registered in the integrity manifest", () => {
@@ -42,5 +54,48 @@ describe("repackager", () => {
     `;
     const patched = patchInfoPlistAsarHash(samplePlist, hash);
     expect(patched).toContain(`<string>${hash}</string>`);
+  });
+
+  it("patches Info.plist with Omnitrix bundle id, display name, and non-conflicting URL schemes", () => {
+    const samplePlist = `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>com.t3tools.t3code</string>
+  <key>CFBundleName</key>
+  <string>T3 Code (Beta)</string>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>t3code</string>
+        <string>t3code-dev</string>
+      </array>
+    </dict>
+  </array>
+</dict>
+</plist>`;
+    const patched = patchInfoPlistIdentity(samplePlist);
+    expect(patched).toContain(`<key>CFBundleIdentifier</key>\n  <string>${OMNITRIX_BUNDLE_ID}</string>`);
+    expect(patched).toContain(`<key>CFBundleName</key>\n  <string>${OMNITRIX_DISPLAY_NAME}</string>`);
+    expect(patched).toContain(`<key>CFBundleDisplayName</key>\n\t<string>${OMNITRIX_DISPLAY_NAME}</string>`);
+    expect(patched).toContain("<string>t3omnitrix</string>");
+    expect(patched).not.toContain("<string>t3code</string>");
+    expect(patched).not.toContain("<string>t3code-dev</string>");
+  });
+
+  it("detects isolated Omnitrix identity via marker file or bundle identifier", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "omnitrix-id-test-"));
+    try {
+      const appDir = path.join(tmp, "T3 Omnitrix.app");
+      const resDir = path.join(appDir, "Contents", "Resources");
+      fs.mkdirSync(resDir, { recursive: true });
+      expect(hasIsolatedOmnitrixIdentity(appDir, "darwin")).toBe(false);
+      fs.writeFileSync(path.join(resDir, OMNITRIX_IDENTITY_MARKER_FILE), '{"isolatedData":true}');
+      expect(hasIsolatedOmnitrixIdentity(appDir, "darwin")).toBe(true);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });
