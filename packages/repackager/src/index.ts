@@ -370,6 +370,17 @@ export function runAsar(
   return runExec(npxCmd, ["--yes", "@electron/asar@3.4.1", ...asarArgs]);
 }
 
+/** Compiles the macOS Swift drag watcher helper when swiftc is available. */
+export function buildMacDragWatcher(sourceRepo: string, outBinPath: string): string | null {
+  if (process.platform !== "darwin") return null;
+  const swiftSrc = path.join(sourceRepo, "apps", "desktop", "src", "omnitrix", "dragWatcher.swift");
+  if (!fs.existsSync(swiftSrc)) return null;
+  fs.mkdirSync(path.dirname(outBinPath), { recursive: true });
+  runExec("xcrun", ["swiftc", "-O", swiftSrc, "-o", outBinPath], { cwd: sourceRepo });
+  fs.chmodSync(outBinPath, 0o755);
+  return outBinPath;
+}
+
 function patchExtractedAsarDir(params: {
   tmpDir: string;
   webDistDir: string;
@@ -484,6 +495,17 @@ export function repackMacAppFromDists(params: {
     if (dstFp !== srcFp) {
       fs.rmSync(targetOdDir, { recursive: true, force: true });
       fs.cpSync(openDesignHeadlessDir, targetOdDir, { recursive: true, verbatimSymlinks: true });
+    }
+  }
+
+  // Bundle the zero-permission Swift drag watcher (auto-drop notch shelf + Mission Control guard).
+  if (desktopDistDir) {
+    const srcWatcher = path.join(desktopDistDir, "omnitrix-drag-watcher");
+    if (fs.existsSync(srcWatcher)) {
+      const dstWatcher = path.join(resourcesDir, "omnitrix-drag-watcher");
+      fs.copyFileSync(srcWatcher, dstWatcher);
+      fs.chmodSync(dstWatcher, 0o755);
+      runExec("codesign", ["--force", "--sign", "-", dstWatcher], { check: true });
     }
   }
 

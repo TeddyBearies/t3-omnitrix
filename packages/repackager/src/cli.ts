@@ -5,6 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { omnitrixPaths, readDeviceConfig, readServerConfig } from "@t3-omnitrix/config/node";
 import {
+  buildMacDragWatcher,
   detectT3Installs,
   repackMacAppFromDists,
   repackWinAppFromDists,
@@ -294,6 +295,9 @@ async function main() {
     fs.mkdirSync(workDir, { recursive: true });
     const odHeadlessDir = path.join(sourceRepo, ".open-design-headless");
     const desktopDistDir = path.join(sourceRepo, "apps", "desktop", "dist-electron");
+    if (installs.platform === "darwin") {
+      buildMacDragWatcher(sourceRepo, path.join(desktopDistDir, "omnitrix-drag-watcher"));
+    }
     const explicitOut = flagValue("--out");
     const outPath = explicitOut ? path.resolve(explicitOut) : installs.omnitrixAppPath;
     const repacked =

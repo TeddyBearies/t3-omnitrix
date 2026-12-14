@@ -5,6 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { omnitrixPaths } from "@t3-omnitrix/config/node";
 import {
+  buildMacDragWatcher,
   detectT3Installs,
   hasIsolatedOmnitrixIdentity,
   repackMacAppFromDists,
@@ -525,6 +526,9 @@ export function exportModpack(opts: { repo: string; out: string; iconPath?: stri
   fs.cpSync(path.join(repo, "apps", "web", "dist"), path.join(stage, "web-dist"), { recursive: true });
   fs.cpSync(path.join(repo, "apps", "server", "dist"), path.join(stage, "server-dist"), { recursive: true });
   fs.cpSync(path.join(repo, "apps", "desktop", "dist-electron"), path.join(stage, "desktop-dist"), { recursive: true });
+  if (process.platform === "darwin" && !fs.existsSync(path.join(stage, "desktop-dist", "omnitrix-drag-watcher"))) {
+    buildMacDragWatcher(repo, path.join(stage, "desktop-dist", "omnitrix-drag-watcher"));
+  }
   if (opts.iconPath && fs.existsSync(opts.iconPath)) fs.copyFileSync(opts.iconPath, path.join(stage, "omnitrix.icns"));
   writeJson(path.join(stage, "omnitrix-manifest.json"), manifest);
 
