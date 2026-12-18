@@ -11,7 +11,7 @@ import {
   runExec,
   verifySourceFeatures,
 } from "./index.js";
-import { checkForUpdates, exportModpack, updateEverything } from "./updater.js";
+import { checkForUpdates, exportModpack, resolveMacBaseApp, updateEverything } from "./updater.js";
 
 const DEFAULT_RELEASE_REPO = process.env.OMNITRIX_REPO ?? "TeddyBearies/t3-omnitrix";
 
@@ -156,13 +156,22 @@ async function installFromModPack(params: {
     throw new Error("Invalid mod-pack archive: missing web-dist/ or server-dist/.");
   }
 
-  log(`-> Repacking side-by-side from ${installs.officialAppPath} ...`);
+  let baseApp = installs.officialAppPath;
+  if (installs.platform === "darwin") {
+    const manifest = JSON.parse(fs.readFileSync(path.join(extractDir, "omnitrix-manifest.json"), "utf8")) as { t3Version?: unknown };
+    if (typeof manifest.t3Version !== "string" || !/^\d+\.\d+\.\d+$/.test(manifest.t3Version)) {
+      throw new Error("The mod-pack has no valid T3 Code base version.");
+    }
+    baseApp = await resolveMacBaseApp(manifest.t3Version, baseApp, log);
+  }
+
+  log(`-> Repacking side-by-side from ${baseApp} ...`);
   log("   (Your official T3 Code install is NEVER modified.)");
 
   const repacked =
     installs.platform === "darwin"
       ? repackMacAppFromDists({
-          upstreamAppPath: installs.officialAppPath,
+          upstreamAppPath: baseApp,
           targetAppPath: installs.omnitrixAppPath,
           asarBinPath: null,
           webDistDir,
@@ -173,7 +182,7 @@ async function installFromModPack(params: {
         })
       : installs.platform === "win32"
         ? repackWinAppFromDists({
-            upstreamAppPath: installs.officialAppPath,
+            upstreamAppPath: baseApp,
             targetAppPath: installs.omnitrixAppPath,
             asarBinPath: null,
             webDistDir,
@@ -242,7 +251,16 @@ async function main() {
       ...exportModpack({ repo, out, iconPath: icon, t3Version: flagValue("--t3-version") }),
     };
   } else if (action === "install" || action === "update") {
-    result = await installFromModPack({ explicitModpack, asJson });
+    if (explicitModpack) {
+      result = await installFromModPack({ explicitModpack, asJson });
+    } else {
+      await updateEverything({
+        relaunch: action === "update",
+        skipOfficial: true,
+        log: asJson ? undefined : (message) => console.log(`-> ${message}`),
+      });
+      result = { action, ok: true };
+    }
   } else if (action === "status") {
     const verify = sourceRepo ? verifySourceFeatures(sourceRepo) : null;
     const branch = sourceRepo

@@ -203,7 +203,7 @@ async function officialMacZip(version: string): Promise<{ url: string; sha512: s
 
 /** Downloads and unpacks an official T3 Code app (verified against its sha512). Cached per version. */
 async function fetchOfficialMacApp(version: string, log: (m: string) => void): Promise<string> {
-  const dir = path.join(WORK_DIR, "official", version.replace(/^v/, ""));
+  const dir = path.join(WORK_DIR, "official", version.replace(/^v/, ""), macArch());
   const existing = fs.existsSync(dir) ? fs.readdirSync(dir).find((n) => n.endsWith(".app")) : undefined;
   if (existing) return path.join(dir, existing);
 
@@ -228,6 +228,23 @@ async function fetchOfficialMacApp(version: string, log: (m: string) => void): P
 }
 
 /** Process ids of a running app bundle, never including this updater. */
+export async function resolveMacBaseApp(
+  t3Version: string,
+  officialAppPath: string | null,
+  log: (message: string) => void,
+): Promise<string> {
+  if (officialAppPath && readMacVersion(officialAppPath) === t3Version) {
+    const plist = path.join(officialAppPath, "Contents", "Info.plist");
+    const executable = runExec("/usr/libexec/PlistBuddy", ["-c", "Print CFBundleExecutable", plist]);
+    const binary = path.join(officialAppPath, "Contents", "MacOS", executable);
+    const architectures = runExec("/usr/bin/file", ["-b", binary], { check: false });
+    const architecture = macArch() === "arm64" ? "arm64" : "x86_64";
+    if (new RegExp(`\\b${architecture}\\b`).test(architectures)) return officialAppPath;
+  }
+  log(`Getting T3 Code ${t3Version} (${macArch()}) for Omnitrix`);
+  return fetchOfficialMacApp(t3Version, log);
+}
+
 function appPids(appPath: string): { all: number[]; main: number[] } {
   const out = runExec("ps", ["-axo", "pid=,command="], { check: false });
   const all: number[] = [];
@@ -405,7 +422,7 @@ export async function updateEverything(opts: {
     const archive = path.join(downloads, "t3-omnitrix-modpack.tar.gz");
     step(`Downloading Omnitrix ${tag}`);
     const expected = (await getText(`${base}/t3-omnitrix-modpack.sha256`))?.split(/\s+/)[0]?.toLowerCase();
-    if (!expected) throw new Error(`Release ${tag} has no t3-omnitrix-modpack.sha256, so it can't be verified.`);
+    if (!expected || !/^[a-f0-9]{64}$/.test(expected)) throw new Error(`Release ${tag} has no valid mod-pack checksum.`);
     if (!fs.existsSync(archive) || fileHash(archive, "sha256", "hex") !== expected) {
       downloadFile(`${base}/t3-omnitrix-modpack.tar.gz`, archive);
       if (fileHash(archive, "sha256", "hex") !== expected) {
@@ -432,11 +449,7 @@ export async function updateEverything(opts: {
     const desktopDist = path.join(extract, "desktop-dist");
     const icon = path.join(extract, "omnitrix.icns");
     if (installs.platform === "darwin") {
-      const officialNow = installs.officialAppPath ? readMacVersion(installs.officialAppPath) : null;
-      const baseApp =
-        installs.officialAppPath && officialNow && compareVersions(officialNow, t3Version) === 0
-          ? installs.officialAppPath
-          : (step(`Getting T3 Code ${t3Version} for Omnitrix to build on`), await fetchOfficialMacApp(t3Version, step));
+      const baseApp = await resolveMacBaseApp(t3Version, installs.officialAppPath, step);
       step("Building Omnitrix");
       const staged = path.join(WORK_DIR, "staging", path.basename(installs.omnitrixAppPath));
       fs.rmSync(staged, { recursive: true, force: true });

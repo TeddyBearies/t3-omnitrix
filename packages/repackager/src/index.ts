@@ -219,7 +219,7 @@ function replaceOrInsertPlistString(plistContent: string, key: string, value: st
  */
 export function patchInfoPlistIdentity(plistContent: string): string {
   let updated = replaceOrInsertPlistString(plistContent, "CFBundleIdentifier", OMNITRIX_BUNDLE_ID);
-  updated = replaceOrInsertPlistString(updated, "CFBundleName", OMNITRIX_DISPLAY_NAME);
+  // Electron uses the upstream bundle name to locate its helper executables.
   updated = replaceOrInsertPlistString(updated, "CFBundleDisplayName", OMNITRIX_DISPLAY_NAME);
   // Strip official t3code URL schemes so official T3 Code owns t3code:// links.
   updated = updated.replace(/[ \t]*<string>t3code(?:-dev)?<\/string>\r?\n?/g, "");
@@ -473,6 +473,10 @@ export function repackMacAppFromDists(params: {
     let updatedPlist = patchInfoPlistAsarHash(fs.readFileSync(plistPath, "utf8"), asarIntegrity);
     updatedPlist = patchInfoPlistIdentity(updatedPlist);
     fs.writeFileSync(plistPath, updatedPlist);
+    const bundleName = runExec("/usr/libexec/PlistBuddy", ["-c", "Print CFBundleName", plistPath]);
+    const helperName = `${bundleName} Helper (Renderer)`;
+    const renderer = path.join(targetAppPath, "Contents", "Frameworks", `${helperName}.app`, "Contents", "MacOS", helperName);
+    fs.accessSync(renderer, fs.constants.X_OK);
   }
 
   if (openDesignHeadlessDir && fs.existsSync(path.join(openDesignHeadlessDir, ".build-fingerprint.json"))) {

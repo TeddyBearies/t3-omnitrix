@@ -26,29 +26,23 @@
 
 <br />
 
-## Install in 10 Seconds
+## Install
 
-> **Safe & non-destructive:** T3 Omnitrix creates a side-by-side **T3 Omnitrix** app from your official T3 Code install. Your official **T3 Code** app, chats, and projects are **never modified**.
+**Apple Silicon Mac:** Download the arm64 DMG from the [latest GitHub release](https://github.com/TeddyBearies/t3-omnitrix/releases/latest), open it, and drag T3 Omnitrix to Applications. The DMG contains the complete app. It requires no Node.js, package manager, or T3 Code source checkout.
 
-### Step 1 — Install Official T3 Code
-Make sure you already have official **T3 Code** installed on your Mac or Windows PC (and Node.js 20+).
+**Intel Mac and Windows:** Use the release repacker with Node.js 20 or later. It assembles the published bundles without compiling the source. Windows also requires an official T3 Code installation compatible with the mod-pack.
 
-### Step 2 — Run One Command
-
-**macOS** *(Terminal)*
+**Intel Mac** (Terminal)
 ```bash
 curl -fsSL https://raw.githubusercontent.com/TeddyBearies/t3-omnitrix/main/install.sh | bash
 ```
 
-**Windows** *(PowerShell)*
+**Windows** (PowerShell)
 ```powershell
 irm https://raw.githubusercontent.com/TeddyBearies/t3-omnitrix/main/install.ps1 | iex
 ```
 
-### Step 3 — Open **T3 Omnitrix**
-- Launch **T3 Omnitrix** from `~/Applications/T3 Omnitrix.app` (macOS) or `%LOCALAPPDATA%\Programs\T3 Omnitrix` (Windows).
-- Everything works immediately using your existing T3 session — **no second app, no extra login, no token pasting**.
-- Open **`Settings → Omnitrix`** inside T3 anytime to toggle any feature ON or OFF live.
+Open T3 Omnitrix and go to **Settings → Omnitrix**. Omnitrix uses its own app identity and leaves the official T3 Code installation in place.
 
 <div align="center">
   <br />

@@ -1,13 +1,10 @@
 name: Release Omnitrix Repacker
 
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build and attach repacker assets to (e.g. v0.3.0)"
+        description: "Existing draft release with a verified mod-pack and installer"
         required: true
 
 permissions:
@@ -35,15 +32,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" \
-              packages/repackager/dist/omnitrix-repack.mjs \
-              packages/repackager/dist/omnitrix-repack.mjs.sha256 \
-              --clobber
-          else
-            gh release create "$TAG" \
-              packages/repackager/dist/omnitrix-repack.mjs \
-              packages/repackager/dist/omnitrix-repack.mjs.sha256 \
-              --title "T3 Omnitrix $TAG" \
-              --generate-notes
-          fi
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          for asset in omnitrix-manifest.json t3-omnitrix-modpack.tar.gz t3-omnitrix-modpack.sha256; do
+            gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Fxq "$asset"
+          done
+          gh release upload "$TAG" \
+            packages/repackager/dist/omnitrix-repack.mjs \
+            packages/repackager/dist/omnitrix-repack.mjs.sha256 \
+            --clobber
