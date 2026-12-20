@@ -1,0 +1,256 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import { describe, expect, it } from "vitest";
+
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
+import { updateOmnitrixServerConfig } from "../omnitrixConfig.ts";
+import {
+  createPkcePair,
+  ExternalMcpService,
+  makeWithOptions,
+  parseMcpJsonOrSsePayload,
+} from "./ExternalMcpService.ts";
+
+function makeMemorySecretStore() {
+  const store = new Map<string, Uint8Array>();
+  return Layer.succeed(
+    ServerSecretStore.ServerSecretStore,
+    ServerSecretStore.ServerSecretStore.of({
+      get: (name) => {
+        const found = store.get(name);
+        return Effect.succeed(found !== undefined ? Option.some(found) : Option.none());
+      },
+      set: (name, value) =>
+        Effect.sync(() => {
+          store.set(name, value);
+        }),
+      create: (name, value) =>
+        Effect.sync(() => {
+          store.set(name, value);
+        }),
+      getOrCreateRandom: (name, bytes) =>
+        Effect.sync(() => {
+          const existing = store.get(name);
+          if (existing) return existing;
+          const created = new Uint8Array(bytes);
+          store.set(name, created);
+          return created;
+        }),
+      remove: (name) =>
+        Effect.sync(() => {
+          store.delete(name);
+        }),
+    }),
+  );
+}
+
+describe("ExternalMcpService", () => {
+  it("parses both plain JSON and SSE Streamable HTTP MCP payloads", () => {
+    expect(parseMcpJsonOrSsePayload('{"result":{"tools":[{"name":"get_context"}]}}')).toEqual({
+      result: { tools: [{ name: "get_context" }] },
+    });
+    expect(
+      parseMcpJsonOrSsePayload(
+        'event: message\ndata: {"result":{"tools":[{"name":"draw_frame"}]}}\n\n',
+      ),
+    ).toEqual({
+      result: { tools: [{ name: "draw_frame" }] },
+    });
+    const pkce = createPkcePair();
+    expect(pkce.verifier.length).toBeGreaterThan(20);
+    expect(pkce.challenge.length).toBeGreaterThan(20);
+    expect(pkce.challenge).not.toBe(pkce.verifier);
+  });
+
+  it("runs full OAuth PKCE flow, token refresh, per-provider filtering, activity, and disconnect", async () => {
+    const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ext-mcp-test-"));
+    let nowMs = 1_700_000_000_000;
+    const calls: Array<{ url: string; method: string; body?: string }> = [];
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const method = init?.method ?? "GET";
+      const body = typeof init?.body === "string" ? init.body : undefined;
+      calls.push({ url, method, ...(body !== undefined ? { body } : {}) });
+
+      if (url.endsWith("/.well-known/oauth-authorization-server")) {
+        return new Response(
+          JSON.stringify({
+            authorization_endpoint: "https://api.magicpath.ai/authorize",
+            token_endpoint: "https://api.magicpath.ai/token",
+            registration_endpoint: "https://api.magicpath.ai/register",
+            revocation_endpoint: "https://api.magicpath.ai/revoke",
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/register")) {
+        return new Response(JSON.stringify({ client_id: "dyn-client-123" }), { status: 201 });
+      }
+      if (url.endsWith("/token") && body?.includes("grant_type=authorization_code")) {
+        return new Response(
+          JSON.stringify({
+            access_token: "mp-access-v1",
+            refresh_token: "mp-refresh-v1",
+            token_type: "Bearer",
+            expires_in: 120,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/token") && body?.includes("grant_type=refresh_token")) {
+        return new Response(
+          JSON.stringify({
+            access_token: "mp-access-v2",
+            refresh_token: "mp-refresh-v2",
+            token_type: "Bearer",
+            expires_in: 3600,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/revoke")) {
+        return new Response("", { status: 200 });
+      }
+      if (url.endsWith("/mcp")) {
+        const parsed = body ? (JSON.parse(body) as { method?: string }) : {};
+        if (parsed.method === "initialize") {
+          return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }), {
+            status: 200,
+            headers: { "mcp-session-id": "sess-1" },
+          });
+        }
+        if (parsed.method === "tools/list") {
+          return new Response(
+            'event: message\ndata: {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"get_context"},{"name":"create_design"}]}}\n\n',
+            { status: 200, headers: { "content-type": "text/event-stream" } },
+          );
+        }
+      }
+      return new Response("Not Found", { status: 404 });
+    };
+
+    try {
+      const layer = Layer.effect(
+        ExternalMcpService,
+        makeWithOptions({ fetchImpl: mockFetch, now: () => nowMs }),
+      ).pipe(
+        Layer.provide(makeMemorySecretStore()),
+        Layer.provide(
+          Layer.succeed(ServerConfig.ServerConfig, {
+            stateDir: tmpDir,
+          } as ServerConfig.ServerConfig["Service"]),
+        ),
+      );
+
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const svc = yield* ExternalMcpService;
+
+          // Initially disconnected
+          const initial = yield* svc.list();
+          expect(initial.providers[0]?.state).toBe("disconnected");
+
+          // Start OAuth + complete callback
+          const auth = yield* svc.startAuth({
+            id: "magicpath",
+            callbackOrigin: "http://127.0.0.1:3773",
+          });
+          const authUrl = new URL(auth.authorizationUrl);
+          expect(authUrl.origin).toBe("https://api.magicpath.ai");
+          expect(authUrl.searchParams.get("client_id")).toBe("dyn-client-123");
+          expect(authUrl.searchParams.get("code_challenge_method")).toBe("S256");
+
+          const stateParam = authUrl.searchParams.get("state")!;
+          const callbackResult = yield* svc.completeAuthCallback({
+            state: stateParam,
+            code: "auth-code-xyz",
+          });
+          expect(callbackResult.ok).toBe(true);
+
+          // Single-use CSRF state cannot be replayed
+          const replay = yield* svc.completeAuthCallback({
+            state: stateParam,
+            code: "auth-code-xyz",
+          });
+          expect(replay.ok).toBe(false);
+
+          // Access token is live & resolves for enabled providers (including Antigravity)
+          expect(yield* svc.getAccessToken("magicpath")).toBe("mp-access-v1");
+          const serversForAntigravity = yield* svc.resolveSessionServers({
+            providerInstanceId: "antigravity:default",
+            proxyOrigin: "http://127.0.0.1:3773",
+            authorizationHeader: "Bearer thread-tok",
+          });
+          expect(serversForAntigravity).toHaveLength(1);
+          expect(serversForAntigravity[0]?.endpoint).toBe(
+            "http://127.0.0.1:3773/mcp/external/magicpath",
+          );
+
+          // Per-instance disable hides MagicPath only from that provider instance
+          yield* svc.setProviderAccess({
+            id: "magicpath",
+            providerInstanceId: "codex:work",
+            enabled: false,
+          });
+          expect(
+            yield* svc.resolveSessionServers({
+              providerInstanceId: "codex:work",
+              proxyOrigin: "http://127.0.0.1:3773",
+              authorizationHeader: "Bearer thread-tok",
+            }),
+          ).toHaveLength(0);
+          expect(
+            yield* svc.resolveSessionServers({
+              providerInstanceId: "codex:personal",
+              proxyOrigin: "http://127.0.0.1:3773",
+              authorizationHeader: "Bearer thread-tok",
+            }),
+          ).toHaveLength(1);
+
+          // Disabling the Brainstorm module gates all sessions without deleting tokens
+          updateOmnitrixServerConfig({ modules: { brainstorm: { enabled: false } } }, tmpDir);
+          expect(
+            yield* svc.resolveSessionServers({
+              providerInstanceId: "antigravity:default",
+              proxyOrigin: "http://127.0.0.1:3773",
+              authorizationHeader: "Bearer thread-tok",
+            }),
+          ).toHaveLength(0);
+          updateOmnitrixServerConfig({ modules: { brainstorm: { enabled: true } } }, tmpDir);
+
+          // Token auto-refreshes when approaching expiry
+          nowMs += 90_000;
+          expect(yield* svc.getAccessToken("magicpath")).toBe("mp-access-v2");
+
+          // Live probe returns discovered tools
+          const probe = yield* svc.testConnection("magicpath");
+          expect(probe.ok).toBe(true);
+          expect(probe.tools).toEqual(["get_context", "create_design"]);
+
+          // Activity tracking records and clears in-flight calls
+          yield* svc.recordToolStart("magicpath", "thread-1", "create_design");
+          const during = yield* svc.list();
+          expect(during.providers[0]?.activeThreads).toHaveLength(1);
+          expect(during.providers[0]?.activeThreads[0]?.lastTool).toBe("create_design");
+          yield* svc.recordToolEnd("magicpath", "thread-1");
+          expect((yield* svc.list()).providers[0]?.activeThreads).toHaveLength(0);
+
+          // Disconnect revokes token and clears stored credentials
+          const afterDisconnect = yield* svc.disconnect("magicpath");
+          expect(afterDisconnect.providers[0]?.state).toBe("disconnected");
+          expect(yield* svc.getAccessToken("magicpath")).toBeNull();
+          expect(calls.some((c) => c.url.endsWith("/revoke"))).toBe(true);
+        }).pipe(Effect.provide(layer)),
+      );
+    } finally {
+      NodeFS.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});

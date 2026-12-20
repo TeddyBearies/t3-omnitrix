@@ -437,6 +437,42 @@ index 280c5ad6c6716e082df03dcae7787ee17ef7d158..47ee657d82374e145abe10e8b6a17839
 +    },
 +  },
  } satisfies DesktopBridge);
+diff --git a/apps/desktop/src/preview/BrowserImport/BrowserImport.ts b/apps/desktop/src/preview/BrowserImport/BrowserImport.ts
+index e5f8665d113580394bcd490be7d9fddcad58f1dc..b4e437cc02042b20a43a97eea0344e5af34442ef 100644
+--- a/apps/desktop/src/preview/BrowserImport/BrowserImport.ts
++++ b/apps/desktop/src/preview/BrowserImport/BrowserImport.ts
+@@ -345,8 +345,30 @@ export const make = Effect.gen(function* BrowserImportMake() {
+         ),
+       );
+ 
++    const allowedDomains = input.input.allowedDomains
++      ?.map((domain) => domain.trim().toLowerCase().replace(/^\.+/, ""))
++      .filter((domain) => domain.length > 0);
++    const filteredResult: CookieReadResult =
++      allowedDomains && allowedDomains.length > 0
++        ? {
++            cookies: result.cookies.filter((cookie) => {
++              const host = (cookie.domain ?? "").trim().toLowerCase().replace(/^\.+/, "");
++              return allowedDomains.some(
++                (allowed) => host === allowed || host.endsWith(`.${allowed}`),
++              );
++            }),
++            undecryptable: result.undecryptable,
++            undecryptableHosts: result.undecryptableHosts.filter((hostRaw) => {
++              const host = hostRaw.trim().toLowerCase().replace(/^\.+/, "");
++              return allowedDomains.some(
++                (allowed) => host === allowed || host.endsWith(`.${allowed}`),
++              );
++            }),
++          }
++        : result;
++
+     // Chromium serializes writes; a rejected cookie should not prevent the others.
+-    return yield* writeCookies(session, result);
++    return yield* writeCookies(session, filteredResult);
+   });
+ 
+   return BrowserImport.of({ listSources, importCookies });
 diff --git a/apps/desktop/vite.config.ts b/apps/desktop/vite.config.ts
 index f4e04317e49246522b63a38979c7184a66b3fda0..7ad1ffad3c4f5e250996f66a22fa96f94433c04f 100644
 --- a/apps/desktop/vite.config.ts

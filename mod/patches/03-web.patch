@@ -33,6 +33,25 @@ index 051e3090a5d48f880323cafdb75ae6e9e739e799..76c10e04fd22c43e98072d0c57708958
        #boot-shell {
          position: relative;
          overflow: hidden;
+diff --git a/apps/web/src/AppRoot.tsx b/apps/web/src/AppRoot.tsx
+index 279e1b70d5fa002e34ee535648ffa70ffa1717ba..15557a84860f45004d35a90666cb5c766735d7fe 100644
+--- a/apps/web/src/AppRoot.tsx
++++ b/apps/web/src/AppRoot.tsx
+@@ -1,5 +1,6 @@
+ import { RouterProvider } from "@tanstack/react-router";
+ 
++import { BrainstormBrowserHost } from "./browser/BrainstormBrowserHost";
+ import { ElectronBrowserHost } from "./browser/ElectronBrowserHost";
+ import { QuitHoldOverlay } from "./components/QuitHoldOverlay";
+ import { I18nProvider } from "./i18n/I18nProvider";
+@@ -13,6 +14,7 @@ export function AppRoot({ router }: { readonly router: AppRouter }) {
+       <AppAtomRegistryProvider>
+         <RouterProvider router={router} />
+         <ElectronBrowserHost />
++        <BrainstormBrowserHost />
+         <QuitHoldOverlay />
+       </AppAtomRegistryProvider>
+     </I18nProvider>
 diff --git a/apps/web/src/bootstrap.ts b/apps/web/src/bootstrap.ts
 index b6f422c5d68f4dd5bbcd95b1cd66812745957462..3e4313493c19da38da4ef5b38b6cf011032b9a24 100644
 --- a/apps/web/src/bootstrap.ts
@@ -51,6 +70,18 @@ index b6f422c5d68f4dd5bbcd95b1cd66812745957462..3e4313493c19da38da4ef5b38b6cf011
 +    ? import("./omnitrixDialMain").then(({ startup }) => startup)
 +    : import("./main").then(({ startup }) => startup)
 +).catch(showBootError);
+diff --git a/apps/web/src/closedViewStore.ts b/apps/web/src/closedViewStore.ts
+index 2578922db3d1187e29106e29e20d19129d23c8d1..7ccf6fa367faf20435bdafcf3823b1e098404f3c 100644
+--- a/apps/web/src/closedViewStore.ts
++++ b/apps/web/src/closedViewStore.ts
+@@ -63,6 +63,7 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
+     case "diff":
+     case "files":
+     case "pull-requests":
++    case "brainstorm":
+       return surface.id === surface.kind;
+     case "preview":
+       return surface.resourceId === null || typeof surface.resourceId === "string";
 diff --git a/apps/web/src/components/AppSidebarLayout.browser.test.tsx b/apps/web/src/components/AppSidebarLayout.browser.test.tsx
 index c97ea5e6412aa03730e1c7eeec996e57b18359d3..2df440495a874210a983cca7d7dbcaa4a12a17f8 100644
 --- a/apps/web/src/components/AppSidebarLayout.browser.test.tsx
@@ -510,7 +541,7 @@ index f6062475ac25b09d5adc5ff71b6bec1872b6f2ef..9d4b646d9f6be63ed6ad8dcb0ec9618e
        chip
      ) : (
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..56835de313e919b6bb2a85bb6104cfd9bdf6072b 100644
+index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..5c4cdfbc5dc4b119f61f7a5c1938ebfda0fe5535 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
 @@ -81,6 +81,7 @@ import {
@@ -521,7 +552,26 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..56835de313e919b6bb2a85bb6104cfd9
    ProviderInteractionMode,
    resolveIdleCompaction,
    RuntimeMode,
-@@ -3247,37 +3248,50 @@ export default function ChatView(props: ChatViewProps) {
+@@ -185,6 +186,7 @@ import {
+   selectThreadRightPanelState,
+   useRightPanelStore,
+ } from "../rightPanelStore";
++import { useOmnitrixConfig } from "../omnitrixConfig";
+ import { isPreviewSupportedInRuntime, useThreadPreviewState } from "../previewStateStore";
+ import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
+ import {
+@@ -2418,8 +2420,10 @@ export default function ChatView(props: ChatViewProps) {
+         branchPullRequest: activeThreadShell?.branchPullRequest ?? activeThread.branchPullRequest,
+       })
+     : null;
++  const omnitrixConfig = useOmnitrixConfig();
+   const {
+     activateRightPanelSurfaceStable,
++    addBrainstormSurfaceStable,
+     addDeviceSurfaceStable,
+     addDiffSurfaceStable,
+     addFilesSurfaceStable,
+@@ -3247,37 +3251,50 @@ export default function ChatView(props: ChatViewProps) {
      );
  
    const pendingSidebarFileDrops = useSidebarPendingFileDropStore((state) => state.pending);
@@ -586,7 +636,7 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..56835de313e919b6bb2a85bb6104cfd9
    ]);
  
    const addDroppedFilesToComposer = useStableCallback(
-@@ -3444,6 +3458,14 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3444,6 +3461,14 @@ export default function ChatView(props: ChatViewProps) {
                isServerThread={isServerThread}
                activeThreadTitle={activeThread.title}
                activeThreadLinkOrigin={activeThreadShell?.linkOrigin?.label ?? null}
@@ -601,6 +651,16 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..56835de313e919b6bb2a85bb6104cfd9
                activeProject={activeProject ?? null}
                parentThreadLink={headerParentThreadLink}
                onOpenThread={onOpenRelatedThreadStable}
+@@ -4108,6 +4133,9 @@ export default function ChatView(props: ChatViewProps) {
+           onAddPullRequest={addPullRequestSurfaceStable}
+           onAddPullRequests={addPullRequestsSurfaceStable}
+           onAddDevice={addDeviceSurfaceStable}
++          onAddBrainstorm={
++            omnitrixConfig.modules.brainstorm.enabled ? addBrainstormSurfaceStable : undefined
++          }
+           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
+           browserAvailable={canOperatePreview && browserAvailable}
+           terminalAvailable={activeProject !== null && canOperateTerminal}
 diff --git a/apps/web/src/components/CommandPalette.tsx b/apps/web/src/components/CommandPalette.tsx
 index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..eee4e26f30aeb328387f0560e80fa2dc790daf4b 100644
 --- a/apps/web/src/components/CommandPalette.tsx
@@ -715,6 +775,101 @@ index 0ecc4ece2d0c22889694e468f5221a92d4b279aa..a174fb1d46dfb2a63864d4768cfe2246
        {props.settings ? (
          <span className="flex pointer-fine:invisible pointer-fine:in-data-highlighted:visible">
            {props.settings}
+diff --git a/apps/web/src/components/RightPanelTabs.tsx b/apps/web/src/components/RightPanelTabs.tsx
+index 2ce8f22f63f5e88da3858d49f1aa088d88da84d9..5cc7adc866f735dbaaa14db1a4b3a7d6a97843e0 100644
+--- a/apps/web/src/components/RightPanelTabs.tsx
++++ b/apps/web/src/components/RightPanelTabs.tsx
+@@ -39,6 +39,7 @@ import { restrictToFirstScrollableAncestor, restrictToHorizontalAxis } from "@dn
+ import { horizontalListSortingStrategy, SortableContext, useSortable } from "@dnd-kit/sortable";
+ import { CSS } from "@dnd-kit/utilities";
+ import {
++  BrainCircuit,
+   CircleDotIcon,
+   Smartphone,
+   ChevronDown,
+@@ -149,6 +150,8 @@ export interface RightPanelTabsProps {
+   onAddPullRequest: () => void;
+   onAddPullRequests: () => void;
+   onAddDevice: () => void;
++  /** Absent when Brainstorm is turned off in Omnitrix settings. */
++  onAddBrainstorm?: (() => void) | undefined;
+   /** Absent where side chats are not offered. */
+   onAddSideChat?: (() => void) | undefined;
+   browserAvailable: boolean;
+@@ -333,6 +336,8 @@ function RightPanelEmptyState(props: {
+   onAddPullRequest: () => void;
+   onAddPullRequests: () => void;
+   onAddDevice: () => void;
++  /** Absent when Brainstorm is turned off in Omnitrix settings. */
++  onAddBrainstorm?: (() => void) | undefined;
+   /** Absent where side chats are not offered. */
+   onAddSideChat?: (() => void) | undefined;
+   browserAvailable: boolean;
+@@ -407,6 +412,19 @@ function RightPanelEmptyState(props: {
+       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
+       onClick: props.onAddDevice,
+     },
++    ...(props.onAddBrainstorm
++      ? [
++          {
++            label: msg("Brainstorm"),
++            description: msg("Visual ideation canvas powered by MagicPath."),
++            icon: BrainCircuit,
++            shortcut: "R",
++            available: true,
++            disabledReason: "",
++            onClick: props.onAddBrainstorm,
++          },
++        ]
++      : []),
+     ...(props.onAddSideChat
+       ? [
+           {
+@@ -614,6 +632,8 @@ function surfaceTitle(
+       return surface.title ?? surface.target?.name ?? resolve(msg("Device"));
+     case "side-chat":
+       return resolve(msg("Side chat"));
++    case "brainstorm":
++      return resolve(msg("Brainstorm"));
+     case "preview": {
+       const snapshot = surface.resourceId ? sessions[surface.resourceId] : null;
+       if (!snapshot || snapshot.navStatus._tag === "Idle") return resolve(msg("Browser"));
+@@ -706,6 +726,8 @@ function SurfaceIcon({
+       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
+     case "side-chat":
+       return <SideChatTabIcon environmentId={environmentId} threadId={surface.threadId} />;
++    case "brainstorm":
++      return <BrainCircuit className="size-3 shrink-0 text-amber-500" />;
+     case "device":
+       return surface.target?.platform === "ios" ? (
+         <AppleIcon className="size-3 shrink-0" />
+@@ -1225,6 +1247,18 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
+       disabledReason: messages(SURFACE_DISABLED_REASONS.device),
+       onClick: props.onAddDevice,
+     },
++    ...(props.onAddBrainstorm
++      ? [
++          {
++            label: msg("Brainstorm"),
++            icon: BrainCircuit,
++            shortcut: "R",
++            available: true,
++            disabledReason: "",
++            onClick: props.onAddBrainstorm,
++          },
++        ]
++      : []),
+     ...(props.onAddSideChat
+       ? [
+           {
+@@ -1642,6 +1676,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
+             onAddPullRequest={props.onAddPullRequest}
+             onAddPullRequests={props.onAddPullRequests}
+             onAddDevice={props.onAddDevice}
++            onAddBrainstorm={props.onAddBrainstorm}
+             onAddSideChat={props.onAddSideChat}
+             browserAvailable={props.browserAvailable}
+             terminalAvailable={props.terminalAvailable}
 diff --git a/apps/web/src/components/Sidebar.browser.test.tsx b/apps/web/src/components/Sidebar.browser.test.tsx
 index b99591c92b1127071d98f8d60d1f61d0fbce4904..36c2e4dc9ad9e19379e10f583af5e00e551ce2e3 100644
 --- a/apps/web/src/components/Sidebar.browser.test.tsx
@@ -4875,6 +5030,38 @@ index 254b1ffeac9370d02ca64816bfdb24093a556b20..a2d30d70d6632b9450839d893882cd4b
                    onKeyDown={(event) => {
                      if (event.key !== "ArrowLeft" || event.altKey || event.ctrlKey || event.metaKey)
                        return;
+diff --git a/apps/web/src/components/chat/RightPanelSurfaceContent.tsx b/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
+index 80f27c8dce5689c8171a9e53c55359a777f86178..63d231a3869636dc6e672d2b42d297df0d59ecab 100644
+--- a/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
++++ b/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
+@@ -31,6 +31,9 @@ import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel"
+ const PreviewPanel = lazy(() =>
+   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
+ );
++const BrainstormPanel = lazy(() =>
++  import("../brainstorm/BrainstormPanel").then((module) => ({ default: module.BrainstormPanel })),
++);
+ const DiffPanel = lazy(() => import("../DiffPanel"));
+ const DevicePanel = lazy(() =>
+   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
+@@ -101,6 +104,17 @@ export function RightPanelSurfaceContent(props: {
+           />
+         </Suspense>
+       );
++    case "brainstorm":
++      return (
++        <Suspense fallback={null}>
++          <BrainstormPanel
++            threadRef={threadRef}
++            environmentId={props.environmentId}
++            projectId={props.files.projectId ?? null}
++            visible={visible}
++          />
++        </Suspense>
++      );
+     case "terminal":
+       return (
+         <PersistentThreadTerminalPanel
 diff --git a/apps/web/src/components/chat/ThreadDetailsUsage.tsx b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
 index b2e09a35c52642612c29287847349f4ff73be2d6..4a14611b3d679de4ae733aa11f75d6d6ac6adb80 100644
 --- a/apps/web/src/components/chat/ThreadDetailsUsage.tsx
@@ -5211,6 +5398,48 @@ index f0e429415d0bd3b0f37a7c500f66c7045d27e6d1..8240a76f73f3741ea3b28a1c4870b9f2
      return insertedAny;
    };
  
+diff --git a/apps/web/src/components/chat/useRightPanelActions.ts b/apps/web/src/components/chat/useRightPanelActions.ts
+index c2da4e2f6dd5b6f02c1ec74f95bf97288304d313..9026438fd8ce0d3e4b2ecb15b80ac6d1c30cea13 100644
+--- a/apps/web/src/components/chat/useRightPanelActions.ts
++++ b/apps/web/src/components/chat/useRightPanelActions.ts
+@@ -16,6 +16,7 @@ import {
+ } from "@t3tools/client-runtime/state/runtime";
+ import { useDiffPanelStore } from "../../diffPanelStore";
+ import { type ThreadPanelPresentation } from "../../rightPanelLayout";
++import { readOmnitrixConfig } from "../../omnitrixConfig";
+ import {
+   selectThreadPanelOpen,
+   type RightPanelSurface,
+@@ -160,6 +161,15 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
+     useRightPanelStore.getState().open(activeThreadRef, "device");
+   };
+   const addDeviceSurfaceStable = useStableCallback(addDeviceSurface);
++  const addBrainstormSurface = () => {
++    if (!activeThreadRef || !readOmnitrixConfig().modules.brainstorm.enabled) return;
++    useRightPanelStore.getState().open(activeThreadRef, "brainstorm");
++  };
++  const addBrainstormSurfaceStable = useStableCallback(addBrainstormSurface);
++  const toggleBrainstormSurface = () => {
++    if (!activeThreadRef || !readOmnitrixConfig().modules.brainstorm.enabled) return;
++    useRightPanelStore.getState().toggle(activeThreadRef, "brainstorm");
++  };
+   const openFileSurface = (relativePath: string) => {
+     if (!activeThreadRef || !activeProject) return;
+     useRightPanelStore.getState().openFile(activeThreadRef, relativePath);
+@@ -323,11 +333,13 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
+       if (!event.repeat) closeRightPanelSurface(activeRightPanelSurface);
+     },
+     "diff.toggle": () => onToggleDiff(),
++    "brainstorm.toggle": () => toggleBrainstormSurface(),
+   } satisfies ChatShortcutCommands;
+ 
+   return {
+     shortcuts,
+     activateRightPanelSurfaceStable,
++    addBrainstormSurfaceStable,
+     addDeviceSurfaceStable,
+     addDiffSurfaceStable,
+     addFilesSurfaceStable,
 diff --git a/apps/web/src/components/onboarding/WelcomePage.tsx b/apps/web/src/components/onboarding/WelcomePage.tsx
 index 5c1b4218117fc538b60ea0d9a37f08220f6212f9..d525b7efc43adf155eb0a31d06971bb8b480e933 100644
 --- a/apps/web/src/components/onboarding/WelcomePage.tsx
@@ -5627,6 +5856,18 @@ index cd2edf604458a00e6efddf89f944c272df5205bb..2259e01e686cb0e86d90483f79a2bc90
      if (isAcpRegistry && !isLocalAcp) {
        setCreatedInstanceId(brandedId);
        setIsSaving(false);
+diff --git a/apps/web/src/components/settings/KeybindingsSettings.logic.ts b/apps/web/src/components/settings/KeybindingsSettings.logic.ts
+index e90f58d7566beb358a6befbfe08984f91067fb4d..1e2b503b6cdf575628d3c9f9e5c6c1217b97781a 100644
+--- a/apps/web/src/components/settings/KeybindingsSettings.logic.ts
++++ b/apps/web/src/components/settings/KeybindingsSettings.logic.ts
+@@ -430,6 +430,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
+   "pullRequest.copyNumber": msg("Pull Request: Copy Number"),
+   "diff.toggle": msg("Diff: Toggle"),
+   "preview.toggle": msg("Preview: Toggle"),
++  "brainstorm.toggle": msg("Brainstorm: Toggle"),
+   "preview.refresh": msg("Preview: Refresh"),
+   "preview.zoomIn": msg("Preview: Zoom In"),
+   "preview.zoomOut": msg("Preview: Zoom Out"),
 diff --git a/apps/web/src/components/settings/ProjectIconPickerDialog.tsx b/apps/web/src/components/settings/ProjectIconPickerDialog.tsx
 index 44942c2ce0c47d843f2c27fdb8bdc2033d5622e7..f41365e488c4cdfb4c2d19bab1f53b8a26f67577 100644
 --- a/apps/web/src/components/settings/ProjectIconPickerDialog.tsx
@@ -8140,7 +8381,7 @@ index 64a81e20a53e4c097382dcb3e75b948cf038f61c..6fccd21f50cd24d8fb7c7b1072e4c621
    { days: 1, label: msg("Past 24h"), command: "usage.period.day" },
    { days: 7, label: msg("7 days"), command: "usage.period.week" },
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index 5439ee39688eade31897af144b50a5f5383f290e..c370f03a92a368fb0d15d214cb07da7331258961 100644
+index 5439ee39688eade31897af144b50a5f5383f290e..c65212a9f328d11083858f0d3ff11ca913f5759c 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
 @@ -1319,6 +1319,13 @@
@@ -10180,7 +10421,7 @@ index 5439ee39688eade31897af144b50a5f5383f290e..c370f03a92a368fb0d15d214cb07da73
    "8367779e149f723b": "Anfrage an die primäre Umgebung während {operation} fehlgeschlagen (HTTP {status}).",
    "c5cd027743a2b5a6": "Ungültiges Kopplungstoken. Prüfe das Token und versuch es erneut.",
    "0e4b49c8203aae81": "Zeitüberschreitung beim Warten auf eine authentifizierte Sitzung nach dem Bootstrap.",
-@@ -12196,5 +13347,46 @@
+@@ -12196,5 +13347,49 @@
    "27d76249d09eb69f": "Review-Leitfaden bereit",
    "faa3bb26abb39c93": "Review-Leitfaden fehlgeschlagen",
    "b7df38b7d8792d78": "Leitfaden öffnen",
@@ -10226,10 +10467,13 @@ index 5439ee39688eade31897af144b50a5f5383f290e..c370f03a92a368fb0d15d214cb07da73
 +  "53a37b6e974ef8ef": "Start one automatically",
 +  "608beb828bfa545f": "Open Design engine address",
 +  "32915eeb234c0de0": "Use an Open Design that's already running, like http://127.0.0.1:65234.",
-+  "7648761533264401": "Playable Action Wheel Studio"
++  "7648761533264401": "Playable Action Wheel Studio",
++  "7ab20ce86c6d99de": "Brainstorm",
++  "1a2cd9a074a0ba3c": "Visuelle Ideen-Leinwand mit MagicPath.",
++  "3bee013149773408": "Brainstorm: Umschalten"
  }
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index c378e66342505d9a5fa15fb0767a74aad29325d5..b37ce05e89eb437b3bfd14eff3ea6c280e2440f6 100644
+index c378e66342505d9a5fa15fb0767a74aad29325d5..15b15c37900ea64f719df60d1fd2c2f655062055 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
 @@ -1319,6 +1319,13 @@
@@ -12269,7 +12513,7 @@ index c378e66342505d9a5fa15fb0767a74aad29325d5..b37ce05e89eb437b3bfd14eff3ea6c28
    "8367779e149f723b": "Primary environment request failed during {operation} (HTTP {status}).",
    "c5cd027743a2b5a6": "Invalid pairing token. Check the token and try again.",
    "0e4b49c8203aae81": "Timed out waiting for authenticated session after bootstrap.",
-@@ -12205,5 +13356,46 @@
+@@ -12205,5 +13356,49 @@
    "27d76249d09eb69f": "Review guide ready",
    "faa3bb26abb39c93": "Review guide failed",
    "b7df38b7d8792d78": "Open guide",
@@ -12315,10 +12559,13 @@ index c378e66342505d9a5fa15fb0767a74aad29325d5..b37ce05e89eb437b3bfd14eff3ea6c28
 +  "53a37b6e974ef8ef": "Start one automatically",
 +  "608beb828bfa545f": "Open Design engine address",
 +  "32915eeb234c0de0": "Use an Open Design that's already running, like http://127.0.0.1:65234.",
-+  "7648761533264401": "Playable Action Wheel Studio"
++  "7648761533264401": "Playable Action Wheel Studio",
++  "7ab20ce86c6d99de": "Brainstorm",
++  "1a2cd9a074a0ba3c": "Visual ideation canvas powered by MagicPath.",
++  "3bee013149773408": "Brainstorm: Toggle"
  }
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 1538850527718730a5137e340ce7f8f44d40e643..2dc154a7e48dcb5d073d5bd1db60c3efeda3f50d 100644
+index 1538850527718730a5137e340ce7f8f44d40e643..a2c8d03656b6ec521c90b1164ee60d3a2b418cad 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
 @@ -1319,6 +1319,13 @@
@@ -14358,7 +14605,7 @@ index 1538850527718730a5137e340ce7f8f44d40e643..2dc154a7e48dcb5d073d5bd1db60c3ef
    "8367779e149f723b": "Falló una solicitud al entorno principal durante {operation} (HTTP {status}).",
    "c5cd027743a2b5a6": "El token de emparejamiento no es válido. Revísalo e inténtalo de nuevo.",
    "0e4b49c8203aae81": "Se agotó el tiempo de espera de la sesión autenticada tras el arranque.",
-@@ -12191,5 +13342,46 @@
+@@ -12191,5 +13342,49 @@
    "27d76249d09eb69f": "Guía de revisión lista",
    "faa3bb26abb39c93": "Falló la guía de revisión",
    "b7df38b7d8792d78": "Abrir guía",
@@ -14404,10 +14651,13 @@ index 1538850527718730a5137e340ce7f8f44d40e643..2dc154a7e48dcb5d073d5bd1db60c3ef
 +  "53a37b6e974ef8ef": "Start one automatically",
 +  "608beb828bfa545f": "Open Design engine address",
 +  "32915eeb234c0de0": "Use an Open Design that's already running, like http://127.0.0.1:65234.",
-+  "7648761533264401": "Playable Action Wheel Studio"
++  "7648761533264401": "Playable Action Wheel Studio",
++  "7ab20ce86c6d99de": "Brainstorm",
++  "1a2cd9a074a0ba3c": "Lienzo de ideación visual con MagicPath.",
++  "3bee013149773408": "Brainstorm: Alternar"
  }
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index b9166940ccf6600d3a91ab869aa0279f7c05258a..c62a8111a60b27681e690ed2cd8c6d27298419d6 100644
+index b9166940ccf6600d3a91ab869aa0279f7c05258a..559ad446d7cf076dff579af43b06feabc8c17a63 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
 @@ -1319,6 +1319,13 @@
@@ -16447,7 +16697,7 @@ index b9166940ccf6600d3a91ab869aa0279f7c05258a..c62a8111a60b27681e690ed2cd8c6d27
    "8367779e149f723b": "La requête vers l’environnement principal a échoué pendant {operation} (HTTP {status}).",
    "c5cd027743a2b5a6": "Jeton d’appairage non valide. Vérifiez le jeton et réessayez.",
    "0e4b49c8203aae81": "Délai dépassé en attendant la session authentifiée après l’amorçage.",
-@@ -12196,5 +13347,46 @@
+@@ -12196,5 +13347,49 @@
    "27d76249d09eb69f": "Guide de revue prêt",
    "faa3bb26abb39c93": "Échec du guide de revue",
    "b7df38b7d8792d78": "Ouvrir le guide",
@@ -16493,10 +16743,13 @@ index b9166940ccf6600d3a91ab869aa0279f7c05258a..c62a8111a60b27681e690ed2cd8c6d27
 +  "53a37b6e974ef8ef": "Start one automatically",
 +  "608beb828bfa545f": "Open Design engine address",
 +  "32915eeb234c0de0": "Use an Open Design that's already running, like http://127.0.0.1:65234.",
-+  "7648761533264401": "Playable Action Wheel Studio"
++  "7648761533264401": "Playable Action Wheel Studio",
++  "7ab20ce86c6d99de": "Brainstorm",
++  "1a2cd9a074a0ba3c": "Canevas d'idéation visuelle propulsé par MagicPath.",
++  "3bee013149773408": "Brainstorm : Basculer"
  }
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index da6a34749df883d48fa5ec7db9008751c412cd09..7c7cc49ed1d7282dbae90797605f793ee77c4057 100644
+index da6a34749df883d48fa5ec7db9008751c412cd09..7e5a0561bbece48ddb71dae393930c29ab15e648 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
 @@ -1319,6 +1319,13 @@
@@ -18535,7 +18788,7 @@ index da6a34749df883d48fa5ec7db9008751c412cd09..7c7cc49ed1d7282dbae90797605f793e
    "8367779e149f723b": "プライマリ環境へのリクエストが {operation} 中に失敗しました (HTTP {status})。",
    "c5cd027743a2b5a6": "ペアリングトークンが無効です。トークンを確認して、もう一度お試しください。",
    "0e4b49c8203aae81": "ブートストラップ後、認証済みセッションの待機がタイムアウトしました。",
-@@ -12144,5 +13294,46 @@
+@@ -12144,5 +13294,49 @@
    "27d76249d09eb69f": "レビューガイドの準備ができました",
    "faa3bb26abb39c93": "レビューガイドの作成に失敗しました",
    "b7df38b7d8792d78": "ガイドを開く",
@@ -18581,10 +18834,13 @@ index da6a34749df883d48fa5ec7db9008751c412cd09..7c7cc49ed1d7282dbae90797605f793e
 +  "53a37b6e974ef8ef": "Start one automatically",
 +  "608beb828bfa545f": "Open Design engine address",
 +  "32915eeb234c0de0": "Use an Open Design that's already running, like http://127.0.0.1:65234.",
-+  "7648761533264401": "Playable Action Wheel Studio"
++  "7648761533264401": "Playable Action Wheel Studio",
++  "7ab20ce86c6d99de": "Brainstorm",
++  "1a2cd9a074a0ba3c": "MagicPath によるビジュアル・アイデアキャンバス。",
++  "3bee013149773408": "Brainstorm: 切り替え"
  }
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index f38e81a9b93989d17c0eda0dedd40d6c3a7ef3d3..d77b3a4fadb9c303fa03d31e29685d63d6c44e47 100644
+index f38e81a9b93989d17c0eda0dedd40d6c3a7ef3d3..534cbfa739ef148fe4e81fb9d315ce979bfae078 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
 @@ -1319,6 +1319,13 @@
@@ -20623,7 +20879,7 @@ index f38e81a9b93989d17c0eda0dedd40d6c3a7ef3d3..d77b3a4fadb9c303fa03d31e29685d63
    "8367779e149f723b": "{operation} 중 기본 환경 요청에 실패했습니다(HTTP {status}).",
    "c5cd027743a2b5a6": "잘못된 페어링 토큰입니다. 토큰을 확인하고 다시 시도하세요.",
    "0e4b49c8203aae81": "부트스트랩 후 인증된 세션을 기다리다 시간이 초과되었습니다.",
-@@ -12140,5 +13290,46 @@
+@@ -12140,5 +13290,49 @@
    "27d76249d09eb69f": "검토 가이드 준비됨",
    "faa3bb26abb39c93": "검토 가이드 실패",
    "b7df38b7d8792d78": "가이드 열기",
@@ -20669,10 +20925,13 @@ index f38e81a9b93989d17c0eda0dedd40d6c3a7ef3d3..d77b3a4fadb9c303fa03d31e29685d63
 +  "53a37b6e974ef8ef": "Start one automatically",
 +  "608beb828bfa545f": "Open Design engine address",
 +  "32915eeb234c0de0": "Use an Open Design that's already running, like http://127.0.0.1:65234.",
-+  "7648761533264401": "Playable Action Wheel Studio"
++  "7648761533264401": "Playable Action Wheel Studio",
++  "7ab20ce86c6d99de": "Brainstorm",
++  "1a2cd9a074a0ba3c": "MagicPath 기반 시각적 아이디어 캔버스.",
++  "3bee013149773408": "Brainstorm: 전환"
  }
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 24ce6764ab312c0d95c39c915b54103a0fd9ab21..1dbc26b300c13acbc20dac8eb0050c516d661a1b 100644
+index 24ce6764ab312c0d95c39c915b54103a0fd9ab21..8a0dcdd26ad0411a509c99f78a81b8b66a4aaaa3 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
 @@ -1319,6 +1319,13 @@
@@ -22712,7 +22971,7 @@ index 24ce6764ab312c0d95c39c915b54103a0fd9ab21..1dbc26b300c13acbc20dac8eb0050c51
    "8367779e149f723b": "A requisição ao ambiente principal falhou durante {operation} (HTTP {status}).",
    "c5cd027743a2b5a6": "Token de pareamento inválido. Verifique o token e tente novamente.",
    "0e4b49c8203aae81": "Tempo esgotado aguardando a sessão autenticada após a inicialização.",
-@@ -12195,5 +13346,46 @@
+@@ -12195,5 +13346,49 @@
    "27d76249d09eb69f": "Guia de revisão pronto",
    "faa3bb26abb39c93": "O guia de revisão falhou",
    "b7df38b7d8792d78": "Abrir guia",
@@ -22758,10 +23017,13 @@ index 24ce6764ab312c0d95c39c915b54103a0fd9ab21..1dbc26b300c13acbc20dac8eb0050c51
 +  "53a37b6e974ef8ef": "Start one automatically",
 +  "608beb828bfa545f": "Open Design engine address",
 +  "32915eeb234c0de0": "Use an Open Design that's already running, like http://127.0.0.1:65234.",
-+  "7648761533264401": "Playable Action Wheel Studio"
++  "7648761533264401": "Playable Action Wheel Studio",
++  "7ab20ce86c6d99de": "Brainstorm",
++  "1a2cd9a074a0ba3c": "Canvas visual de ideação com MagicPath.",
++  "3bee013149773408": "Brainstorm: Alternar"
  }
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index a5f0c249e2ffc2be56462b457778a176924b8c9b..1f98cd4805ea4ae601a6c0fd232e11edabb82714 100644
+index a5f0c249e2ffc2be56462b457778a176924b8c9b..909df5eb9503d5638f88fb2b7197442a36ec9bc2 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
 @@ -1319,6 +1319,13 @@
@@ -24802,7 +25064,7 @@ index a5f0c249e2ffc2be56462b457778a176924b8c9b..1f98cd4805ea4ae601a6c0fd232e11ed
    "8367779e149f723b": "Запрос к основному окружению не удался во время {operation} (HTTP {status}).",
    "c5cd027743a2b5a6": "Недействительный токен сопряжения. Проверьте токен и попробуйте ещё раз.",
    "0e4b49c8203aae81": "Истекло время ожидания аутентифицированного сеанса после начальной загрузки.",
-@@ -12195,5 +13347,46 @@
+@@ -12195,5 +13347,49 @@
    "27d76249d09eb69f": "Гид по ревью готов",
    "faa3bb26abb39c93": "Не удалось создать гид по ревью",
    "b7df38b7d8792d78": "Открыть гид",
@@ -24848,10 +25110,13 @@ index a5f0c249e2ffc2be56462b457778a176924b8c9b..1f98cd4805ea4ae601a6c0fd232e11ed
 +  "53a37b6e974ef8ef": "Start one automatically",
 +  "608beb828bfa545f": "Open Design engine address",
 +  "32915eeb234c0de0": "Use an Open Design that's already running, like http://127.0.0.1:65234.",
-+  "7648761533264401": "Playable Action Wheel Studio"
++  "7648761533264401": "Playable Action Wheel Studio",
++  "7ab20ce86c6d99de": "Brainstorm",
++  "1a2cd9a074a0ba3c": "Визуальный холст для идей на базе MagicPath.",
++  "3bee013149773408": "Brainstorm: Переключить"
  }
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index 353df28a8a9aa036f0fc25eb10340f3a03156f99..e6222a9f51a3dbb97d852ae969ad197fda5b92a1 100644
+index 353df28a8a9aa036f0fc25eb10340f3a03156f99..6a0834d38909e492c8a029e44481f281d7e87db1 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
 @@ -1319,6 +1319,13 @@
@@ -26891,7 +27156,7 @@ index 353df28a8a9aa036f0fc25eb10340f3a03156f99..e6222a9f51a3dbb97d852ae969ad197f
    "8367779e149f723b": "Begäran till den primära miljön misslyckades under {operation} (HTTP {status}).",
    "c5cd027743a2b5a6": "Ogiltig parkopplingstoken. Kontrollera token och försök igen.",
    "0e4b49c8203aae81": "Tidsgränsen överskreds i väntan på en autentiserad session efter uppstart.",
-@@ -12203,5 +13354,46 @@
+@@ -12203,5 +13354,49 @@
    "27d76249d09eb69f": "Granskningsguiden är klar",
    "faa3bb26abb39c93": "Granskningsguiden misslyckades",
    "b7df38b7d8792d78": "Öppna guiden",
@@ -26937,10 +27202,13 @@ index 353df28a8a9aa036f0fc25eb10340f3a03156f99..e6222a9f51a3dbb97d852ae969ad197f
 +  "53a37b6e974ef8ef": "Start one automatically",
 +  "608beb828bfa545f": "Open Design engine address",
 +  "32915eeb234c0de0": "Use an Open Design that's already running, like http://127.0.0.1:65234.",
-+  "7648761533264401": "Playable Action Wheel Studio"
++  "7648761533264401": "Playable Action Wheel Studio",
++  "7ab20ce86c6d99de": "Brainstorm",
++  "1a2cd9a074a0ba3c": "Visuell idéyta driven av MagicPath.",
++  "3bee013149773408": "Brainstorm: Växla"
  }
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 4acdfc14e2cb43a8480093dcafb4de404d8cfc85..c09ce47a58441a97505994336b9a26c3e92eb5ea 100644
+index 4acdfc14e2cb43a8480093dcafb4de404d8cfc85..b49e53c7e5c672f340499139716a1f5d9982d42c 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
 @@ -1319,6 +1319,13 @@
@@ -28980,7 +29248,7 @@ index 4acdfc14e2cb43a8480093dcafb4de404d8cfc85..c09ce47a58441a97505994336b9a26c3
    "8367779e149f723b": "主环境请求在 {operation} 期间失败（HTTP {status}）。",
    "c5cd027743a2b5a6": "配对 token 无效。请检查后重试。",
    "0e4b49c8203aae81": "引导完成后等待登录状态超时。",
-@@ -12221,5 +13372,46 @@
+@@ -12221,5 +13372,49 @@
    "27d76249d09eb69f": "审查导览已就绪",
    "faa3bb26abb39c93": "审查导览生成失败",
    "b7df38b7d8792d78": "打开导览",
@@ -29026,7 +29294,10 @@ index 4acdfc14e2cb43a8480093dcafb4de404d8cfc85..c09ce47a58441a97505994336b9a26c3
 +  "53a37b6e974ef8ef": "Start one automatically",
 +  "608beb828bfa545f": "Open Design engine address",
 +  "32915eeb234c0de0": "Use an Open Design that's already running, like http://127.0.0.1:65234.",
-+  "7648761533264401": "Playable Action Wheel Studio"
++  "7648761533264401": "Playable Action Wheel Studio",
++  "7ab20ce86c6d99de": "Brainstorm",
++  "1a2cd9a074a0ba3c": "由 MagicPath 驱动的可视化灵感画布。",
++  "3bee013149773408": "Brainstorm：切换"
  }
 diff --git a/apps/web/src/index.css b/apps/web/src/index.css
 index 05541d3970d1aad77b906204987a202d5f09e360..e60cc5e2f63a2a8580765f847455db33656751d5 100644
@@ -29585,6 +29856,35 @@ index d68f9d8590f03d00833ad875366ac386ade78cb3..feaf843db6225e521f960ad50b51b60e
  }
  
  // The server also rejects monograms longer than two graphemes (ProjectCommands.ts).
+diff --git a/apps/web/src/rightPanelStore.ts b/apps/web/src/rightPanelStore.ts
+index da7ca64e01ce674813d9de294b1b397bea45f9ee..c6b1711aca20a7794db58b80ce0682a59ed2b0b9 100644
+--- a/apps/web/src/rightPanelStore.ts
++++ b/apps/web/src/rightPanelStore.ts
+@@ -19,6 +19,7 @@ const RIGHT_PANEL_KINDS = [
+   "files",
+   "file",
+   "preview",
++  "brainstorm",
+   "device",
+   "terminal",
+   "pull-request",
+@@ -40,6 +41,7 @@ export interface DeviceTabTarget {
+ export type RightPanelSurface =
+   | { id: `browser:${string}`; kind: "preview"; resourceId: string }
+   | { id: "browser:new"; kind: "preview"; resourceId: null }
++  | { id: "brainstorm"; kind: "brainstorm" }
+   | { id: "device" | `device:${string}`; kind: "device"; target?: DeviceTabTarget; title?: string }
+   | {
+       id: `terminal:${string}`;
+@@ -258,6 +260,8 @@ const singletonSurface = (
+       return { id: "pull-requests", kind };
+     case "device":
+       return { id: "device", kind };
++    case "brainstorm":
++      return { id: "brainstorm", kind };
+   }
+ };
+ 
 diff --git a/apps/web/src/routeTree.gen.ts b/apps/web/src/routeTree.gen.ts
 index 0392f9245940654f09cff807eddff5719a3dcabf..cc2ed31ef02b1d943d884639369be31484981aa6 100644
 --- a/apps/web/src/routeTree.gen.ts

@@ -33,6 +33,7 @@ import {
   type OmnitrixFeature,
   type OmnitrixSettingsPage,
 } from "./omnitrix/omnitrixFeatures";
+import { OmnitrixBrainstormSection } from "./omnitrix/OmnitrixBrainstormSection";
 import { OmnitrixJetrayLinkButton, OmnitrixJetraySection } from "./omnitrix/OmnitrixJetraySection";
 import { OmnitrixOpenDesignSection } from "./omnitrix/OmnitrixOpenDesignSection";
 import { omnitrixPageLabel, OmnitrixSettingsRail } from "./omnitrix/OmnitrixSettingsRail";
@@ -59,6 +60,7 @@ export function OmnitrixSettingsPanel() {
     hash === "omnitrix-updates"
       ? "updates"
       : hash.includes("omnitrix-open-design") ||
+          hash.includes("omnitrix-brainstorm") ||
           hash.includes("omnitrix-connections") ||
           hash.includes("omnitrix-feature-jetray")
         ? "connections"
@@ -623,15 +625,19 @@ function ConnectionsPage({ controller }: { readonly controller: OmnitrixSettings
     }
   };
   const openDesign = getOmnitrixFeature("openDesign");
+  const brainstorm = getOmnitrixFeature("brainstorm");
   const jetray = getOmnitrixFeature("jetray");
   return (
     <div className="space-y-4">
       <PageHeader
         title="Connections"
         description="Optional apps Omnitrix can work with. Nothing here is needed for the watch or the notch."
-        features={[openDesign]}
+        features={[openDesign, brainstorm]}
         controller={controller}
       />
+      <FeatureCard controller={controller} feature={brainstorm}>
+        {isFeatureEnabled(brainstorm, state) ? <OmnitrixBrainstormSection /> : null}
+      </FeatureCard>
       <FeatureCard controller={controller} feature={openDesign}>
         {isFeatureEnabled(openDesign, state) ? <OmnitrixOpenDesignSection /> : null}
       </FeatureCard>

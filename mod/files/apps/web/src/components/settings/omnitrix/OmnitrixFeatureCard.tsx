@@ -1,6 +1,7 @@
 import type { DesktopOmnitrixOverlayStatus } from "@t3tools/contracts";
 import {
   AlertTriangleIcon,
+  BrainCircuitIcon,
   CheckIcon,
   ClipboardIcon,
   Disc3Icon,
@@ -58,6 +59,7 @@ const ICONS: Readonly<Record<OmnitrixFeatureIcon, LucideIcon>> = {
   models: LayersIcon,
   gauge: GaugeIcon,
   palette: PaletteIcon,
+  brain: BrainCircuitIcon,
   zap: ZapIcon,
 };
 
@@ -78,9 +80,13 @@ export function OmnitrixFeatureIconTile({
         size === "sm" ? "size-7" : "size-9",
         icon === "zap"
           ? "border-rose-500/35 bg-rose-500/10 text-rose-600 dark:text-rose-400"
-          : enabled
-            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
-            : "border-border bg-muted/40 text-muted-foreground",
+          : icon === "brain"
+            ? enabled
+              ? "border-amber-500/40 bg-amber-500/12 text-amber-600 dark:text-amber-400"
+              : "border-border bg-muted/40 text-muted-foreground"
+            : enabled
+              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+              : "border-border bg-muted/40 text-muted-foreground",
       )}
     >
       <Icon className={size === "sm" ? "size-3.5" : "size-4"} />

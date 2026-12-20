@@ -165,10 +165,10 @@ index b2930759d5cb8c78f42515d89050d6cca77c6a06..0a8b52ade915f07b24f1b0a2afc7f173
        label: "environment-data:projects:list-ignored-files",
        tag: WS_METHODS.projectsListIgnoredFiles,
 diff --git a/packages/client-runtime/src/state/server.ts b/packages/client-runtime/src/state/server.ts
-index 8cf0be6f31705ecf14b11f4d1f87fc46b5f23297..ac14b60d15ae1cce9f72f4ba95930f8e85f40b62 100644
+index 8cf0be6f31705ecf14b11f4d1f87fc46b5f23297..b4d5478bd1af737648ffcb95a6c8f994393b7867 100644
 --- a/packages/client-runtime/src/state/server.ts
 +++ b/packages/client-runtime/src/state/server.ts
-@@ -1900,6 +1900,26 @@ export function createServerEnvironmentAtoms<R, E>(
+@@ -1900,6 +1900,46 @@ export function createServerEnvironmentAtoms<R, E>(
        label: "environment-data:server:check-secret-source",
        tag: WS_METHODS.serverCheckSecretSource,
      }),
@@ -191,6 +191,26 @@ index 8cf0be6f31705ecf14b11f4d1f87fc46b5f23297..ac14b60d15ae1cce9f72f4ba95930f8e
 +    omnitrixConfigUpdate: createEnvironmentRpcCommand(runtime, {
 +      label: "environment-data:server:omnitrix-config-update",
 +      tag: WS_METHODS.serverOmnitrixConfigUpdate,
++    }),
++    externalMcpList: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:external-mcp-list",
++      tag: WS_METHODS.serverExternalMcpList,
++    }),
++    externalMcpStartAuth: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:external-mcp-start-auth",
++      tag: WS_METHODS.serverExternalMcpStartAuth,
++    }),
++    externalMcpDisconnect: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:external-mcp-disconnect",
++      tag: WS_METHODS.serverExternalMcpDisconnect,
++    }),
++    externalMcpSetProviderAccess: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:external-mcp-set-provider-access",
++      tag: WS_METHODS.serverExternalMcpSetProviderAccess,
++    }),
++    externalMcpTest: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:external-mcp-test",
++      tag: WS_METHODS.serverExternalMcpTest,
 +    }),
      listTextGeneratorModels: createEnvironmentRpcCommand(runtime, {
        label: "environment-data:server:list-text-generator-models",
@@ -223,8 +243,29 @@ index 93e0e36e4fbd44accb21563995304a7490bcd59b..f1da927c9c3effdc159d0e9dbc03cd5e
  });
  export type AgentSessionImportSource = typeof AgentSessionImportSource.Type;
  
+diff --git a/packages/contracts/src/browserImport.ts b/packages/contracts/src/browserImport.ts
+index f7f0f65e00e137699110d506112e08de9f0ee808..f41042bab0ae012acab4f79204df07b67fd4b0d7 100644
+--- a/packages/contracts/src/browserImport.ts
++++ b/packages/contracts/src/browserImport.ts
+@@ -59,6 +59,8 @@ export const BrowserImportInput = Schema.Struct({
+   sourceId: BrowserImportSourceId,
+   sourceProfileDirectory: TrimmedNonEmptyString,
+   targetProfileId: BrowserProfileId,
++  /** Optional host-suffix allowlist so feature imports never copy unrelated personal cookies. */
++  allowedDomains: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+ });
+ export type BrowserImportInput = typeof BrowserImportInput.Type;
+ 
+@@ -67,6 +69,7 @@ export const DesktopPreviewImportCookiesInputSchema = Schema.Struct({
+   sourceId: BrowserImportSourceId,
+   sourceProfileDirectory: TrimmedNonEmptyString,
+   targetProfileId: BrowserProfileId,
++  allowedDomains: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+ });
+ 
+ export const BrowserImportResult = Schema.Struct({
 diff --git a/packages/contracts/src/clientRpcPermissions.ts b/packages/contracts/src/clientRpcPermissions.ts
-index 0b6164871a0ad22f652cb7524d031e913782e2ec..02f31455b57674dbb574b2402662ea153a6dc553 100644
+index 0b6164871a0ad22f652cb7524d031e913782e2ec..7e99fcec01b6b0d680aa44372ef0dd47d148b628 100644
 --- a/packages/contracts/src/clientRpcPermissions.ts
 +++ b/packages/contracts/src/clientRpcPermissions.ts
 @@ -1,5 +1,6 @@
@@ -244,7 +285,7 @@ index 0b6164871a0ad22f652cb7524d031e913782e2ec..02f31455b57674dbb574b2402662ea15
    [WS_METHODS.vcsPull]: AuthSourceControlWriteScope,
    [WS_METHODS.gitRunStackedAction]: AuthSourceControlWriteScope,
    [WS_METHODS.gitPreparePullRequestThread]: AuthSourceControlWriteScope,
-@@ -71,6 +75,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
+@@ -71,6 +75,16 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
    [WS_METHODS.vcsInit]: AuthSourceControlWriteScope,
  
    // Starts an agent session on this environment that can read its logs and database.
@@ -253,10 +294,15 @@ index 0b6164871a0ad22f652cb7524d031e913782e2ec..02f31455b57674dbb574b2402662ea15
 +  [WS_METHODS.serverOpenDesignStudio]: AuthOrchestrationOperateScope,
 +  [WS_METHODS.serverOmnitrixConfigGet]: AuthOrchestrationOperateScope,
 +  [WS_METHODS.serverOmnitrixConfigUpdate]: AuthOrchestrationOperateScope,
++  [WS_METHODS.serverExternalMcpList]: AuthOrchestrationOperateScope,
++  [WS_METHODS.serverExternalMcpStartAuth]: AuthProvidersManageScope,
++  [WS_METHODS.serverExternalMcpDisconnect]: AuthProvidersManageScope,
++  [WS_METHODS.serverExternalMcpSetProviderAccess]: AuthProvidersManageScope,
++  [WS_METHODS.serverExternalMcpTest]: AuthOrchestrationOperateScope,
    [WS_METHODS.serverPrepareTriage]: AuthOrchestrationOperateScope,
    [WS_METHODS.scheduledTasksUpsert]: AuthOrchestrationOperateScope,
    [WS_METHODS.scheduledTasksSetEnabled]: AuthOrchestrationOperateScope,
-@@ -91,11 +100,29 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
+@@ -91,11 +105,29 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
  
  const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
  const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
@@ -316,10 +362,10 @@ index a7316a9f0482d9ca4bee71beac166341a2e416dd..a1c69c3e8d384553272b0250acc4702e
    desktopAppChannelSwitch: Schema.optionalKey(Schema.Boolean),
    /** Subscribe to command output only when advertised; older servers never send it. */
 diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
-index c005fdd03900df4ef6ee9537ef7f4419209d5b12..24690f7a13905de6c8c52d0b691ca44d3abe8890 100644
+index c005fdd03900df4ef6ee9537ef7f4419209d5b12..e1eee491ec5aa2cdf764d71a33971e20a3b82a29 100644
 --- a/packages/contracts/src/index.ts
 +++ b/packages/contracts/src/index.ts
-@@ -55,6 +55,7 @@ export * from "./editor.ts";
+@@ -55,9 +55,11 @@ export * from "./editor.ts";
  export * from "./project.ts";
  export * from "./filesystem.ts";
  export * from "./agentSessions.ts";
@@ -327,6 +373,10 @@ index c005fdd03900df4ef6ee9537ef7f4419209d5b12..24690f7a13905de6c8c52d0b691ca44d
  export * from "./assets.ts";
  export * from "./review.ts";
  export * from "./mcpApps.ts";
++export * from "./externalMcp.ts";
+ export * from "./browserImport.ts";
+ export * from "./browserProfile.ts";
+ export * from "./device.ts";
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
 index 77a523c03608f6de2b0b87afbcb5230e53eec38e..96fa1357d6ed653101bc64ca0ad5de108ff2700d 100644
 --- a/packages/contracts/src/ipc.ts
@@ -859,6 +909,18 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..96fa1357d6ed653101bc64ca0ad5de10
  }
  
  /** Renderer callback invoked by Electron with a fresh user gesture before display-media capture. */
+diff --git a/packages/contracts/src/keybindings.ts b/packages/contracts/src/keybindings.ts
+index eda5138b760b9b3d028d89d9b4b7a0c0b7c8075b..65c97ad0342c79465b880f3b9d332790f7f68788 100644
+--- a/packages/contracts/src/keybindings.ts
++++ b/packages/contracts/src/keybindings.ts
+@@ -75,6 +75,7 @@ export const STATIC_KEYBINDING_COMMANDS = [
+   "pullRequest.copyNumber",
+   "diff.toggle",
+   "preview.toggle",
++  "brainstorm.toggle",
+   "preview.refresh",
+   "preview.focusUrl",
+   "preview.zoomIn",
 diff --git a/packages/contracts/src/model.ts b/packages/contracts/src/model.ts
 index 1a2a519e1abc714aed1498e7e1e3f7492f964371..88dc4258bd46f4265b113beafd57cd5ceb8a7bdb 100644
 --- a/packages/contracts/src/model.ts
@@ -975,10 +1037,26 @@ index 446d4f1f318496b5ec0747b1eac33875d557122e..df9669bdcca448de48f451d25620ccad
  export const ServerProviderResetCreditOption = Schema.Struct({
    creditId: TrimmedNonEmptyString,
 diff --git a/packages/contracts/src/rpc.ts b/packages/contracts/src/rpc.ts
-index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c211f15689 100644
+index 41733dae5641731176842e06382d42ebc9b2644b..e1aa3cc40d6b94fdad08cba19f98d40ad5bd0228 100644
 --- a/packages/contracts/src/rpc.ts
 +++ b/packages/contracts/src/rpc.ts
-@@ -37,7 +37,7 @@ import * as Schema from "effect/Schema";
+@@ -6,6 +6,15 @@ import {
+   OrchestrationV2SearchThreadsResult,
+ } from "./orchestrationV2.ts";
+ import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
++import {
++  ExternalMcpDisconnectInput,
++  ExternalMcpListResult,
++  ExternalMcpSetProviderAccessInput,
++  ExternalMcpStartAuthInput,
++  ExternalMcpStartAuthResult,
++  ExternalMcpTestInput,
++  ExternalMcpTestResult,
++} from "./externalMcp.ts";
+ import {
+   McpAppCallToolInput,
+   McpAppCallToolResult,
+@@ -37,7 +46,7 @@ import * as Schema from "effect/Schema";
  import * as Rpc from "effect/rpc/Rpc";
  import * as RpcGroup from "effect/rpc/RpcGroup";
  import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
@@ -987,7 +1065,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
  import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
  import { SecretReference } from "./secretReference.ts";
  import {
-@@ -101,6 +101,21 @@ import {
+@@ -101,6 +110,21 @@ import {
    AgentSessionScanResult,
    AgentSessionScanError,
  } from "./agentSessions.ts";
@@ -1009,7 +1087,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
  import {
    AssetAccessError,
    AssetCreateUrlInput,
-@@ -271,6 +286,8 @@ import {
+@@ -271,6 +295,8 @@ import {
    ProjectListEntriesError,
    ProjectListEntriesInput,
    ProjectListEntriesResult,
@@ -1018,7 +1096,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
    ProjectListIgnoredFilesInput,
    ProjectListIgnoredFilesResult,
    ProjectReadFileError,
-@@ -443,6 +460,7 @@ import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
+@@ -443,6 +469,7 @@ import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
  export const WS_METHODS = {
    projectsListEntries: "projects.listEntries",
    projectsListIgnoredFiles: "projects.listIgnoredFiles",
@@ -1026,7 +1104,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
    projectsReadFile: "projects.readFile",
    projectsSearchContents: "projects.searchContents",
    projectsSearchEntries: "projects.searchEntries",
-@@ -458,6 +476,12 @@ export const WS_METHODS = {
+@@ -458,6 +485,12 @@ export const WS_METHODS = {
    filesystemGetMetadata: "filesystem.getMetadata",
    agentSessionsScan: "agentSessions.scan",
    agentSessionsImport: "agentSessions.import",
@@ -1039,7 +1117,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
    assetsCreateUrl: "assets.createUrl",
    assetsPersistChatAttachments: "assets.persistChatAttachments",
    attachmentsCreateUploadUrl: "attachments.createUploadUrl",
-@@ -572,6 +596,11 @@ export const WS_METHODS = {
+@@ -572,6 +605,16 @@ export const WS_METHODS = {
    serverRetryResourceTelemetry: "server.retryResourceTelemetry",
    serverCheckOtlpEndpoint: "server.checkOtlpEndpoint",
    serverListTextGeneratorModels: "server.listTextGeneratorModels",
@@ -1048,10 +1126,15 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
 +  serverOpenDesignStudio: "server.openDesignStudio",
 +  serverOmnitrixConfigGet: "server.omnitrixConfigGet",
 +  serverOmnitrixConfigUpdate: "server.omnitrixConfigUpdate",
++  serverExternalMcpList: "server.externalMcpList",
++  serverExternalMcpStartAuth: "server.externalMcpStartAuth",
++  serverExternalMcpDisconnect: "server.externalMcpDisconnect",
++  serverExternalMcpSetProviderAccess: "server.externalMcpSetProviderAccess",
++  serverExternalMcpTest: "server.externalMcpTest",
    serverPrepareTriage: "server.prepareTriage",
    serverSignalProcess: "server.signalProcess",
    serverReportClientActivity: "server.reportClientActivity",
-@@ -1058,6 +1087,510 @@ const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGen
+@@ -1058,6 +1101,545 @@ const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGen
    error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
  });
  
@@ -1141,6 +1224,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
 +      enabled: Schema.Boolean,
 +      autoStartHeadlessDaemon: Schema.Boolean,
 +    }),
++    brainstorm: Schema.Struct({ enabled: Schema.Boolean }),
 +    promptEnhancer: Schema.Struct({ enabled: Schema.Boolean }),
 +    previewStudio: Schema.Struct({
 +      enabled: Schema.Boolean,
@@ -1209,6 +1293,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
 +              autoStartHeadlessDaemon: Schema.optional(Schema.Boolean),
 +            }),
 +          ),
++          brainstorm: Schema.optional(Schema.Struct({ enabled: Schema.optional(Schema.Boolean) })),
 +          promptEnhancer: Schema.optional(
 +            Schema.Struct({ enabled: Schema.optional(Schema.Boolean) }),
 +          ),
@@ -1287,6 +1372,39 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
 +    config: OmnitrixServerConfigSchema,
 +    helper: OmnitrixHelperStatusSchema,
 +  }),
++  error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
++});
++
++const WsServerExternalMcpListRpc = Rpc.make(WS_METHODS.serverExternalMcpList, {
++  payload: Schema.Struct({}),
++  success: ExternalMcpListResult,
++  error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
++});
++
++const WsServerExternalMcpStartAuthRpc = Rpc.make(WS_METHODS.serverExternalMcpStartAuth, {
++  payload: ExternalMcpStartAuthInput,
++  success: ExternalMcpStartAuthResult,
++  error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
++});
++
++const WsServerExternalMcpDisconnectRpc = Rpc.make(WS_METHODS.serverExternalMcpDisconnect, {
++  payload: ExternalMcpDisconnectInput,
++  success: ExternalMcpListResult,
++  error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
++});
++
++const WsServerExternalMcpSetProviderAccessRpc = Rpc.make(
++  WS_METHODS.serverExternalMcpSetProviderAccess,
++  {
++    payload: ExternalMcpSetProviderAccessInput,
++    success: ExternalMcpListResult,
++    error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
++  },
++);
++
++const WsServerExternalMcpTestRpc = Rpc.make(WS_METHODS.serverExternalMcpTest, {
++  payload: ExternalMcpTestInput,
++  success: ExternalMcpTestResult,
 +  error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
 +});
 +
@@ -1562,7 +1680,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
  const WsServerPrepareTriageRpc = Rpc.make(WS_METHODS.serverPrepareTriage, {
    payload: ServerPrepareTriageInput,
    success: ServerPrepareTriageResult,
-@@ -1540,6 +2073,12 @@ const WsProjectsListIgnoredFilesRpc = Rpc.make(WS_METHODS.projectsListIgnoredFil
+@@ -1540,6 +2122,12 @@ const WsProjectsListIgnoredFilesRpc = Rpc.make(WS_METHODS.projectsListIgnoredFil
    error: Schema.Union([ProjectListEntriesError, EnvironmentAuthorizationError]),
  });
  
@@ -1575,7 +1693,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
  const WsProjectsReadFileRpc = Rpc.make(WS_METHODS.projectsReadFile, {
    payload: ProjectReadFileInput,
    success: ProjectReadFileResult,
-@@ -1610,6 +2149,43 @@ const WsAgentSessionsImportRpc = Rpc.make(WS_METHODS.agentSessionsImport, {
+@@ -1610,6 +2198,43 @@ const WsAgentSessionsImportRpc = Rpc.make(WS_METHODS.agentSessionsImport, {
    ]),
  });
  
@@ -1619,7 +1737,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
  const WsAssetsCreateUrlRpc = Rpc.make(WS_METHODS.assetsCreateUrl, {
    payload: AssetCreateUrlInput,
    success: AssetCreateUrlResult,
-@@ -2326,6 +2902,11 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2326,6 +2951,16 @@ export const WsRpcGroup = RpcGroup.make(
    WsServerRetryResourceTelemetryRpc,
    WsServerCheckOtlpEndpointRpc,
    WsServerListTextGeneratorModelsRpc,
@@ -1628,10 +1746,15 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
 +  WsServerOpenDesignStudioRpc,
 +  WsServerOmnitrixConfigGetRpc,
 +  WsServerOmnitrixConfigUpdateRpc,
++  WsServerExternalMcpListRpc,
++  WsServerExternalMcpStartAuthRpc,
++  WsServerExternalMcpDisconnectRpc,
++  WsServerExternalMcpSetProviderAccessRpc,
++  WsServerExternalMcpTestRpc,
    WsServerPrepareTriageRpc,
    WsServerGetUsageSummaryRpc,
    WsServerRefreshUsageRatesRpc,
-@@ -2392,6 +2973,7 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2392,6 +3027,7 @@ export const WsRpcGroup = RpcGroup.make(
    WsSubscribeProjectClonesRpc,
    WsProjectsListEntriesRpc,
    WsProjectsListIgnoredFilesRpc,
@@ -1639,7 +1762,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
    WsProjectsReadFileRpc,
    WsProjectsSearchContentsRpc,
    WsProjectsSearchEntriesRpc,
-@@ -2405,6 +2987,12 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2405,6 +3041,12 @@ export const WsRpcGroup = RpcGroup.make(
    WsFilesystemGetMetadataRpc,
    WsAgentSessionsScanRpc,
    WsAgentSessionsImportRpc,
@@ -1740,6 +1863,56 @@ index 2346a9c782c766135e188c5a150134fbed45a5a8..9ccc3af5a914fbfdb7e4948530152d95
    create: Effect.fn("AcpRegistryDriver.create")(function* ({
      instanceId,
      displayName,
+diff --git a/packages/provider-acp/src/server/adapter.ts b/packages/provider-acp/src/server/adapter.ts
+index a00ea8625e697f1c3e082759bf1171a7526212e0..0b17a6fde6253c1cb5292ab1d352c3d84a748d27 100644
+--- a/packages/provider-acp/src/server/adapter.ts
++++ b/packages/provider-acp/src/server/adapter.ts
+@@ -1002,6 +1002,23 @@ function acpMcpContext(
+   if (session === undefined) {
+     return { servers: [], acpServers: [], httpServers: [] };
+   }
++  const extras = session.extraMcpServers ?? [];
++  const extraStdioServers: ReadonlyArray<EffectAcpSchema.McpServer> = extras.map((extra) => ({
++    name: extra.name,
++    command: self.command,
++    args: [...selfInvocationArgs(self, ["acp-mcp-bridge"])],
++    env: [
++      { name: "ELECTRON_RUN_AS_NODE", value: "1" },
++      { name: "T3_ACP_MCP_ENDPOINT", value: extra.endpoint },
++      { name: "T3_ACP_MCP_AUTHORIZATION", value: extra.authorizationHeader },
++    ],
++  }));
++  const extraHttpServers: ReadonlyArray<EffectAcpSchema.McpServer> = extras.map((extra) => ({
++    type: "http" as const,
++    name: extra.name,
++    url: extra.endpoint,
++    headers: [{ name: "Authorization", value: extra.authorizationHeader }],
++  }));
+   // codex-acp 1.2.0 and pi-acp drop injected HTTP servers, so HTTP is opt-in per flavor.
+   return {
+     servers: [
+@@ -1015,8 +1032,12 @@ function acpMcpContext(
+           { name: "T3_ACP_MCP_AUTHORIZATION", value: session.authorizationHeader },
+         ],
+       },
++      ...extraStdioServers,
++    ],
++    acpServers: [
++      { type: "acp", name: "t3-code", serverId: "t3-code" },
++      ...(mcpOverHttp === true ? extraHttpServers : extraStdioServers),
+     ],
+-    acpServers: [{ type: "acp", name: "t3-code", serverId: "t3-code" }],
+     httpServers:
+       mcpOverHttp === true
+         ? [
+@@ -1031,6 +1052,7 @@ function acpMcpContext(
+                   : []),
+               ],
+             },
++            ...extraHttpServers,
+           ]
+         : [],
+     endpoint: session.endpoint,
 diff --git a/packages/provider-core/package.json b/packages/provider-core/package.json
 index 66942a0c95824d6fe48d6c1650d4b60e8374966c..9b4f5c31dbbf235b49f6490617461e8fbe0d5f56 100644
 --- a/packages/provider-core/package.json
@@ -1855,6 +2028,34 @@ index cfdb0eb3df9a6a682ba5bf1e9cb86558d9e3fc1d..6199275fee0cf609db98c811048bc632
  /**
   * The curated message of a domain error in a failure's cause chain, if any.
   * Callers that pass their own `message` to `makeProviderFailure` check it
+diff --git a/packages/provider-core/src/server/mcpSession.ts b/packages/provider-core/src/server/mcpSession.ts
+index 20d17df610fd7886c858be775e9e80baf1278f21..984d8fa76eff0199c9a52b141d24e6d7cb763c2f 100644
+--- a/packages/provider-core/src/server/mcpSession.ts
++++ b/packages/provider-core/src/server/mcpSession.ts
+@@ -7,6 +7,14 @@ import type * as Effect from "effect/Effect";
+  */
+ export const MCP_TOOL_EXPOSURE_HEADER = "t3-tool-exposure";
+ 
++export interface ExternalMcpServerSessionConfig {
++  readonly id: string;
++  readonly name: string;
++  readonly endpoint: string;
++  readonly authorizationHeader: string;
++  readonly instructions?: string;
++}
++
+ export interface McpProviderSessionConfig {
+   readonly environmentId: EnvironmentId;
+   readonly threadId: ThreadId;
+@@ -20,6 +28,8 @@ export interface McpProviderSessionConfig {
+   readonly agentDeviceEnvironment?: Readonly<Record<string, string>>;
+   /** True while a delegated task this thread started will wake it with its result. */
+   readonly hasPendingWake?: Effect.Effect<boolean>;
++  /** Connected external MCP servers proxied per-session by T3 Omnitrix (e.g. MagicPath). */
++  readonly extraMcpServers?: ReadonlyArray<ExternalMcpServerSessionConfig>;
+ }
+ 
+ export function withAgentDeviceEnvironment(
 diff --git a/packages/provider-core/src/server/usageLimits.test.ts b/packages/provider-core/src/server/usageLimits.test.ts
 index 2acdb0ba15d797790caf77add90bc5540ab67272..3f151ee3b18a454c40d9300ff84fdd8f3ea69226 100644
 --- a/packages/provider-core/src/server/usageLimits.test.ts
@@ -2005,6 +2206,29 @@ index 7d1f6e6a910e9afa15e52ecdf5c3de9f861cc678..9c360efd23496e88b8e3da781c4a6230
    }
    return probed;
  }
+diff --git a/packages/provider-cursor/src/server/adapter.ts b/packages/provider-cursor/src/server/adapter.ts
+index c2786c994797359b67ab4493a7ee98ecb94b11ec..eb668c00204fbb2bfd7435463c263dc62703a89a 100644
+--- a/packages/provider-cursor/src/server/adapter.ts
++++ b/packages/provider-cursor/src/server/adapter.ts
+@@ -224,6 +224,18 @@ export function cursorMcpServers(
+         Authorization: session.authorizationHeader,
+       },
+     },
++    ...Object.fromEntries(
++      (session.extraMcpServers ?? []).map((extra) => [
++        extra.name,
++        {
++          type: "http" as const,
++          url: extra.endpoint,
++          headers: {
++            Authorization: extra.authorizationHeader,
++          },
++        },
++      ]),
++    ),
+   };
+ }
+ 
 diff --git a/packages/provider-cursor/src/server/driver.ts b/packages/provider-cursor/src/server/driver.ts
 index ebd981330bf4ae62e3afa25814fc167d68a27fc9..aafc09f499329faf2addcfcc60f93a4635b7676a 100644
 --- a/packages/provider-cursor/src/server/driver.ts
@@ -2106,7 +2330,7 @@ index 37cedde2e9a183592c07b338e0b1d1f5057b9e0e..5fd682343d14f065e33e7c5c6f497325
      instanceId,
      displayName,
 diff --git a/packages/provider-opencode/src/server/v2/adapter.ts b/packages/provider-opencode/src/server/v2/adapter.ts
-index 9815a3caa96bf8ef5ac229dd87466d9ca4191a11..dcee90ec05685b4d9fd5491c25fddcba376509ef 100644
+index 9815a3caa96bf8ef5ac229dd87466d9ca4191a11..6fb9a67183f8544a06e7cedb5234d78074392432 100644
 --- a/packages/provider-opencode/src/server/v2/adapter.ts
 +++ b/packages/provider-opencode/src/server/v2/adapter.ts
 @@ -41,6 +41,7 @@ import {
@@ -2117,7 +2341,49 @@ index 9815a3caa96bf8ef5ac229dd87466d9ca4191a11..dcee90ec05685b4d9fd5491c25fddcba
    type RunId,
    type RuntimeRequestId,
  } from "@t3tools/contracts";
-@@ -4742,7 +4743,29 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
+@@ -4412,17 +4413,41 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
+             ),
+           );
+         if (mcpAvailable) state.mcp = wanted;
++        // Register connected Omnitrix external MCP servers (e.g. MagicPath) per session.
++        for (const extra of mcpSession?.extraMcpServers ?? []) {
++          yield* client.mcp
++            .add({
++              server: extra.name,
++              location: { directory },
++              config: new Mcp.RemoteConfig({
++                type: "remote",
++                url: extra.endpoint,
++                headers: { Authorization: extra.authorizationHeader },
++                oauth: false,
++              }),
++            })
++            .pipe(
++              Effect.timeout(INVENTORY_TIMEOUT),
++              Effect.catchCause((cause) =>
++                Effect.logWarning(`Could not add external MCP server ${extra.name} to OpenCode.`, cause),
++              ),
++            );
++        }
+         // Before 2.2.6, OpenCode loads a new server's tools 100 ms after it connects, and a prompt sent sooner lacks them.
+         if (mcpAvailable && fresh && compareSemverVersions(connection.version, "2.2.6") < 0) {
+           yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
+         }
+       }
++      const extraInstructions = (mcpSession?.extraMcpServers ?? [])
++        .map((extra) => extra.instructions)
++        .filter((text): text is string => Boolean(text && text.trim().length > 0));
+       const instructions = [
+         buildRuntimeInstructions({ harness: "OpenCode", model: turnInput.modelSelection.model }),
+         t3OrchestrationSystemPrompt(mcpAvailable, mcpSession?.capabilities?.has("device") === true),
+         mcpAvailable
+           ? "To wait for a background shell you started (tests, a build), call `t3_background_wait` with its shell ID before you end your turn. Do not mark work you leave running, or PRs."
+           : undefined,
++        ...extraInstructions,
+       ]
+         .filter((part) => part !== undefined && part.length > 0)
+         .join("\n\n");
+@@ -4742,7 +4767,29 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
              ? {}
              : { skills: skills.map((id) => ({ id: Skill.ID.make(id) })) }),
          })
@@ -2202,6 +2468,18 @@ index 1a32540b920c8b22181ea4b9617fc8c224b567bb..7456d9385c4d08941adc946718ed7704
      "./filePreview": {
        "types": "./src/filePreview.ts",
        "import": "./src/filePreview.ts"
+diff --git a/packages/shared/src/keybindings.ts b/packages/shared/src/keybindings.ts
+index 9a67264d8bd1fb2a3e315bd33acefe8f8e915af8..ce8e504ca0a2f6a94b7241c63decc314c583cf17 100644
+--- a/packages/shared/src/keybindings.ts
++++ b/packages/shared/src/keybindings.ts
+@@ -76,6 +76,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
+   { key: "mod+shift+t", command: "view.reopenClosed" },
+   { key: "mod+d", command: "diff.toggle", when: "!terminalFocus" },
+   { key: "mod+shift+j", command: "preview.toggle" },
++  { key: "mod+alt+m", command: "brainstorm.toggle" },
+   { key: "mod+r", command: "preview.refresh", when: "previewFocus" },
+   { key: "mod+l", command: "preview.focusUrl", when: "previewFocus" },
+   { key: "mod+=", command: "preview.zoomIn", when: "previewFocus" },
 diff --git a/packages/shared/src/serverSettings.ts b/packages/shared/src/serverSettings.ts
 index 023c6eb74333e5d5b73cf4900b490f81c377615a..10a9a0347bd5f706699a7e4e38b45c54139058b6 100644
 --- a/packages/shared/src/serverSettings.ts

@@ -22,6 +22,7 @@ export interface OmnitrixServerModules {
     readonly enabled: boolean;
     readonly autoStartHeadlessDaemon: boolean;
   };
+  readonly brainstorm: { readonly enabled: boolean };
   readonly promptEnhancer: { readonly enabled: boolean };
   readonly previewStudio: {
     readonly enabled: boolean;
@@ -159,6 +160,7 @@ export type OmnitrixServerConfigPatch = {
               readonly autoStartHeadlessDaemon?: boolean | undefined;
             }
           | undefined;
+        readonly brainstorm?: { readonly enabled?: boolean | undefined } | undefined;
         readonly promptEnhancer?: { readonly enabled?: boolean | undefined } | undefined;
         readonly previewStudio?:
           | {
@@ -205,6 +207,7 @@ export function createDefaultOmnitrixServerConfig(
       notchHud: { enabled: mod, hideInFullscreen: true, screenShareStealth: false },
       quickChat: { enabled: mod, hotkey: "Alt+Space", screenShareStealth: false },
       openDesignStudio: { enabled: power, autoStartHeadlessDaemon: power },
+      brainstorm: { enabled: power },
       promptEnhancer: { enabled: mod },
       previewStudio: { enabled: mod, autoApplyLiveCode: false },
       inlineMediaAndReasoning: { enabled: mod },
@@ -326,6 +329,7 @@ function normalizeOmnitrixServerConfig(raw: unknown): OmnitrixServerConfig {
   const nh = asObj(m["notchHud"]);
   const qc = asObj(m["quickChat"]);
   const od = asObj(m["openDesignStudio"]);
+  const bs = asObj(m["brainstorm"]);
   const pe = asObj(m["promptEnhancer"]);
   const ps = asObj(m["previewStudio"]);
   const im = asObj(m["inlineMediaAndReasoning"]);
@@ -370,6 +374,9 @@ function normalizeOmnitrixServerConfig(raw: unknown): OmnitrixServerConfig {
           od["autoStartHeadlessDaemon"],
           def.modules.openDesignStudio.autoStartHeadlessDaemon,
         ),
+      },
+      brainstorm: {
+        enabled: asBool(bs["enabled"], def.modules.brainstorm.enabled),
       },
       promptEnhancer: { enabled: asBool(pe["enabled"], def.modules.promptEnhancer.enabled) },
       previewStudio: {
@@ -481,6 +488,9 @@ export function updateOmnitrixServerConfig(
               autoStartHeadlessDaemon:
                 patch.modules?.openDesignStudio?.autoStartHeadlessDaemon ??
                 current.modules.openDesignStudio.autoStartHeadlessDaemon,
+            },
+            brainstorm: {
+              enabled: patch.modules?.brainstorm?.enabled ?? current.modules.brainstorm.enabled,
             },
             promptEnhancer: {
               enabled:

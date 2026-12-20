@@ -122,7 +122,7 @@ index a9dfdcb6e60486290eee95367d1d56005a4c2443..c4906ccd2629df89d0248f957501a6c4
        triage: true,
        oneTimeSchedules: true,
 diff --git a/apps/server/src/http.ts b/apps/server/src/http.ts
-index 44bca4bf208908636d3a471a5485dd6a0470bd25..41626ce3525d98c567a27ca70339900504fb246e 100644
+index 44bca4bf208908636d3a471a5485dd6a0470bd25..74eece13ee8560b048ab809ad54df55101ab8f9b 100644
 --- a/apps/server/src/http.ts
 +++ b/apps/server/src/http.ts
 @@ -4,6 +4,13 @@ import {
@@ -139,7 +139,7 @@ index 44bca4bf208908636d3a471a5485dd6a0470bd25..41626ce3525d98c567a27ca703399005
  import { isDevProxiedPath } from "@t3tools/shared/devProxy";
  import { injectMcpAppCookieBootstrap, injectMcpAppThemeBootstrap } from "@t3tools/shared/mcpApp";
  import { FILE_PREVIEW_SCROLL_SCRIPT } from "@t3tools/shared/htmlRender";
-@@ -294,9 +301,14 @@ export const layerBrowserApiCors = Layer.unwrap(
+@@ -294,9 +301,15 @@ export const layerBrowserApiCors = Layer.unwrap(
      return HttpRouter.middleware(
        (httpEffect) => {
          const withCors = cors(httpEffect);
@@ -149,6 +149,7 @@ index 44bca4bf208908636d3a471a5485dd6a0470bd25..41626ce3525d98c567a27ca703399005
 +        return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
 +          const pathname = request.url.split("?", 1)[0];
 +          return pathname === MCP_HTTP_PATH ||
++            pathname?.startsWith(`${MCP_HTTP_PATH}/`) ||
 +            pathname === OPEN_DESIGN_ARTIFACT_ROUTE ||
 +            pathname?.startsWith(`${OPEN_DESIGN_ARTIFACT_ROUTE}/`)
 +            ? httpEffect
@@ -157,7 +158,7 @@ index 44bca4bf208908636d3a471a5485dd6a0470bd25..41626ce3525d98c567a27ca703399005
        },
        { global: true },
      );
-@@ -517,6 +529,85 @@ export const layerAssetRoute = HttpRouter.add(
+@@ -517,6 +530,85 @@ export const layerAssetRoute = HttpRouter.add(
    }),
  );
  
@@ -243,11 +244,77 @@ index 44bca4bf208908636d3a471a5485dd6a0470bd25..41626ce3525d98c567a27ca703399005
  export const layerAttachmentUploadRoute = HttpRouter.add(
    "POST",
    `${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/*`,
+diff --git a/apps/server/src/mcp/McpSessionRegistry.ts b/apps/server/src/mcp/McpSessionRegistry.ts
+index 9a7142cea3dfa296daae309be5bc13e459e36d9c..d5720ec6ae8f57925bc010e1aeddb55a59ad4e5b 100644
+--- a/apps/server/src/mcp/McpSessionRegistry.ts
++++ b/apps/server/src/mcp/McpSessionRegistry.ts
+@@ -5,11 +5,13 @@ import * as Digest from "effect/crypto/Digest";
+ import * as SecureRandom from "effect/crypto/SecureRandom";
+ import * as Effect from "effect/Effect";
+ import * as Layer from "effect/Layer";
++import * as Option from "effect/Option";
+ import * as SynchronizedRef from "effect/SynchronizedRef";
+ import { HttpServer } from "effect/http";
+ import * as NetAddress from "effect/net/NetAddress";
+ 
+ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
++import { ExternalMcpService } from "./ExternalMcpService.ts";
+ import * as McpInvocationContext from "./McpInvocationContext.ts";
+ import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
+ 
+@@ -95,6 +97,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
+   const environment = yield* ServerEnvironment.ServerEnvironment;
+   const environmentId = yield* environment.getEnvironmentId;
+   const httpServer = yield* HttpServer.HttpServer;
++  const externalMcp = yield* Effect.serviceOption(ExternalMcpService);
+   const state = yield* SynchronizedRef.make<RegistryState>({ records: new Map() });
+   const { now } = options;
+   const currentAliveMark: Effect.Effect<AliveMark> = now
+@@ -109,9 +112,10 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
+         ),
+       });
+   const livenessWindowMs = options.livenessWindowMs ?? DEFAULT_LIVENESS_WINDOW_MS;
+-  const endpoint = NetAddress.isInetAddress(httpServer.address)
+-    ? `http://${getHttpMcpEndpointHost(httpServer.address.address)}:${httpServer.address.port}/mcp`
+-    : "http://127.0.0.1/mcp";
++  const proxyOrigin = NetAddress.isInetAddress(httpServer.address)
++    ? `http://${getHttpMcpEndpointHost(httpServer.address.address)}:${httpServer.address.port}`
++    : "http://127.0.0.1";
++  const endpoint = `${proxyOrigin}/mcp`;
+ 
+   const hashToken = (token: string) =>
+     digest
+@@ -149,6 +153,14 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
+         next.set(tokenHash, { tokenHash, scope, lastAlive: issuedAlive, expired: false });
+         return { records: next };
+       });
++      const authorizationHeader = `Bearer ${rawToken}`;
++      const extraMcpServers = Option.isSome(externalMcp)
++        ? yield* externalMcp.value.resolveSessionServers({
++            providerInstanceId: scope.thread.providerInstanceId,
++            proxyOrigin,
++            authorizationHeader,
++          })
++        : [];
+       return {
+         config: {
+           environmentId,
+@@ -156,8 +168,9 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
+           providerSessionId,
+           providerInstanceId: scope.thread.providerInstanceId,
+           endpoint,
+-          authorizationHeader: `Bearer ${rawToken}`,
++          authorizationHeader,
+           browserToolsAvailable: scope.capabilities.has("preview"),
++          ...(extraMcpServers.length > 0 ? { extraMcpServers } : {}),
+           capabilities: scope.capabilities,
+         },
+       };
 diff --git a/apps/server/src/observability/RpcInstrumentation.ts b/apps/server/src/observability/RpcInstrumentation.ts
-index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..9bc6ff609ed1021dc32e6b37a3442a41b5916221 100644
+index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..8b039d904f9f787e66b3edd2c04b44fd5fa0d0c0 100644
 --- a/apps/server/src/observability/RpcInstrumentation.ts
 +++ b/apps/server/src/observability/RpcInstrumentation.ts
-@@ -92,6 +92,11 @@ const RPC_AGGREGATES = {
+@@ -92,6 +92,16 @@ const RPC_AGGREGATES = {
    [WS_METHODS.serverRetryResourceTelemetry]: "server",
    [WS_METHODS.serverCheckOtlpEndpoint]: "server",
    [WS_METHODS.serverListTextGeneratorModels]: "server",
@@ -256,10 +323,15 @@ index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..9bc6ff609ed1021dc32e6b37a3442a41
 +  [WS_METHODS.serverOpenDesignStudio]: "server",
 +  [WS_METHODS.serverOmnitrixConfigGet]: "server",
 +  [WS_METHODS.serverOmnitrixConfigUpdate]: "server",
++  [WS_METHODS.serverExternalMcpList]: "server",
++  [WS_METHODS.serverExternalMcpStartAuth]: "server",
++  [WS_METHODS.serverExternalMcpDisconnect]: "server",
++  [WS_METHODS.serverExternalMcpSetProviderAccess]: "server",
++  [WS_METHODS.serverExternalMcpTest]: "server",
    [WS_METHODS.serverPrepareTriage]: "server",
    [WS_METHODS.serverGetUsageSummary]: "server",
    [WS_METHODS.serverRefreshUsageRates]: "server",
-@@ -173,6 +178,7 @@ const RPC_AGGREGATES = {
+@@ -173,6 +183,7 @@ const RPC_AGGREGATES = {
    [WS_METHODS.subscribeProjectClones]: "source-control",
    [WS_METHODS.projectsListEntries]: "workspace",
    [WS_METHODS.projectsListIgnoredFiles]: "workspace",
@@ -267,7 +339,7 @@ index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..9bc6ff609ed1021dc32e6b37a3442a41
    [WS_METHODS.projectsReadFile]: "workspace",
    [WS_METHODS.projectsSearchContents]: "workspace",
    [WS_METHODS.projectsSearchEntries]: "workspace",
-@@ -185,6 +191,12 @@ const RPC_AGGREGATES = {
+@@ -185,6 +196,12 @@ const RPC_AGGREGATES = {
    [WS_METHODS.filesystemGetMetadata]: "workspace",
    [WS_METHODS.agentSessionsScan]: "workspace",
    [WS_METHODS.agentSessionsImport]: "workspace",
@@ -280,6 +352,70 @@ index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..9bc6ff609ed1021dc32e6b37a3442a41
    [WS_METHODS.assetsCreateUrl]: "workspace",
    [WS_METHODS.assetsPersistChatAttachments]: "orchestration",
    [WS_METHODS.attachmentsCreateUploadUrl]: "workspace",
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
+index 3d4b3fdbab981e3f8dc99a66fdd39c85fdb53276..58da5d2b70782be8e854911e21207543d58c8f1c 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
+@@ -2578,11 +2578,17 @@ export function claudeMcpQueryOverrides(input: {
+   if (session === undefined) {
+     return input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools };
+   }
++  const extras = session.extraMcpServers ?? [];
++  const extraAllowedTools = input.readOnlySandbox
++    ? []
++    : extras.map((extra) => `mcp__${extra.name}__*`);
+   const mcpAllowedTools = input.readOnlySandbox
+     ? CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS
+     : [CLAUDE_T3_MCP_TOOL_WILDCARD];
+   return {
+-    allowedTools: Array.from(new Set([...(input.allowedTools ?? []), ...mcpAllowedTools])),
++    allowedTools: Array.from(
++      new Set([...(input.allowedTools ?? []), ...mcpAllowedTools, ...extraAllowedTools]),
++    ),
+     mcpServers: {
+       "t3-code": {
+         type: "http",
+@@ -2592,6 +2598,19 @@ export function claudeMcpQueryOverrides(input: {
+         },
+         timeout: CLAUDE_T3_MCP_TOOL_TIMEOUT_MS,
+       },
++      ...Object.fromEntries(
++        extras.map((extra) => [
++          extra.name,
++          {
++            type: "http" as const,
++            url: extra.endpoint,
++            headers: {
++              Authorization: extra.authorizationHeader,
++            },
++            timeout: CLAUDE_T3_MCP_TOOL_TIMEOUT_MS,
++          },
++        ]),
++      ),
+     },
+   };
+ }
+diff --git a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
+index 68a87a5f0bed41c7ad37cc9e36bb4b4b8189c83b..bde695b718a68c7625ec483a9073e94f23911f11 100644
+--- a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
++++ b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
+@@ -1573,6 +1573,16 @@ function codexThreadRuntimeParams(input: {
+               enabled_tools: CODEX_DIRECT_ONLY_T3_TOOLS,
+               omit_tools_from: ["code_mode", "deferred"],
+             },
++            ...Object.fromEntries(
++              (mcpSession?.extraMcpServers ?? []).map((extra) => [
++                `mcp_servers.${extra.name}`,
++                {
++                  url: extra.endpoint,
++                  tool_timeout_sec: CODEX_T3_MCP_TOOL_TIMEOUT_SEC,
++                  http_headers: { Authorization: extra.authorizationHeader },
++                },
++              ]),
++            ),
+           }),
+     },
+   };
 diff --git a/apps/server/src/orchestration-v2/EventSink.ts b/apps/server/src/orchestration-v2/EventSink.ts
 index 3f6744e576edd2060e7ab2e7562a8081719a8eaa..60406e073fa85fd8428de9e37353288c44067f8b 100644
 --- a/apps/server/src/orchestration-v2/EventSink.ts
@@ -3271,10 +3407,19 @@ index ba1263ef704bbc22a5e9b079bd5552b87a388869..2e6960ec86108a41265000ad00fb5721
  
  function scopedWindow(
 diff --git a/apps/server/src/server.ts b/apps/server/src/server.ts
-index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..cb1feb4b81682ca4a5aa8015d4e1e447b8c32908 100644
+index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..c322ed02e0d7db7b26ff6d0ac2e870059587be2b 100644
 --- a/apps/server/src/server.ts
 +++ b/apps/server/src/server.ts
-@@ -128,6 +128,7 @@ import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegi
+@@ -88,6 +88,8 @@ import * as SecretResolver from "./secrets/SecretResolver.ts";
+ import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
+ import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
+ import * as TerminalManager from "./terminal/Manager.ts";
++import * as ExternalMcpHttp from "./mcp/ExternalMcpHttp.ts";
++import * as ExternalMcpService from "./mcp/ExternalMcpService.ts";
+ import * as McpHttpServer from "./mcp/McpHttpServer.ts";
+ import * as PeerForwarding from "./peer/PeerForwarding.ts";
+ import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
+@@ -128,6 +130,7 @@ import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegi
  import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
  import * as ProviderUsageLimitsIngestion from "./provider/ProviderUsageLimitsIngestion.ts";
  import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
@@ -3282,7 +3427,7 @@ index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..cb1feb4b81682ca4a5aa8015d4e1e447
  import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
  import * as T3ProjectFileLoader from "./project/T3ProjectFileLoader.ts";
  import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
-@@ -613,6 +614,7 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
+@@ -613,6 +616,7 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
  
  const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
    Layer.provide(UsageLimitSources.layerResetFallback),
@@ -3290,14 +3435,23 @@ index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..cb1feb4b81682ca4a5aa8015d4e1e447
    Layer.provide(layerScheduledTaskWebhookOrigin),
    Layer.provide(ProviderUsageAnalytics.layer),
    Layer.provide(layerCheckpointStore),
-@@ -856,6 +858,7 @@ const layerMakeRoutes = Layer.mergeAll(
+@@ -856,6 +860,8 @@ const layerMakeRoutes = Layer.mergeAll(
      ),
      ServerHttp.layerOtlpTracesProxyRoute,
      ServerHttp.layerAssetRoute,
 +    ServerHttp.layerOpenDesignArtifactRoute,
++    ExternalMcpHttp.routeLayer,
      ServerHttp.layerAttachmentUploadRoute,
      GuestHttp.layer,
      DeviceHubProxy.layer,
+@@ -1370,6 +1376,7 @@ const layerMakeServer = Layer.unwrap(
+           Layer.provide(ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+         ),
+       ),
++      Layer.provideMerge(ExternalMcpService.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+       Layer.provide(layerActivation),
+       Layer.provideMerge(
+         RelayTracing.layerServerRelayBroker.pipe(Layer.provide(ManagedPolicy.layer)),
 diff --git a/apps/server/src/serverSettings.test.ts b/apps/server/src/serverSettings.test.ts
 index f837fd8ca97222bff714181ade6311ec65a128e2..b5b49ccd918edf771211a43d21e17aefa1e4154b 100644
 --- a/apps/server/src/serverSettings.test.ts
@@ -3584,7 +3738,7 @@ index c96497c76a2c3f86de29ea35a31648ec896cc336..35933c4ea0c405db0391e6e0769adc2c
    Layer.mock(SourceControlDiscovery.SourceControlDiscovery)({}),
    Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
 diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
-index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f070056a021 100644
+index 7b4c232b92680e2d8f80199b61bfa58484f28d05..8d7aea5d08fe5b2c566d4c1e192dc348f2df6c56 100644
 --- a/apps/server/src/ws.ts
 +++ b/apps/server/src/ws.ts
 @@ -1,4 +1,6 @@
@@ -3594,11 +3748,12 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f07
  // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
  import * as NodeCrypto from "node:crypto";
  import * as HostProcess from "@t3tools/shared/HostProcess";
-@@ -22,16 +24,31 @@ import * as Queue from "effect/Queue";
+@@ -22,16 +24,32 @@ import * as Queue from "effect/Queue";
  import * as Ref from "effect/Ref";
  import * as Schema from "effect/Schema";
  import * as Stream from "effect/Stream";
 +import { buildEnhancePromptInstruction } from "./enhancePromptBuilder.ts";
++import { ExternalMcpService } from "./mcp/ExternalMcpService.ts";
 +import {
 +  readOmnitrixHelperStatus,
 +  readOmnitrixServerConfig,
@@ -3626,7 +3781,20 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f07
    type AuthEnvironmentScope,
    type ScheduledTaskListResult,
    AuthSessionId,
-@@ -286,6 +303,8 @@ import {
+@@ -106,10 +124,12 @@ import {
+ } from "@t3tools/contracts";
+ import {
+   HttpRouter,
++  HttpServer,
+   HttpServerRequest,
+   HttpServerRespondable,
+   HttpServerResponse,
+ } from "effect/http";
++import * as NetAddress from "effect/net/NetAddress";
+ import { RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
+ 
+ import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
+@@ -286,6 +306,8 @@ import {
  } from "@t3tools/shared/usageLimits";
  import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
  import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
@@ -3635,7 +3803,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f07
  import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
  import { requestUrl } from "./requestUrl.ts";
  
-@@ -1524,6 +1543,7 @@ export const layerWsRpc = (
+@@ -1524,6 +1546,7 @@ export const layerWsRpc = (
        const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
        const agentSessionScanner = yield* AgentSessionScanner.AgentSessionScanner;
        const agentSessionImporter = yield* AgentSessionImporter.AgentSessionImporter;
@@ -3643,7 +3811,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f07
        const checkpointDiffQuery = yield* CheckpointDiffQuery.CheckpointDiffQuery;
        const nativeChildWork = yield* NativeChildWorkQuery.NativeChildWorkQuery;
        const keybindings = yield* Keybindings.Keybindings;
-@@ -2747,6 +2767,361 @@ export const layerWsRpc = (
+@@ -2747,6 +2770,420 @@ export const layerWsRpc = (
          [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
          [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
          [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
@@ -3956,6 +4124,65 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f07
 +            };
 +          },
 +        ),
++        [WS_METHODS.serverExternalMcpList]: Effect.fn("server.externalMcpList")(function* () {
++          const externalMcp = yield* Effect.serviceOption(ExternalMcpService);
++          if (Option.isNone(externalMcp)) return { providers: [] };
++          return yield* externalMcp.value.list();
++        }),
++        [WS_METHODS.serverExternalMcpStartAuth]: Effect.fn("server.externalMcpStartAuth")(
++          function* (input) {
++            const externalMcp = yield* Effect.serviceOption(ExternalMcpService);
++            if (Option.isNone(externalMcp)) {
++              return yield* new TextGeneratorError({
++                detail: "External MCP service is unavailable on this server.",
++              });
++            }
++            const httpServer = yield* Effect.serviceOption(HttpServer.HttpServer);
++            const fallbackOrigin =
++              Option.isSome(httpServer) && NetAddress.isInetAddress(httpServer.value.address)
++                ? `http://${
++                    NetAddress.isUnspecified(httpServer.value.address.address)
++                      ? "127.0.0.1"
++                      : NetAddress.formatUrlHostString(
++                          NetAddress.formatIp(httpServer.value.address.address),
++                        )
++                  }:${httpServer.value.address.port}`
++                : "http://127.0.0.1:3773";
++            return yield* externalMcp.value
++              .startAuth({
++                id: input.id,
++                callbackOrigin: input.callbackOrigin ?? fallbackOrigin,
++              })
++              .pipe(Effect.mapError((cause) => new TextGeneratorError({ detail: cause.message })));
++          },
++        ),
++        [WS_METHODS.serverExternalMcpDisconnect]: Effect.fn("server.externalMcpDisconnect")(
++          function* (input) {
++            const externalMcp = yield* Effect.serviceOption(ExternalMcpService);
++            if (Option.isNone(externalMcp)) return { providers: [] };
++            return yield* externalMcp.value.disconnect(input.id);
++          },
++        ),
++        [WS_METHODS.serverExternalMcpSetProviderAccess]: Effect.fn(
++          "server.externalMcpSetProviderAccess",
++        )(function* (input) {
++          const externalMcp = yield* Effect.serviceOption(ExternalMcpService);
++          if (Option.isNone(externalMcp)) return { providers: [] };
++          return yield* externalMcp.value.setProviderAccess(input);
++        }),
++        [WS_METHODS.serverExternalMcpTest]: Effect.fn("server.externalMcpTest")(function* (input) {
++          const externalMcp = yield* Effect.serviceOption(ExternalMcpService);
++          if (Option.isNone(externalMcp)) {
++            return {
++              id: input.id,
++              ok: false,
++              toolCount: 0,
++              tools: [],
++              error: "External MCP service is unavailable on this server.",
++            };
++          }
++          return yield* externalMcp.value.testConnection(input.id);
++        }),
 +        [WS_METHODS.serverOpenDesignStudio]: Effect.fn("server.openDesignStudio")(
 +          function* (input) {
 +            const omnitrix = readOmnitrixServerConfig(config.stateDir);
@@ -4005,7 +4232,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f07
          [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
          [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
          [WS_METHODS.serverReportClientActivity]: (input, metadata) =>
-@@ -3012,6 +3387,17 @@ export const layerWsRpc = (
+@@ -3012,6 +3449,17 @@ export const layerWsRpc = (
                  }),
              ),
            ),
@@ -4023,7 +4250,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f07
          [WS_METHODS.projectsReadFile]: (input) =>
            workspaceFileSystem.readFile(input).pipe(
              Effect.mapError(
-@@ -3067,6 +3453,17 @@ export const layerWsRpc = (
+@@ -3067,6 +3515,17 @@ export const layerWsRpc = (
          [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,
          [WS_METHODS.agentSessionsImport]: (input) =>
            agentSessionImporter.importRecentAgentThreads(input),
@@ -4041,7 +4268,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f07
          [WS_METHODS.assetsCreateUrl]:
            /* Request instrumentation already owns the span; keep this helper in that context. */
            Effect.fnUntraced(function* (input) {
-@@ -3611,6 +4008,7 @@ export const layer = Layer.unwrap(
+@@ -3611,6 +4070,7 @@ export const layer = Layer.unwrap(
      const serverBrowser = yield* ServerBrowser.ServerBrowser;
      const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
      const npmRelease = yield* NpmRelease.NpmRelease;
@@ -4049,7 +4276,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f07
      const pullRequests = yield* PullRequestService.PullRequestService;
      const issues = yield* IssueService.IssueService;
      const threadIssues = yield* ThreadIssueService.ThreadIssueService;
-@@ -3701,6 +4099,9 @@ export const layer = Layer.unwrap(
+@@ -3701,6 +4161,9 @@ export const layer = Layer.unwrap(
                Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
                Layer.provide(ProviderMaintenanceRunner.layer),
                Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
@@ -4059,7 +4286,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f07
                Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
                // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
                Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
-@@ -3771,4 +4172,12 @@ export const layer = Layer.unwrap(
+@@ -3771,4 +4234,12 @@ export const layer = Layer.unwrap(
        ),
      );
    }),

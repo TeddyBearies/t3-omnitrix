@@ -11,7 +11,7 @@ export interface FeatureCheckSpec {
   marker?: { file: string; pattern: string };
 }
 
-/** Complete verification manifest covering all 15 built-in Omnitrix features & modules. */
+/** Complete verification manifest covering all 16 built-in Omnitrix features & modules. */
 export const OMNITRIX_FEATURE_SPECS: readonly FeatureCheckSpec[] = [
   {
     id: "flyingWatch",
@@ -176,6 +176,23 @@ export const OMNITRIX_FEATURE_SPECS: readonly FeatureCheckSpec[] = [
     marker: {
       file: "apps/server/src/usage/UsageReserveGate.ts",
       pattern: "UsageReserveGate",
+    },
+  },
+  {
+    id: "brainstorm",
+    name: "Brainstorm (MagicPath Canvas & Unified External MCP Gateway)",
+    files: [
+      "packages/contracts/src/externalMcp.ts",
+      "apps/server/src/mcp/ExternalMcpService.ts",
+      "apps/server/src/mcp/ExternalMcpHttp.ts",
+      "apps/web/src/brainstormStore.ts",
+      "apps/web/src/browser/BrainstormBrowserHost.tsx",
+      "apps/web/src/components/brainstorm/BrainstormPanel.tsx",
+      "apps/web/src/components/settings/omnitrix/OmnitrixBrainstormSection.tsx",
+    ],
+    marker: {
+      file: "apps/server/src/mcp/ExternalMcpService.ts",
+      pattern: "ExternalMcpService",
     },
   },
 ];

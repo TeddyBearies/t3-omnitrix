@@ -28,6 +28,7 @@ export interface OmnitrixServerModules {
     readonly enabled: boolean;
     readonly autoStartHeadlessDaemon: boolean;
   };
+  readonly brainstorm: { readonly enabled: boolean };
   readonly promptEnhancer: { readonly enabled: boolean };
   readonly previewStudio: {
     readonly enabled: boolean;
@@ -81,6 +82,7 @@ export function createDefaultOmnitrixConfig(
       notchHud: { enabled: mod, hideInFullscreen: true, screenShareStealth: false },
       quickChat: { enabled: mod, hotkey: "Alt+Space", screenShareStealth: false },
       openDesignStudio: { enabled: power, autoStartHeadlessDaemon: power },
+      brainstorm: { enabled: power },
       promptEnhancer: { enabled: mod },
       previewStudio: { enabled: mod, autoApplyLiveCode: false },
       inlineMediaAndReasoning: { enabled: mod },
@@ -124,6 +126,10 @@ function readFromStorage(): OmnitrixServerConfig {
         openDesignStudio: {
           ...DEFAULT_SNAPSHOT.modules.openDesignStudio,
           ...(parsed.modules.openDesignStudio ?? {}),
+        },
+        brainstorm: {
+          ...DEFAULT_SNAPSHOT.modules.brainstorm,
+          ...(parsed.modules.brainstorm ?? {}),
         },
         promptEnhancer: {
           ...DEFAULT_SNAPSHOT.modules.promptEnhancer,
@@ -170,7 +176,15 @@ export function readOmnitrixConfig(): OmnitrixServerConfig {
 export function setOmnitrixConfigSnapshot(next: OmnitrixServerConfig): void {
   const normalized: OmnitrixServerConfig = {
     ...next,
-    modules: { ...next.modules, omnitrixControlCenter: { enabled: true } },
+    modules: {
+      ...DEFAULT_SNAPSHOT.modules,
+      ...next.modules,
+      brainstorm: {
+        ...DEFAULT_SNAPSHOT.modules.brainstorm,
+        ...(next.modules.brainstorm ?? {}),
+      },
+      omnitrixControlCenter: { enabled: true },
+    },
   };
   cachedSnapshot = normalized;
   if (typeof window !== "undefined") {
@@ -233,6 +247,10 @@ export function applyLocalOmnitrixPatch(patch: OmnitrixServerConfigPatch): Omnit
             openDesignStudio: {
               ...current.modules.openDesignStudio,
               ...(patch.modules?.openDesignStudio ?? {}),
+            },
+            brainstorm: {
+              ...current.modules.brainstorm,
+              ...(patch.modules?.brainstorm ?? {}),
             },
             promptEnhancer: {
               ...current.modules.promptEnhancer,

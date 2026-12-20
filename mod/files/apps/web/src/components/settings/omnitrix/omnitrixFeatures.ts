@@ -197,6 +197,7 @@ export type OmnitrixFeatureIcon =
   | "models"
   | "gauge"
   | "palette"
+  | "brain"
   | "zap";
 
 export type OmnitrixHotkeyStatusKey = "quickChat" | "dial" | "drawer";
@@ -273,6 +274,7 @@ export type OmnitrixFeatureId =
   | "modelPicker"
   | "pooledUsage"
   | "openDesign"
+  | "brainstorm"
   | "jetray";
 
 export interface OmnitrixFeature {
@@ -815,6 +817,30 @@ export const OMNITRIX_FEATURES: ReadonlyArray<OmnitrixFeature> = [
     options: [],
   },
   {
+    id: "brainstorm",
+    name: "Brainstorm (MagicPath)",
+    description:
+      "Visual ideation canvas beside chat, with one MagicPath sign-in shared across every coding agent.",
+    page: "connections",
+    group: "connections",
+    icon: "brain",
+    keywords: [
+      "brainstorm",
+      "magicpath",
+      "canvas",
+      "mood board",
+      "wireframe",
+      "mind map",
+      "mcp",
+      "design",
+      "antigravity",
+    ],
+    privacy:
+      "Connecting MagicPath lets enabled coding agents send prompts and selected repo context to magicpath.ai via OAuth. You control per-agent access and can disconnect and revoke access any time.",
+    enabled: moduleBinding("brainstorm", "enabled"),
+    options: [],
+  },
+  {
     id: "jetray",
     name: "Jetray for Raycast",
     description: "Control T3 from Raycast: start threads, check agents, capture the screen.",
@@ -1014,6 +1040,7 @@ const PRESET_FEATURES: ReadonlyArray<OmnitrixFeatureId> = [
   "modelPicker",
   "pooledUsage",
   "openDesign",
+  "brainstorm",
 ];
 
 function presetValue(
@@ -1032,6 +1059,7 @@ function presetValue(
     case "quickChat":
     case "pooledUsage":
     case "openDesign":
+    case "brainstorm":
       return false;
     default:
       return true;
