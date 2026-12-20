@@ -106,6 +106,7 @@ interface PendingAuthSession {
   readonly state: string;
   readonly codeVerifier: string;
   readonly callbackUrl: string;
+  readonly issuer: string;
   readonly clientId: string;
   readonly clientSecret?: string;
   readonly authorizationUrl: string;
@@ -123,6 +124,7 @@ interface ActivityTrack {
 interface ServiceState {
   readonly pendingByState: ReadonlyMap<string, PendingAuthSession>;
   readonly lastErrorById: ReadonlyMap<ExternalMcpId, string>;
+  readonly expiredIds: ReadonlySet<ExternalMcpId>;
   readonly activityByProvider: ReadonlyMap<ExternalMcpId, ReadonlyMap<string, ActivityTrack>>;
 }
 
@@ -135,6 +137,7 @@ export interface ExternalMcpServiceShape {
   readonly completeAuthCallback: (input: {
     readonly state: string;
     readonly code?: string;
+    readonly iss?: string;
     readonly error?: string;
     readonly errorDescription?: string;
   }) => Effect.Effect<{ readonly ok: boolean; readonly displayName: string; readonly message: string }>;
@@ -264,6 +267,7 @@ function sanitizeOrigin(rawOrigin: string): string {
 }
 
 interface DiscoveredAuthServer {
+  readonly issuer: string;
   readonly authorizationEndpoint: string;
   readonly tokenEndpoint: string;
   readonly registrationEndpoint: string;
@@ -283,6 +287,7 @@ async function discoverAuthServer(
     });
     if (!res.ok) return fallback;
     const data = (await res.json()) as Record<string, unknown>;
+    const issuer = typeof data["issuer"] === "string" ? data["issuer"] : fallback.issuer;
     const authorizationEndpoint =
       typeof data["authorization_endpoint"] === "string"
         ? data["authorization_endpoint"]
@@ -298,6 +303,7 @@ async function discoverAuthServer(
         ? data["revocation_endpoint"]
         : fallback.revocationEndpoint;
     return {
+      issuer,
       authorizationEndpoint,
       tokenEndpoint,
       registrationEndpoint,
@@ -382,6 +388,20 @@ async function revokeOAuthToken(input: {
   });
 }
 
+export function extractCookiePairsFromResponse(res: Response): string | null {
+  const rawList: string[] =
+    typeof res.headers.getSetCookie === "function"
+      ? res.headers.getSetCookie()
+      : (() => {
+          const single = res.headers.get("set-cookie");
+          return single ? [single] : [];
+        })();
+  const pairs = rawList
+    .map((header) => header.split(";", 1)[0]?.trim() ?? "")
+    .filter((pair) => pair.includes("="));
+  return pairs.length > 0 ? pairs.join("; ") : null;
+}
+
 async function probeMcpTools(input: {
   readonly descriptor: ExternalMcpDescriptor;
   readonly token: string;
@@ -411,25 +431,50 @@ async function probeMcpTools(input: {
     throw new Error(`HTTP ${initRes.status} from ${input.descriptor.displayName}`);
   }
   const sessionId = initRes.headers.get("mcp-session-id");
-  const listHeaders: Record<string, string> = {
+  const affinityCookie = extractCookiePairsFromResponse(initRes);
+  const sessionHeaders: Record<string, string> = {
     ...headers,
     ...(sessionId ? { "Mcp-Session-Id": sessionId } : {}),
+    ...(affinityCookie ? { Cookie: affinityCookie } : {}),
   };
-  const toolsRes = await input.fetchImpl(input.descriptor.url, {
-    method: "POST",
-    headers: listHeaders,
-    body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
-    signal: AbortSignal.timeout(12_000),
-  });
-  if (!toolsRes.ok) {
-    throw new Error(`tools/list failed with HTTP ${toolsRes.status}`);
+
+  // Streamable HTTP MCP servers expect notifications/initialized before tools/list.
+  await input
+    .fetchImpl(input.descriptor.url, {
+      method: "POST",
+      headers: sessionHeaders,
+      body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+      signal: AbortSignal.timeout(8_000),
+    })
+    .catch(() => undefined);
+
+  try {
+    const toolsRes = await input.fetchImpl(input.descriptor.url, {
+      method: "POST",
+      headers: sessionHeaders,
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!toolsRes.ok) {
+      throw new Error(`tools/list failed with HTTP ${toolsRes.status}`);
+    }
+    const parsed = parseMcpJsonOrSsePayload(await toolsRes.text()) as {
+      result?: { tools?: ReadonlyArray<{ name?: unknown }> };
+    } | null;
+    return (parsed?.result?.tools ?? [])
+      .map((tool) => (typeof tool.name === "string" ? tool.name : ""))
+      .filter((name) => name.length > 0);
+  } finally {
+    if (sessionId) {
+      await input
+        .fetchImpl(input.descriptor.url, {
+          method: "DELETE",
+          headers: sessionHeaders,
+          signal: AbortSignal.timeout(4_000),
+        })
+        .catch(() => undefined);
+    }
   }
-  const parsed = parseMcpJsonOrSsePayload(await toolsRes.text()) as {
-    result?: { tools?: ReadonlyArray<{ name?: unknown }> };
-  } | null;
-  return (parsed?.result?.tools ?? [])
-    .map((tool) => (typeof tool.name === "string" ? tool.name : ""))
-    .filter((name) => name.length > 0);
 }
 
 function errorMessage(cause: unknown, fallback: string): string {
@@ -446,6 +491,7 @@ export const makeWithOptions = Effect.fn("ExternalMcpService.make")(function* (
   const stateRef = yield* SynchronizedRef.make<ServiceState>({
     pendingByState: new Map(),
     lastErrorById: new Map(),
+    expiredIds: new Set(),
     activityByProvider: new Map(),
   });
   const tokenLock = yield* Semaphore.make(1);
@@ -471,12 +517,15 @@ export const makeWithOptions = Effect.fn("ExternalMcpService.make")(function* (
     );
   });
 
-  const setLastError = (id: ExternalMcpId, message: string | null) =>
+  const setLastError = (id: ExternalMcpId, message: string | null, expired?: boolean) =>
     SynchronizedRef.update(stateRef, (current) => {
       const nextErrors = new Map(current.lastErrorById);
       if (message === null) nextErrors.delete(id);
       else nextErrors.set(id, message);
-      return { ...current, lastErrorById: nextErrors };
+      const nextExpired = new Set(current.expiredIds);
+      if (expired === true) nextExpired.add(id);
+      else if (expired === false || message === null) nextExpired.delete(id);
+      return { ...current, lastErrorById: nextErrors, expiredIds: nextExpired };
     });
 
   const list: ExternalMcpServiceShape["list"] = Effect.fn("ExternalMcpService.list")(function* () {
@@ -497,9 +546,10 @@ export const makeWithOptions = Effect.fn("ExternalMcpService.make")(function* (
         connectionState = "pending_auth";
       } else if (token) {
         const expired =
-          token.expiresAtMs !== undefined &&
-          token.expiresAtMs <= currentNow &&
-          !token.refreshToken;
+          state.expiredIds.has(descriptor.id) ||
+          (token.expiresAtMs !== undefined &&
+            token.expiresAtMs <= currentNow &&
+            !token.refreshToken);
         connectionState = expired ? "expired" : "connected";
       } else if (lastError) {
         connectionState = "error";
@@ -590,6 +640,7 @@ export const makeWithOptions = Effect.fn("ExternalMcpService.make")(function* (
         state: oauthState,
         codeVerifier: verifier,
         callbackUrl,
+        issuer: discovered.issuer,
         clientId: registered.clientId,
         ...(registered.clientSecret ? { clientSecret: registered.clientSecret } : {}),
         authorizationUrl: authUrl.toString(),
@@ -623,7 +674,7 @@ export const makeWithOptions = Effect.fn("ExternalMcpService.make")(function* (
 
   const completeAuthCallback: ExternalMcpServiceShape["completeAuthCallback"] = Effect.fn(
     "ExternalMcpService.completeAuthCallback",
-  )(function* ({ state, code, error, errorDescription }) {
+  )(function* ({ state, code, iss, error, errorDescription }) {
     const pending = yield* SynchronizedRef.modify(stateRef, (current) => {
       const found = current.pendingByState.get(state) ?? null;
       if (!found) return [null, current] as const;
@@ -642,6 +693,15 @@ export const makeWithOptions = Effect.fn("ExternalMcpService.make")(function* (
     }
 
     const descriptor = EXTERNAL_MCP_DESCRIPTORS[pending.id];
+    if (
+      iss !== undefined &&
+      iss.trim().length > 0 &&
+      iss.replace(/\/+$/, "") !== pending.issuer.replace(/\/+$/, "")
+    ) {
+      const msg = "OAuth issuer mismatch. Start sign-in again from T3 Omnitrix.";
+      yield* setLastError(pending.id, msg);
+      return { ok: false, displayName: descriptor.displayName, message: msg };
+    }
     if (error || !code) {
       const msg = errorDescription || error || "Sign-in was canceled.";
       yield* setLastError(pending.id, msg);
@@ -763,6 +823,7 @@ export const makeWithOptions = Effect.fn("ExternalMcpService.make")(function* (
           yield* setLastError(
             id,
             `${descriptor.displayName} sign-in expired. Reconnect in Settings.`,
+            true,
           );
           return yield* refreshed.failure;
         }
@@ -821,11 +882,14 @@ export const makeWithOptions = Effect.fn("ExternalMcpService.make")(function* (
       }
       const nextErrors = new Map(current.lastErrorById);
       nextErrors.delete(id);
+      const nextExpired = new Set(current.expiredIds);
+      nextExpired.delete(id);
       const nextActivity = new Map(current.activityByProvider);
       nextActivity.delete(id);
       return {
         pendingByState: nextPending,
         lastErrorById: nextErrors,
+        expiredIds: nextExpired,
         activityByProvider: nextActivity,
       };
     });

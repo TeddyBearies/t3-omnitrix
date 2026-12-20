@@ -505,35 +505,96 @@ index 280c5ad6c6716e082df03dcae7787ee17ef7d158..8dad7fb1f6744a0838905d17e77c1d9e
 +    },
 +  },
  } satisfies DesktopBridge);
+diff --git a/apps/desktop/src/preview/BrowserImport/BrowserImport.test.ts b/apps/desktop/src/preview/BrowserImport/BrowserImport.test.ts
+index 484ba6f9358f68ac4de02fd6a55f7086b6e20345..82a3bb85124d31099c8c4ee6251a171faf4776e7 100644
+--- a/apps/desktop/src/preview/BrowserImport/BrowserImport.test.ts
++++ b/apps/desktop/src/preview/BrowserImport/BrowserImport.test.ts
+@@ -152,6 +152,40 @@ describe("BrowserImport.checkBrowserImportPolicy", () => {
+   );
+ });
+ 
++describe("BrowserImport.filterCookieReadResultByDomains", () => {
++  it("keeps domain and host-only cookies for allowed domains and blocks lookalikes", () => {
++    const filtered = BrowserImport.filterCookieReadResultByDomains(
++      {
++        cookies: [
++          { ...cookie, name: "domain-sub", domain: ".magicpath.ai", url: "https://magicpath.ai/" },
++          {
++            ...cookie,
++            name: "host-only",
++            domain: undefined,
++            url: "https://www.magicpath.ai/session",
++          },
++          {
++            ...cookie,
++            name: "lookalike",
++            domain: "evilmagicpath.ai",
++            url: "https://evilmagicpath.ai/",
++          },
++          { ...cookie, name: "other", domain: ".google.com", url: "https://google.com/" },
++        ],
++        undecryptable: 2,
++        undecryptableHosts: ["app.magicpath.ai", "evilmagicpath.ai", "github.com"],
++      },
++      ["magicpath.ai"],
++    );
++
++    assert.deepEqual(
++      filtered.cookies.map((entry) => entry.name),
++      ["domain-sub", "host-only"],
++    );
++    assert.deepEqual(filtered.undecryptableHosts, ["app.magicpath.ai"]);
++  });
++});
++
+ describe("BrowserImport.writeCookies", () => {
+   it.effect("flushes the store after writing, and reports success if the flush fails", () =>
+     Effect.gen(function* () {
 diff --git a/apps/desktop/src/preview/BrowserImport/BrowserImport.ts b/apps/desktop/src/preview/BrowserImport/BrowserImport.ts
-index e5f8665d113580394bcd490be7d9fddcad58f1dc..b4e437cc02042b20a43a97eea0344e5af34442ef 100644
+index e5f8665d113580394bcd490be7d9fddcad58f1dc..71420ffa8efd689ec90e4b84a53ee76b2e1cffff 100644
 --- a/apps/desktop/src/preview/BrowserImport/BrowserImport.ts
 +++ b/apps/desktop/src/preview/BrowserImport/BrowserImport.ts
-@@ -345,8 +345,30 @@ export const make = Effect.gen(function* BrowserImportMake() {
+@@ -154,6 +154,35 @@ const cookieHost = (url: string): string => {
+   }
+ };
+ 
++function cookieHostname(cookie: { readonly domain?: string | undefined; readonly url: string }): string {
++  const fromDomain = (cookie.domain ?? "").trim().toLowerCase().replace(/^\.+/, "");
++  if (fromDomain.length > 0) return fromDomain;
++  try {
++    return new URL(cookie.url).hostname.trim().toLowerCase().replace(/^\.+/, "");
++  } catch {
++    return "";
++  }
++}
++
++export function filterCookieReadResultByDomains(
++  result: CookieReadResult,
++  rawAllowedDomains: ReadonlyArray<string> | undefined,
++): CookieReadResult {
++  const allowedDomains = rawAllowedDomains
++    ?.map((domain) => domain.trim().toLowerCase().replace(/^\.+/, ""))
++    .filter((domain) => domain.length > 0);
++  if (!allowedDomains || allowedDomains.length === 0) return result;
++  const matches = (host: string) =>
++    allowedDomains.some((allowed) => host === allowed || host.endsWith(`.${allowed}`));
++  return {
++    cookies: result.cookies.filter((cookie) => matches(cookieHostname(cookie))),
++    undecryptable: result.undecryptable,
++    undecryptableHosts: result.undecryptableHosts.filter((hostRaw) =>
++      matches(hostRaw.trim().toLowerCase().replace(/^\.+/, "")),
++    ),
++  };
++}
++
+ export const writeCookies = Effect.fn("BrowserImport.writeCookies")(function* (
+   session: { readonly cookies: Pick<Session["cookies"], "set" | "flushStore"> },
+   read: CookieReadResult,
+@@ -345,8 +374,10 @@ export const make = Effect.gen(function* BrowserImportMake() {
          ),
        );
  
-+    const allowedDomains = input.input.allowedDomains
-+      ?.map((domain) => domain.trim().toLowerCase().replace(/^\.+/, ""))
-+      .filter((domain) => domain.length > 0);
-+    const filteredResult: CookieReadResult =
-+      allowedDomains && allowedDomains.length > 0
-+        ? {
-+            cookies: result.cookies.filter((cookie) => {
-+              const host = (cookie.domain ?? "").trim().toLowerCase().replace(/^\.+/, "");
-+              return allowedDomains.some(
-+                (allowed) => host === allowed || host.endsWith(`.${allowed}`),
-+              );
-+            }),
-+            undecryptable: result.undecryptable,
-+            undecryptableHosts: result.undecryptableHosts.filter((hostRaw) => {
-+              const host = hostRaw.trim().toLowerCase().replace(/^\.+/, "");
-+              return allowedDomains.some(
-+                (allowed) => host === allowed || host.endsWith(`.${allowed}`),
-+              );
-+            }),
-+          }
-+        : result;
++    const filteredResult = filterCookieReadResultByDomains(result, input.input.allowedDomains);
 +
      // Chromium serializes writes; a rejected cookie should not prevent the others.
 -    return yield* writeCookies(session, result);

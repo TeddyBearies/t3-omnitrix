@@ -353,14 +353,39 @@ index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..8b039d904f9f787e66b3edd2c04b44fd
    [WS_METHODS.assetsPersistChatAttachments]: "orchestration",
    [WS_METHODS.attachmentsCreateUploadUrl]: "workspace",
 diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
-index 3d4b3fdbab981e3f8dc99a66fdd39c85fdb53276..58da5d2b70782be8e854911e21207543d58c8f1c 100644
+index 3d4b3fdbab981e3f8dc99a66fdd39c85fdb53276..5cf949e0645d027334a8cad65dbaf5ab0dd35bf6 100644
 --- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
 +++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
-@@ -2578,11 +2578,17 @@ export function claudeMcpQueryOverrides(input: {
+@@ -2261,6 +2261,7 @@ export function makeClaudeQueryOptions(input: {
+   readonly sdkSettings?: string | ClaudeSdkSettings;
+   readonly environment?: NodeJS.ProcessEnv;
+   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
++  readonly extraMcpInstructions?: ReadonlyArray<string>;
+   /** The thread's T3 MCP session holds the `device` capability. */
+   readonly deviceToolsAvailable?: boolean;
+   readonly tools?: ClaudeAgentSdkQueryTools;
+@@ -2428,6 +2429,7 @@ export function makeClaudeQueryOptions(input: {
+               (deviceInstructions
+                 ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
+                 : "")),
++        ...(input.extraMcpInstructions ?? []),
+         ...launchAppendSystemPrompt,
+       ].join("\n\n"),
+     },
+@@ -2573,16 +2575,27 @@ export function claudeMcpQueryOverrides(input: {
+ }): {
+   readonly allowedTools?: ReadonlyArray<string>;
+   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
++  readonly extraMcpInstructions?: ReadonlyArray<string>;
+ } {
+   const session = input.mcpSession;
    if (session === undefined) {
      return input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools };
    }
 +  const extras = session.extraMcpServers ?? [];
++  const extraInstructions = extras
++    .map((extra) => extra.instructions)
++    .filter((text): text is string => Boolean(text && text.trim().length > 0));
 +  const extraAllowedTools = input.readOnlySandbox
 +    ? []
 +    : extras.map((extra) => `mcp__${extra.name}__*`);
@@ -372,10 +397,11 @@ index 3d4b3fdbab981e3f8dc99a66fdd39c85fdb53276..58da5d2b70782be8e854911e21207543
 +    allowedTools: Array.from(
 +      new Set([...(input.allowedTools ?? []), ...mcpAllowedTools, ...extraAllowedTools]),
 +    ),
++    ...(extraInstructions.length > 0 ? { extraMcpInstructions: extraInstructions } : {}),
      mcpServers: {
        "t3-code": {
          type: "http",
-@@ -2592,6 +2598,19 @@ export function claudeMcpQueryOverrides(input: {
+@@ -2592,6 +2605,19 @@ export function claudeMcpQueryOverrides(input: {
          },
          timeout: CLAUDE_T3_MCP_TOOL_TIMEOUT_MS,
        },
@@ -395,6 +421,16 @@ index 3d4b3fdbab981e3f8dc99a66fdd39c85fdb53276..58da5d2b70782be8e854911e21207543
      },
    };
  }
+@@ -13113,6 +13139,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+             ...(mcpOverrides.mcpServers === undefined
+               ? {}
+               : { mcpServers: mcpOverrides.mcpServers }),
++            ...(mcpOverrides.extraMcpInstructions === undefined
++              ? {}
++              : { extraMcpInstructions: mcpOverrides.extraMcpInstructions }),
+             deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
+             permissionMode: queryPolicy.permissionMode,
+             ...(queryPolicy.allowDangerouslySkipPermissions === undefined
 diff --git a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
 index 68a87a5f0bed41c7ad37cc9e36bb4b4b8189c83b..bde695b718a68c7625ec483a9073e94f23911f11 100644
 --- a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
@@ -3407,7 +3443,7 @@ index ba1263ef704bbc22a5e9b079bd5552b87a388869..2e6960ec86108a41265000ad00fb5721
  
  function scopedWindow(
 diff --git a/apps/server/src/server.ts b/apps/server/src/server.ts
-index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..c322ed02e0d7db7b26ff6d0ac2e870059587be2b 100644
+index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..fb0a7ff4f147402c806c0b025dd665107bf9c0f0 100644
 --- a/apps/server/src/server.ts
 +++ b/apps/server/src/server.ts
 @@ -88,6 +88,8 @@ import * as SecretResolver from "./secrets/SecretResolver.ts";
@@ -3444,11 +3480,24 @@ index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..c322ed02e0d7db7b26ff6d0ac2e87005
      ServerHttp.layerAttachmentUploadRoute,
      GuestHttp.layer,
      DeviceHubProxy.layer,
-@@ -1370,6 +1376,7 @@ const layerMakeServer = Layer.unwrap(
+@@ -1362,14 +1368,20 @@ const layerMakeServer = Layer.unwrap(
+       HeapSnapshot.layer,
+     );
+ 
++    const layerExternalMcp = ExternalMcpService.layer.pipe(
++      Layer.provide(ServerSecretStore.layer),
++    );
++
+     return layerServerApplication.pipe(
+       Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
+       Layer.provideMerge(layerRuntimeServices),
+       Layer.provideMerge(
+         McpSessionRegistry.layer.pipe(
++          Layer.provide(layerExternalMcp),
            Layer.provide(ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer))),
          ),
        ),
-+      Layer.provideMerge(ExternalMcpService.layer.pipe(Layer.provide(ServerSecretStore.layer))),
++      Layer.provideMerge(layerExternalMcp),
        Layer.provide(layerActivation),
        Layer.provideMerge(
          RelayTracing.layerServerRelayBroker.pipe(Layer.provide(ManagedPolicy.layer)),

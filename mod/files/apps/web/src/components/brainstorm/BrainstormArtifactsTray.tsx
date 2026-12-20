@@ -14,7 +14,7 @@ import {
   SparklesIcon,
   XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { useAssetUrlState } from "~/assets/assetUrls";
 import { useBrainstormStore, type BrainstormTrayTab } from "~/brainstormStore";
@@ -71,6 +71,7 @@ interface BrainstormArtifactsTrayProps {
   readonly environmentId: EnvironmentId;
   readonly project: Project | null;
   readonly busyKey: string | null;
+  readonly refreshNonce?: number;
   readonly onClose: () => void;
   readonly onDropArtifact: (project: Project, item: ArtifactItem) => void;
   readonly onIdeateArtifact: (project: Project, item: ArtifactItem) => void;
@@ -82,6 +83,7 @@ export function BrainstormArtifactsTray({
   environmentId,
   project,
   busyKey,
+  refreshNonce = 0,
   onClose,
   onDropArtifact,
   onIdeateArtifact,
@@ -117,6 +119,14 @@ export function BrainstormArtifactsTray({
     searchOptions,
   );
   const files = useProjectPathSearch(baseTarget, TRAY_ARTIFACT_LIMIT, searchOptions);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes workspace artifact list when Brainstorm saves a new snapshot
+  useEffect(() => {
+    if (refreshNonce === 0) return;
+    listed.refresh();
+    images.refresh();
+    files.refresh();
+  }, [files.refresh, images.refresh, listed.refresh, refreshNonce]);
 
   const allArtifacts: ArtifactItem[] =
     project === null

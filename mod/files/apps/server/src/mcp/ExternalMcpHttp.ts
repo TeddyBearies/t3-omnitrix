@@ -17,6 +17,7 @@ import {
   EXTERNAL_MCP_PROXY_PREFIX,
   ExternalMcpError,
   ExternalMcpService,
+  extractCookiePairsFromResponse,
 } from "./ExternalMcpService.ts";
 
 const isExternalMcpId = Schema.is(ExternalMcpId);
@@ -35,6 +36,28 @@ const FORWARDED_RESPONSE_HEADERS = [
   "mcp-protocol-version",
   "cache-control",
 ] as const;
+
+const STREAMABLE_HTTP_ACCEPT = "application/json, text/event-stream";
+const MAX_AFFINITY_SESSIONS = 256;
+
+export interface ExternalMcpProxyOptions {
+  readonly fetchImpl?: typeof fetch;
+  readonly upstreamUrlOverride?: Readonly<Partial<Record<ExternalMcpId, string>>>;
+}
+
+/**
+ * Normalizes Accept headers for Streamable HTTP MCP upstreams.
+ * Strict servers reject POST requests that omit either `application/json` or `text/event-stream`.
+ */
+export function normalizeMcpAcceptHeader(raw: string | undefined, method: string): string {
+  if (method === "GET") {
+    return raw && raw.toLowerCase().includes("text/event-stream") ? raw : "text/event-stream";
+  }
+  if (!raw) return STREAMABLE_HTTP_ACCEPT;
+  const lower = raw.toLowerCase();
+  if (lower.includes("application/json") && lower.includes("text/event-stream")) return raw;
+  return STREAMABLE_HTTP_ACCEPT;
+}
 
 function escapeHtml(text: string): string {
   return text
@@ -96,12 +119,19 @@ function extractMcpToolCallName(bodyBytes: Uint8Array | undefined): string | nul
   }
 }
 
+function createStreamAbortController(): AbortController {
+  return new AbortController();
+}
+
 async function forwardUpstreamMcpRequest(input: {
   readonly url: string;
   readonly method: string;
   readonly requestHeaders: Readonly<Record<string, string | undefined>>;
   readonly accessToken: string;
+  readonly affinityCookie: string | undefined;
   readonly bodyBytes: Uint8Array | undefined;
+  readonly signal: AbortSignal;
+  readonly fetchImpl: typeof fetch;
 }): Promise<Response> {
   const headers: Record<string, string> = {
     Authorization: `Bearer ${input.accessToken}`,
@@ -110,182 +140,245 @@ async function forwardUpstreamMcpRequest(input: {
     const val = input.requestHeaders[key];
     if (typeof val === "string" && val.length > 0) headers[key] = val;
   }
-  return await globalThis.fetch(input.url, {
+  headers["accept"] = normalizeMcpAcceptHeader(headers["accept"], input.method);
+  if (input.affinityCookie) {
+    headers["cookie"] = input.affinityCookie;
+  }
+  return await input.fetchImpl(input.url, {
     method: input.method,
     headers,
+    signal: input.signal,
     ...(input.bodyBytes && input.bodyBytes.byteLength > 0
       ? { body: Buffer.from(input.bodyBytes) }
       : {}),
   });
 }
 
-const handleOAuthCallback = Effect.fn("ExternalMcpHttp.handleOAuthCallback")(function* () {
-  const request = yield* HttpServerRequest.HttpServerRequest;
-  const service = yield* ExternalMcpService;
-  const parsedUrl = requestUrl(request);
-  if (Option.isNone(parsedUrl)) {
-    return HttpServerResponse.text("Bad Request", { status: 400 });
-  }
-  const params = parsedUrl.value.searchParams;
-  const state = params.get("state") ?? "";
-  const code = params.get("code") ?? undefined;
-  const error = params.get("error") ?? undefined;
-  const errorDescription = params.get("error_description") ?? undefined;
+export function makeRouteLayer(options: ExternalMcpProxyOptions = {}) {
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  // Upstream load balancers (e.g. MagicPath on Heroku) pin in-memory MCP sessions via sticky cookies.
+  const affinityBySessionKey = new Map<string, string>();
 
-  const outcome = yield* service.completeAuthCallback({
-    state,
-    ...(code ? { code } : {}),
-    ...(error ? { error } : {}),
-    ...(errorDescription ? { errorDescription } : {}),
-  });
+  const rememberAffinity = (providerId: ExternalMcpId, sessionId: string | null, res: Response) => {
+    if (!sessionId) return;
+    const cookie = extractCookiePairsFromResponse(res);
+    if (!cookie) return;
+    const key = `${providerId}:${sessionId}`;
+    affinityBySessionKey.delete(key);
+    affinityBySessionKey.set(key, cookie);
+    while (affinityBySessionKey.size > MAX_AFFINITY_SESSIONS) {
+      const oldest = affinityBySessionKey.keys().next().value;
+      if (oldest === undefined) break;
+      affinityBySessionKey.delete(oldest);
+    }
+  };
 
-  return HttpServerResponse.text(renderOAuthCompletionHtml(outcome), {
-    status: outcome.ok ? 200 : 400,
-    headers: {
-      "content-type": "text/html; charset=utf-8",
-      "cache-control": "no-store",
-    },
-  });
-});
+  const handleOAuthCallback = Effect.fn("ExternalMcpHttp.handleOAuthCallback")(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const service = yield* ExternalMcpService;
+    const parsedUrl = requestUrl(request);
+    if (Option.isNone(parsedUrl)) {
+      return HttpServerResponse.text("Bad Request", { status: 400 });
+    }
+    const params = parsedUrl.value.searchParams;
+    const state = params.get("state") ?? "";
+    const code = params.get("code") ?? undefined;
+    const iss = params.get("iss") ?? undefined;
+    const error = params.get("error") ?? undefined;
+    const errorDescription = params.get("error_description") ?? undefined;
 
-const handleProxyRequest = Effect.fn("ExternalMcpHttp.handleProxyRequest")(function* () {
-  const request = yield* HttpServerRequest.HttpServerRequest;
-  // Same browser-isolation invariant as `/mcp`: never accept cross-origin browser calls.
-  if (request.headers.origin !== undefined) {
-    return HttpServerResponse.text("Forbidden", { status: 403 });
-  }
-
-  const parsedUrl = requestUrl(request);
-  if (Option.isNone(parsedUrl)) {
-    return HttpServerResponse.text("Bad Request", { status: 400 });
-  }
-  const suffix = parsedUrl.value.pathname.slice(`${EXTERNAL_MCP_PROXY_PREFIX}/`.length);
-  const rawId = suffix.split("/")[0] ?? "";
-  if (!isExternalMcpId(rawId)) {
-    return HttpServerResponse.text("Not Found", { status: 404 });
-  }
-
-  const rawToken = parseBearerToken(request);
-  if (!rawToken) {
-    return HttpServerResponse.text("Unauthorized", { status: 401 });
-  }
-  const sessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
-  const scope = yield* sessionRegistry.resolve(rawToken);
-  if (!scope) {
-    return HttpServerResponse.text("Unauthorized", { status: 401 });
-  }
-
-  const service = yield* ExternalMcpService;
-  const descriptor = EXTERNAL_MCP_DESCRIPTORS[rawId];
-
-  const bodyBytes =
-    request.method === "GET" || request.method === "HEAD"
-      ? undefined
-      : yield* request.arrayBuffer.pipe(
-          Effect.map((buf) => new Uint8Array(buf)),
-          Effect.orElseSucceed(() => undefined),
-        );
-
-  const toolCallName = extractMcpToolCallName(bodyBytes);
-  const threadId = scope.thread.threadId;
-
-  const sendUpstream = (accessToken: string) =>
-    Effect.tryPromise({
-      try: () =>
-        forwardUpstreamMcpRequest({
-          url: descriptor.url,
-          method: request.method,
-          requestHeaders: request.headers,
-          accessToken,
-          bodyBytes,
-        }),
-      catch: (cause) =>
-        new ExternalMcpError({
-          detail: cause instanceof Error ? cause.message : "Upstream MCP proxy request failed.",
-          cause,
-        }),
+    const outcome = yield* service.completeAuthCallback({
+      state,
+      ...(code ? { code } : {}),
+      ...(iss ? { iss } : {}),
+      ...(error ? { error } : {}),
+      ...(errorDescription ? { errorDescription } : {}),
     });
 
-  if (toolCallName) {
-    yield* service.recordToolStart(rawId, threadId, toolCallName);
-  }
+    return HttpServerResponse.text(renderOAuthCompletionHtml(outcome), {
+      status: outcome.ok ? 200 : 400,
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+      },
+    });
+  });
 
-  return yield* Effect.gen(function* () {
-    const tokenResult = yield* service.getAccessToken(rawId).pipe(Effect.result);
-    if (Result.isFailure(tokenResult) || !tokenResult.success) {
-      if (toolCallName) yield* service.recordToolEnd(rawId, threadId);
-      return HttpServerResponse.text(
-        jsonRpcErrorText(
-          -32001,
-          `${descriptor.displayName} is not signed in. Connect it in Settings → Omnitrix → Connections.`,
-        ),
-        { status: 401, headers: { "content-type": "application/json; charset=utf-8" } },
-      );
+  const handleProxyRequest = Effect.fn("ExternalMcpHttp.handleProxyRequest")(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    // Same browser-isolation invariant as `/mcp`: never accept cross-origin browser calls.
+    if (request.headers.origin !== undefined) {
+      return HttpServerResponse.text("Forbidden", { status: 403 });
     }
 
-    let upstreamRes = yield* sendUpstream(tokenResult.success);
-    if (upstreamRes.status === 401) {
-      const refreshed = yield* service
-        .getAccessToken(rawId, { forceRefresh: true })
-        .pipe(Effect.result);
-      if (Result.isSuccess(refreshed) && refreshed.success) {
-        upstreamRes = yield* sendUpstream(refreshed.success);
-      }
+    const parsedUrl = requestUrl(request);
+    if (Option.isNone(parsedUrl)) {
+      return HttpServerResponse.text("Bad Request", { status: 400 });
+    }
+    const rawSuffix = parsedUrl.value.pathname
+      .slice(`${EXTERNAL_MCP_PROXY_PREFIX}/`.length)
+      .replace(/\/+$/, "");
+    if (!isExternalMcpId(rawSuffix)) {
+      return HttpServerResponse.text("Not Found", { status: 404 });
+    }
+    const rawId = rawSuffix;
+
+    const rawToken = parseBearerToken(request);
+    if (!rawToken) {
+      return HttpServerResponse.text("Unauthorized", { status: 401 });
+    }
+    const sessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
+    const scope = yield* sessionRegistry.resolve(rawToken);
+    if (!scope) {
+      return HttpServerResponse.text("Unauthorized", { status: 401 });
     }
 
-    const outHeaders: Record<string, string> = {};
-    for (const key of FORWARDED_RESPONSE_HEADERS) {
-      const val = upstreamRes.headers.get(key);
-      if (val) outHeaders[key] = val;
-    }
+    const service = yield* ExternalMcpService;
+    const descriptor = EXTERNAL_MCP_DESCRIPTORS[rawId];
+    const baseUpstreamUrl = options.upstreamUrlOverride?.[rawId] ?? descriptor.url;
+    const upstreamUrl = parsedUrl.value.search
+      ? `${baseUpstreamUrl}${parsedUrl.value.search}`
+      : baseUpstreamUrl;
 
-    if (upstreamRes.body && (outHeaders["content-type"] ?? "").includes("text/event-stream")) {
-      const sseStream = Stream.fromReadableStream({
-        evaluate: () => upstreamRes.body!,
-        onError: (cause) =>
+    const bodyBytes =
+      request.method === "GET" || request.method === "HEAD"
+        ? undefined
+        : yield* request.arrayBuffer.pipe(
+            Effect.map((buf) => new Uint8Array(buf)),
+            Effect.orElseSucceed(() => undefined),
+          );
+
+    const toolCallName = extractMcpToolCallName(bodyBytes);
+    const threadId = scope.thread.threadId;
+    const reqSessionId = request.headers["mcp-session-id"];
+    const affinityCookie = reqSessionId
+      ? affinityBySessionKey.get(`${rawId}:${reqSessionId}`)
+      : undefined;
+
+    const abortController = createStreamAbortController();
+    const sendUpstream = (accessToken: string) =>
+      Effect.tryPromise({
+        try: () =>
+          forwardUpstreamMcpRequest({
+            url: upstreamUrl,
+            method: request.method,
+            requestHeaders: request.headers,
+            accessToken,
+            affinityCookie,
+            bodyBytes,
+            signal: abortController.signal,
+            fetchImpl,
+          }),
+        catch: (cause) =>
           new ExternalMcpError({
-            detail: cause instanceof Error ? cause.message : String(cause),
+            detail: cause instanceof Error ? cause.message : "Upstream MCP proxy request failed.",
             cause,
           }),
-      }).pipe(
-        Stream.ensuring(toolCallName ? service.recordToolEnd(rawId, threadId) : Effect.void),
-      );
-      return HttpServerResponse.stream(sseStream, {
+      });
+
+    if (toolCallName) {
+      yield* service.recordToolStart(rawId, threadId, toolCallName);
+    }
+
+    return yield* Effect.gen(function* () {
+      const tokenResult = yield* service.getAccessToken(rawId).pipe(Effect.result);
+      if (Result.isFailure(tokenResult) || !tokenResult.success) {
+        if (toolCallName) yield* service.recordToolEnd(rawId, threadId);
+        return HttpServerResponse.text(
+          jsonRpcErrorText(
+            -32001,
+            `${descriptor.displayName} is not signed in. Connect it in Settings → Omnitrix → Connections.`,
+          ),
+          { status: 401, headers: { "content-type": "application/json; charset=utf-8" } },
+        );
+      }
+
+      let upstreamRes = yield* sendUpstream(tokenResult.success);
+      if (upstreamRes.status === 401) {
+        // Consume/cancel the 401 body before retrying with a fresh token.
+        yield* Effect.promise(() => upstreamRes.body?.cancel().catch(() => undefined) ?? Promise.resolve());
+        const refreshed = yield* service
+          .getAccessToken(rawId, { forceRefresh: true })
+          .pipe(Effect.result);
+        if (Result.isSuccess(refreshed) && refreshed.success) {
+          upstreamRes = yield* sendUpstream(refreshed.success);
+        }
+      }
+
+      const resSessionId = upstreamRes.headers.get("mcp-session-id") ?? reqSessionId ?? null;
+      if (request.method === "DELETE" && reqSessionId) {
+        affinityBySessionKey.delete(`${rawId}:${reqSessionId}`);
+      } else {
+        rememberAffinity(rawId, resSessionId, upstreamRes);
+      }
+
+      const outHeaders: Record<string, string> = {};
+      for (const key of FORWARDED_RESPONSE_HEADERS) {
+        const val = upstreamRes.headers.get(key);
+        if (val) outHeaders[key] = val;
+      }
+
+      if (upstreamRes.body && (outHeaders["content-type"] ?? "").includes("text/event-stream")) {
+        const sseStream = Stream.fromReadableStream({
+          evaluate: () => upstreamRes.body!,
+          onError: (cause) =>
+            new ExternalMcpError({
+              detail: cause instanceof Error ? cause.message : String(cause),
+              cause,
+            }),
+        }).pipe(
+          Stream.ensuring(
+            Effect.sync(() => {
+              abortController.abort();
+            }).pipe(
+              Effect.andThen(toolCallName ? service.recordToolEnd(rawId, threadId) : Effect.void),
+            ),
+          ),
+        );
+        return HttpServerResponse.stream(sseStream, {
+          status: upstreamRes.status,
+          headers: outHeaders,
+        });
+      }
+
+      const responseBytes = yield* Effect.tryPromise({
+        try: async () => new Uint8Array(await upstreamRes.arrayBuffer()),
+        catch: () => new ExternalMcpError({ detail: "Failed to read upstream MCP response body." }),
+      }).pipe(Effect.orElseSucceed(() => new Uint8Array()));
+      if (toolCallName) {
+        yield* service.recordToolEnd(rawId, threadId);
+      }
+      return HttpServerResponse.uint8Array(responseBytes, {
         status: upstreamRes.status,
         headers: outHeaders,
       });
-    }
-
-    const responseBytes = yield* Effect.tryPromise({
-      try: async () => new Uint8Array(await upstreamRes.arrayBuffer()),
-      catch: () => new ExternalMcpError({ detail: "Failed to read upstream MCP response body." }),
-    }).pipe(Effect.orElseSucceed(() => new Uint8Array()));
-    if (toolCallName) {
-      yield* service.recordToolEnd(rawId, threadId);
-    }
-    return HttpServerResponse.uint8Array(responseBytes, {
-      status: upstreamRes.status,
-      headers: outHeaders,
-    });
-  }).pipe(
-    Effect.catch((error) =>
-      (toolCallName ? service.recordToolEnd(rawId, threadId) : Effect.void).pipe(
-        Effect.andThen(
-          Effect.succeed(
-            HttpServerResponse.text(jsonRpcErrorText(-32002, error.detail), {
-              status: 502,
-              headers: { "content-type": "application/json; charset=utf-8" },
-            }),
+    }).pipe(
+      Effect.onInterrupt(() =>
+        Effect.sync(() => {
+          abortController.abort();
+        }).pipe(Effect.andThen(toolCallName ? service.recordToolEnd(rawId, threadId) : Effect.void)),
+      ),
+      Effect.catch((error) =>
+        (toolCallName ? service.recordToolEnd(rawId, threadId) : Effect.void).pipe(
+          Effect.andThen(
+            Effect.succeed(
+              HttpServerResponse.text(jsonRpcErrorText(-32002, error.detail), {
+                status: 502,
+                headers: { "content-type": "application/json; charset=utf-8" },
+              }),
+            ),
           ),
         ),
       ),
-    ),
-  );
-});
+    );
+  });
 
-export const routeLayer = Layer.mergeAll(
-  HttpRouter.add("GET", EXTERNAL_MCP_CALLBACK_PATH, handleOAuthCallback),
-  HttpRouter.add("POST", `${EXTERNAL_MCP_PROXY_PREFIX}/*`, handleProxyRequest),
-  HttpRouter.add("GET", `${EXTERNAL_MCP_PROXY_PREFIX}/*`, handleProxyRequest),
-  HttpRouter.add("DELETE", `${EXTERNAL_MCP_PROXY_PREFIX}/*`, handleProxyRequest),
-);
+  return Layer.mergeAll(
+    HttpRouter.add("GET", EXTERNAL_MCP_CALLBACK_PATH, handleOAuthCallback),
+    HttpRouter.add("POST", `${EXTERNAL_MCP_PROXY_PREFIX}/*`, handleProxyRequest),
+    HttpRouter.add("GET", `${EXTERNAL_MCP_PROXY_PREFIX}/*`, handleProxyRequest),
+    HttpRouter.add("DELETE", `${EXTERNAL_MCP_PROXY_PREFIX}/*`, handleProxyRequest),
+  );
+}
+
+export const routeLayer = makeRouteLayer();

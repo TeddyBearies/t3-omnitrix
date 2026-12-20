@@ -229,10 +229,14 @@ describe("ExternalMcpService", () => {
           nowMs += 90_000;
           expect(yield* svc.getAccessToken("magicpath")).toBe("mp-access-v2");
 
-          // Live probe returns discovered tools
+          // Live probe sends notifications/initialized, preserves sticky cookies, and cleans up session
           const probe = yield* svc.testConnection("magicpath");
           expect(probe.ok).toBe(true);
           expect(probe.tools).toEqual(["get_context", "create_design"]);
+          expect(
+            calls.some((c) => c.url.endsWith("/mcp") && c.body?.includes("notifications/initialized")),
+          ).toBe(true);
+          expect(calls.some((c) => c.url.endsWith("/mcp") && c.method === "DELETE")).toBe(true);
 
           // Activity tracking records and clears in-flight calls
           yield* svc.recordToolStart("magicpath", "thread-1", "create_design");
@@ -247,6 +251,95 @@ describe("ExternalMcpService", () => {
           expect(afterDisconnect.providers[0]?.state).toBe("disconnected");
           expect(yield* svc.getAccessToken("magicpath")).toBeNull();
           expect(calls.some((c) => c.url.endsWith("/revoke"))).toBe(true);
+        }).pipe(Effect.provide(layer)),
+      );
+    } finally {
+      NodeFS.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects mismatched RFC 9207 issuer and transitions to expired when refresh fails", async () => {
+    const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ext-mcp-err-"));
+    let nowMs = 1_700_000_000_000;
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const body = typeof init?.body === "string" ? init.body : "";
+      if (url.endsWith("/.well-known/oauth-authorization-server")) {
+        return new Response(
+          JSON.stringify({
+            issuer: "https://api.magicpath.ai/",
+            authorization_endpoint: "https://api.magicpath.ai/authorize",
+            token_endpoint: "https://api.magicpath.ai/token",
+            registration_endpoint: "https://api.magicpath.ai/register",
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/register")) {
+        return new Response(JSON.stringify({ client_id: "dyn-err-client" }), { status: 201 });
+      }
+      if (url.endsWith("/token") && body.includes("grant_type=authorization_code")) {
+        return new Response(
+          JSON.stringify({
+            access_token: "mp-expiring",
+            refresh_token: "mp-revoked-refresh",
+            expires_in: 30,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/token") && body.includes("grant_type=refresh_token")) {
+        return new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 });
+      }
+      return new Response("Not Found", { status: 404 });
+    };
+
+    try {
+      const layer = Layer.effect(
+        ExternalMcpService,
+        makeWithOptions({ fetchImpl: mockFetch, now: () => nowMs }),
+      ).pipe(
+        Layer.provide(makeMemorySecretStore()),
+        Layer.provide(
+          Layer.succeed(ServerConfig.ServerConfig, {
+            stateDir: tmpDir,
+          } as ServerConfig.ServerConfig["Service"]),
+        ),
+      );
+
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const svc = yield* ExternalMcpService;
+          const badAuth = yield* svc.startAuth({
+            id: "magicpath",
+            callbackOrigin: "http://127.0.0.1:3773",
+          });
+          const badState = new URL(badAuth.authorizationUrl).searchParams.get("state")!;
+          const badIss = yield* svc.completeAuthCallback({
+            state: badState,
+            code: "c1",
+            iss: "https://evil.example/",
+          });
+          expect(badIss.ok).toBe(false);
+
+          const goodAuth = yield* svc.startAuth({
+            id: "magicpath",
+            callbackOrigin: "http://127.0.0.1:3773",
+          });
+          const goodState = new URL(goodAuth.authorizationUrl).searchParams.get("state")!;
+          const ok = yield* svc.completeAuthCallback({
+            state: goodState,
+            code: "c2",
+            iss: "https://api.magicpath.ai/",
+          });
+          expect(ok.ok).toBe(true);
+
+          // Advance past expiry and trigger refresh failure -> list() must report "expired"
+          nowMs += 40_000;
+          const failed = yield* svc.getAccessToken("magicpath").pipe(Effect.exit);
+          expect(failed._tag).toBe("Failure");
+          const status = yield* svc.list();
+          expect(status.providers[0]?.state).toBe("expired");
         }).pipe(Effect.provide(layer)),
       );
     } finally {

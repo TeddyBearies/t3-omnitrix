@@ -1895,7 +1895,7 @@ index 2346a9c782c766135e188c5a150134fbed45a5a8..9ccc3af5a914fbfdb7e4948530152d95
      instanceId,
      displayName,
 diff --git a/packages/provider-acp/src/server/adapter.ts b/packages/provider-acp/src/server/adapter.ts
-index a00ea8625e697f1c3e082759bf1171a7526212e0..0b17a6fde6253c1cb5292ab1d352c3d84a748d27 100644
+index a00ea8625e697f1c3e082759bf1171a7526212e0..c27b97db6fe800fd55975933de58d14257942e91 100644
 --- a/packages/provider-acp/src/server/adapter.ts
 +++ b/packages/provider-acp/src/server/adapter.ts
 @@ -1002,6 +1002,23 @@ function acpMcpContext(
@@ -1944,6 +1944,26 @@ index a00ea8625e697f1c3e082759bf1171a7526212e0..0b17a6fde6253c1cb5292ab1d352c3d8
            ]
          : [],
      endpoint: session.endpoint,
+@@ -8863,10 +8885,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
+           sessionId: string,
+         ) {
+           const mcpSession = yield* mcpSessions.read(turnInput.threadId);
++          const extraInstructions = (mcpSession?.extraMcpServers ?? [])
++            .map((extra) => extra.instructions)
++            .filter((text): text is string => Boolean(text && text.trim().length > 0));
+           const instructionState = {
+             interactionMode: turnInput.runtimePolicy.interactionMode,
+             hasT3Mcp: mcpSession !== undefined,
+             hasDeviceTools: mcpSession?.capabilities?.has("device") === true,
++            ...(extraInstructions.length > 0
++              ? {
++                  extraInstructionsKey: extraInstructions.join("\n---\n"),
++                  extraInstructions,
++                }
++              : {}),
+           } satisfies T3AcpInstructionState;
+           const userText =
+             flavor.rewriteUserText === undefined
 diff --git a/packages/provider-core/package.json b/packages/provider-core/package.json
 index 66942a0c95824d6fe48d6c1650d4b60e8374966c..9b4f5c31dbbf235b49f6490617461e8fbe0d5f56 100644
 --- a/packages/provider-core/package.json
@@ -2087,6 +2107,107 @@ index 20d17df610fd7886c858be775e9e80baf1278f21..984d8fa76eff0199c9a52b141d24e6d7
  }
  
  export function withAgentDeviceEnvironment(
+diff --git a/packages/provider-core/src/server/orchestrationInstructions.test.ts b/packages/provider-core/src/server/orchestrationInstructions.test.ts
+index c8dd21cc02634912afd730b0d559ababec54fe57..bdb3d79d0084e6fc6f74ed40371ae53044bc39cc 100644
+--- a/packages/provider-core/src/server/orchestrationInstructions.test.ts
++++ b/packages/provider-core/src/server/orchestrationInstructions.test.ts
+@@ -82,4 +82,39 @@ describe("T3 device instructions", () => {
+     );
+     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "## T3 Code devices");
+   });
++
++  it("injects external MCP instructions for ACP and prompt-based agents and updates on change", () => {
++    const mpNote = "## MagicPath Brainstorm\nUse get_context first.";
++    const baseState = { interactionMode: "default", hasT3Mcp: true, hasDeviceTools: false } as const;
++    const withMpState = {
++      ...baseState,
++      extraInstructionsKey: mpNote,
++      extraInstructions: [mpNote],
++    } as const;
++
++    const acpWithMp = t3AcpPromptWithInstructions({
++      prompt: "Redesign the header",
++      state: withMpState,
++      previousState: baseState,
++    });
++    assert.include(acpWithMp, mpNote);
++    assert.equal(
++      t3AcpPromptWithInstructions({
++        prompt: "Next edit",
++        state: withMpState,
++        previousState: withMpState,
++      }),
++      "Next edit",
++    );
++
++    const cursorWithMp = t3OrchestrationPrompt({
++      prompt: "Redesign the header",
++      hasT3Mcp: true,
++      hasDeviceTools: false,
++      orchestrationDelivered: false,
++      deviceInstructionsDelivered: false,
++      extraInstructions: [mpNote],
++    });
++    assert.include(cursorWithMp, mpNote);
++  });
+ });
+diff --git a/packages/provider-core/src/server/orchestrationInstructions.ts b/packages/provider-core/src/server/orchestrationInstructions.ts
+index 4ce08d71119fe466b8424e8bf57ca623566caf49..5afda193113d51fb468db41b961e185f8b9db815 100644
+--- a/packages/provider-core/src/server/orchestrationInstructions.ts
++++ b/packages/provider-core/src/server/orchestrationInstructions.ts
+@@ -71,6 +71,8 @@ export interface T3AcpInstructionState {
+   readonly interactionMode: ProviderInteractionMode;
+   readonly hasT3Mcp: boolean;
+   readonly hasDeviceTools: boolean;
++  readonly extraInstructionsKey?: string;
++  readonly extraInstructions?: ReadonlyArray<string>;
+ }
+ 
+ /** ACP lacks system/developer fields; inject context on first prompt and tool/mode changes. */
+@@ -84,10 +86,14 @@ export function t3AcpPromptWithInstructions(input: {
+   if (
+     input.previousState?.interactionMode === input.state.interactionMode &&
+     input.previousState.hasT3Mcp === input.state.hasT3Mcp &&
+-    input.previousState.hasDeviceTools === input.state.hasDeviceTools
++    input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
++    (input.previousState.extraInstructionsKey ?? "") === (input.state.extraInstructionsKey ?? "")
+   ) {
+     return input.prompt;
+   }
++  const extraNotes = (input.state.extraInstructions ?? [])
++    .map((text) => text.trim())
++    .filter((text) => text.length > 0);
+   const instructions = [
+     input.state.interactionMode === "plan"
+       ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
+@@ -98,6 +104,7 @@ export function t3AcpPromptWithInstructions(input: {
+           ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
+           T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
+           T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
++          ...extraNotes,
+         ]
+       : []),
+   ];
+@@ -120,12 +127,18 @@ export function t3OrchestrationPrompt(input: {
+   readonly hasDeviceTools: boolean;
+   readonly orchestrationDelivered: boolean;
+   readonly deviceInstructionsDelivered: boolean;
++  readonly extraInstructions?: ReadonlyArray<string>;
+ }): string {
+   if (!input.hasT3Mcp) return input.prompt;
++  const extraBlock = (input.extraInstructions ?? [])
++    .map((text) => text.trim())
++    .filter((text) => text.length > 0)
++    .join("\n\n");
+   if (!input.orchestrationDelivered) {
++    const base = orchestrationInstructions(input.hasDeviceTools);
+     return prependT3OrchestrationInstructions(
+       input.prompt,
+-      orchestrationInstructions(input.hasDeviceTools),
++      extraBlock ? `${base}\n\n${extraBlock}` : base,
+     );
+   }
+   return input.hasDeviceTools && !input.deviceInstructionsDelivered
 diff --git a/packages/provider-core/src/server/usageLimits.test.ts b/packages/provider-core/src/server/usageLimits.test.ts
 index 2acdb0ba15d797790caf77add90bc5540ab67272..3f151ee3b18a454c40d9300ff84fdd8f3ea69226 100644
 --- a/packages/provider-core/src/server/usageLimits.test.ts
@@ -2238,7 +2359,7 @@ index 7d1f6e6a910e9afa15e52ecdf5c3de9f861cc678..9c360efd23496e88b8e3da781c4a6230
    return probed;
  }
 diff --git a/packages/provider-cursor/src/server/adapter.ts b/packages/provider-cursor/src/server/adapter.ts
-index c2786c994797359b67ab4493a7ee98ecb94b11ec..eb668c00204fbb2bfd7435463c263dc62703a89a 100644
+index c2786c994797359b67ab4493a7ee98ecb94b11ec..a25f494b77c3b457e33b85cd5ea7a0ff31f36dd4 100644
 --- a/packages/provider-cursor/src/server/adapter.ts
 +++ b/packages/provider-cursor/src/server/adapter.ts
 @@ -224,6 +224,18 @@ export function cursorMcpServers(
@@ -2260,6 +2381,32 @@ index c2786c994797359b67ab4493a7ee98ecb94b11ec..eb668c00204fbb2bfd7435463c263dc6
    };
  }
  
+@@ -2625,6 +2637,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
+           hasDeviceTools: boolean,
+           delivered: { readonly orchestration: boolean; readonly device: boolean },
+           interrupted: string | undefined,
++          extraInstructions?: ReadonlyArray<string>,
+         ) {
+           const rawText = turnInput.message.text;
+           if (rawText.trim() === "/compress" && turnInput.message.attachments.length === 0) {
+@@ -2644,6 +2657,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
+             hasDeviceTools,
+             orchestrationDelivered: delivered.orchestration,
+             deviceInstructionsDelivered: delivered.device,
++            ...(extraInstructions && extraInstructions.length > 0 ? { extraInstructions } : {}),
+           });
+           const userText =
+             interrupted === undefined
+@@ -2760,6 +2774,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
+                       hasDeviceTools,
+                       delivered,
+                       dropped?.text,
++                      (mcpSession?.extraMcpServers ?? [])
++                        .map((extra) => extra.instructions)
++                        .filter((text): text is string => Boolean(text && text.trim().length > 0)),
+                     );
+             const compacted = resume === undefined && prompt === undefined;
+             const pendingUpdates: Array<InteractionUpdate> = [];
 diff --git a/packages/provider-cursor/src/server/driver.ts b/packages/provider-cursor/src/server/driver.ts
 index ebd981330bf4ae62e3afa25814fc167d68a27fc9..aafc09f499329faf2addcfcc60f93a4635b7676a 100644
 --- a/packages/provider-cursor/src/server/driver.ts
@@ -2361,7 +2508,7 @@ index 37cedde2e9a183592c07b338e0b1d1f5057b9e0e..5fd682343d14f065e33e7c5c6f497325
      instanceId,
      displayName,
 diff --git a/packages/provider-opencode/src/server/v2/adapter.ts b/packages/provider-opencode/src/server/v2/adapter.ts
-index 9815a3caa96bf8ef5ac229dd87466d9ca4191a11..6fb9a67183f8544a06e7cedb5234d78074392432 100644
+index 9815a3caa96bf8ef5ac229dd87466d9ca4191a11..4d7c3f153e4eb736fa88fe9ca66d2fa2aa1cf536 100644
 --- a/packages/provider-opencode/src/server/v2/adapter.ts
 +++ b/packages/provider-opencode/src/server/v2/adapter.ts
 @@ -41,6 +41,7 @@ import {
@@ -2372,13 +2519,71 @@ index 9815a3caa96bf8ef5ac229dd87466d9ca4191a11..6fb9a67183f8544a06e7cedb5234d780
    type RunId,
    type RuntimeRequestId,
  } from "@t3tools/contracts";
-@@ -4412,17 +4413,41 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
+@@ -390,6 +391,7 @@ interface ThreadState {
+   mcp:
+     | { readonly name: string; readonly directory: string; readonly credential: string }
+     | undefined;
++  extraMcps: ReadonlyArray<{ readonly name: string; readonly directory: string }>;
+   instructions: string | undefined;
+ }
+ 
+@@ -943,6 +945,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
+       strandedSteers: new Set(),
+       externalPrompts: new Map(),
+       mcp: undefined,
++      extraMcps: [],
+       instructions: undefined,
+     });
+ 
+@@ -3877,6 +3880,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
+       // The gap may have started a pending prompt unseen, so none may set a later wake's boundary.
+       for (const state of threads.values()) {
+         state.mcp = undefined;
++        state.extraMcps = [];
+         state.goalFresh = false;
+         state.goalRefreshing = false;
+         state.goalRevision += 1;
+@@ -4358,7 +4362,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
+ 
+     yield* Effect.addFinalizer(() =>
+       Effect.forEach(
+-        [...threads.values()].flatMap((state) => (state.mcp === undefined ? [] : [state.mcp])),
++        [...threads.values()].flatMap((state) => [
++          ...(state.mcp === undefined ? [] : [state.mcp]),
++          ...state.extraMcps,
++        ]),
+         removeMcp,
+         { concurrency: 8, discard: true },
+       ),
+@@ -4386,6 +4393,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
+         yield* removeMcp(state.mcp);
+         state.mcp = undefined;
+       }
++      if (wanted === undefined && state.extraMcps.length > 0) {
++        for (const stale of state.extraMcps) {
++          yield* removeMcp(stale);
++        }
++        state.extraMcps = [];
++      }
+       // Idle Location eviction drops runtime MCP servers without clearing T3's cache.
+       // Re-adding an unchanged config keeps its existing connection.
+       let mcpAvailable = false;
+@@ -4412,17 +4425,55 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
              ),
            );
          if (mcpAvailable) state.mcp = wanted;
-+        // Register connected Omnitrix external MCP servers (e.g. MagicPath) per session.
-+        for (const extra of mcpSession?.extraMcpServers ?? []) {
-+          yield* client.mcp
++        // Register connected Omnitrix external MCP servers (e.g. MagicPath) per session,
++        // and remove any previously registered external server that was disconnected or disabled.
++        const wantedExtras = mcpSession?.extraMcpServers ?? [];
++        const wantedExtraKeys = new Set(wantedExtras.map((extra) => `${extra.name}\0${directory}`));
++        for (const stale of state.extraMcps) {
++          if (!wantedExtraKeys.has(`${stale.name}\0${stale.directory}`)) {
++            yield* removeMcp(stale);
++          }
++        }
++        const registeredExtras: Array<{ readonly name: string; readonly directory: string }> = [];
++        for (const extra of wantedExtras) {
++          const added = yield* client.mcp
 +            .add({
 +              server: extra.name,
 +              location: { directory },
@@ -2391,11 +2596,16 @@ index 9815a3caa96bf8ef5ac229dd87466d9ca4191a11..6fb9a67183f8544a06e7cedb5234d780
 +            })
 +            .pipe(
 +              Effect.timeout(INVENTORY_TIMEOUT),
++              Effect.as(true),
 +              Effect.catchCause((cause) =>
-+                Effect.logWarning(`Could not add external MCP server ${extra.name} to OpenCode.`, cause),
++                Effect.logWarning(`Could not add external MCP server ${extra.name} to OpenCode.`, cause).pipe(
++                  Effect.as(false),
++                ),
 +              ),
 +            );
++          if (added) registeredExtras.push({ name: extra.name, directory });
 +        }
++        state.extraMcps = registeredExtras;
          // Before 2.2.6, OpenCode loads a new server's tools 100 ms after it connects, and a prompt sent sooner lacks them.
          if (mcpAvailable && fresh && compareSemverVersions(connection.version, "2.2.6") < 0) {
            yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
@@ -2414,7 +2624,7 @@ index 9815a3caa96bf8ef5ac229dd87466d9ca4191a11..6fb9a67183f8544a06e7cedb5234d780
        ]
          .filter((part) => part !== undefined && part.length > 0)
          .join("\n\n");
-@@ -4742,7 +4767,29 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
+@@ -4742,7 +4793,29 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
              ? {}
              : { skills: skills.map((id) => ({ id: Skill.ID.make(id) })) }),
          })

@@ -14,6 +14,7 @@ import {
 import { previewBridge } from "~/components/preview/previewBridge";
 import { isElectron } from "~/env";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
+import { ensureLocalApi } from "~/localApi";
 import { useOmnitrixConfig } from "~/omnitrixConfig";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 
@@ -31,8 +32,28 @@ export interface BrainstormTabRuntimeState {
   readonly url: string;
   readonly title: string;
   readonly loading: boolean;
+  readonly ready: boolean;
   readonly canGoBack: boolean;
   readonly canGoForward: boolean;
+}
+
+/**
+ * Resolves the displayed/persisted URL from an Electron PreviewManager nav event.
+ * Never overwrites a saved board URL on initial `Idle` or `about:blank` events.
+ */
+export function resolveBrainstormNavUpdate(input: {
+  readonly savedUrl: string;
+  readonly fallbackUrl: string;
+  readonly nav: DesktopPreviewTabState["navStatus"];
+}): { readonly url: string; readonly shouldPersist: boolean } {
+  if (input.nav.kind === "Idle") {
+    return { url: input.savedUrl || input.fallbackUrl, shouldPersist: false };
+  }
+  const candidate = input.nav.url;
+  if (candidate.startsWith("http://") || candidate.startsWith("https://")) {
+    return { url: candidate, shouldPersist: true };
+  }
+  return { url: input.savedUrl || input.fallbackUrl, shouldPersist: false };
 }
 
 interface BrainstormRuntimeStoreState {
@@ -50,19 +71,31 @@ interface BrainstormRuntimeStoreState {
 export const useBrainstormRuntimeStore = create<BrainstormRuntimeStoreState>()((set) => ({
   byTabId: {},
   applyDesktopState: (tabId, projectKey, boardId, kind, desktopState) => {
-    const nav = desktopState.navStatus;
+    const store = useBrainstormStore.getState();
+    const projectBoards = resolveProjectBoards(
+      store.boardsByProjectKey,
+      store.urlByProjectKey,
+      projectKey,
+    );
+    const savedBoard = projectBoards.boards.find((entry) => entry.id === boardId);
     const fallbackUrl = BRAINSTORM_BOARD_PROVIDERS[kind].defaultUrl;
-    const nextUrl = nav.kind === "Idle" ? fallbackUrl : nav.url || fallbackUrl;
-    if (nextUrl.startsWith("http://") || nextUrl.startsWith("https://")) {
-      useBrainstormStore.getState().updateBoardUrl(projectKey, boardId, nextUrl);
+    const nav = desktopState.navStatus;
+    const resolved = resolveBrainstormNavUpdate({
+      savedUrl: savedBoard?.url ?? fallbackUrl,
+      fallbackUrl,
+      nav,
+    });
+    if (resolved.shouldPersist) {
+      store.updateBoardUrl(projectKey, boardId, resolved.url);
     }
     set((state) => ({
       byTabId: {
         ...state.byTabId,
         [tabId]: {
-          url: nextUrl,
+          url: resolved.url,
           title: nav.kind === "Idle" ? "" : nav.title,
           loading: nav.kind === "Loading",
+          ready: desktopState.webContentsId !== null && nav.kind !== "Loading",
           canGoBack: desktopState.canGoBack,
           canGoForward: desktopState.canGoForward,
         },
@@ -189,17 +222,39 @@ function BrainstormWebviewInstance(props: {
     };
   }, [clientSettingsHydrated, runtimeTabId]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to Electron PreviewManager state events for this Brainstorm board tab
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to Electron PreviewManager state & target=_blank link events for this Brainstorm board tab
   useEffect(() => {
     const bridge = previewBridge;
     if (!bridge) return;
-    return bridge.onStateChange((changedTabId, state) => {
+    const stopState = bridge.onStateChange((changedTabId, state) => {
       if (changedTabId !== runtimeTabId) return;
       useBrainstormRuntimeStore
         .getState()
         .applyDesktopState(runtimeTabId, projectKey, boardId, kind, state);
     });
-  }, [boardId, kind, projectKey, runtimeTabId]);
+    const stopOpenLink = bridge.onOpenLink((event) => {
+      if (event.tabId !== runtimeTabId) return;
+      try {
+        const target = new URL(event.url);
+        if (target.protocol !== "http:" && target.protocol !== "https:") return;
+        const currentUrl =
+          useBrainstormRuntimeStore.getState().byTabId[runtimeTabId]?.url ?? initialUrl;
+        const currentHost = new URL(currentUrl).hostname.replace(/^www\./i, "");
+        const targetHost = target.hostname.replace(/^www\./i, "");
+        if (targetHost === currentHost || targetHost.endsWith(`.${currentHost}`)) {
+          void bridge.navigate(runtimeTabId, target.toString()).catch(() => undefined);
+        } else {
+          void ensureLocalApi().shell.openExternal(target.toString());
+        }
+      } catch {
+        // Ignore malformed URLs from guest pages.
+      }
+    });
+    return () => {
+      stopState();
+      stopOpenLink();
+    };
+  }, [boardId, initialUrl, kind, projectKey, runtimeTabId]);
 
   const remountCrashedWebview = useEffectEvent(() => {
     const store = useBrainstormStore.getState();

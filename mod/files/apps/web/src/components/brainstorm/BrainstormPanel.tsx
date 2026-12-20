@@ -166,6 +166,7 @@ export function BrainstormPanel({
   const [renameDraft, setRenameDraft] = useState("");
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [flashActive, setFlashActive] = useState(false);
+  const [trayRefreshNonce, setTrayRefreshNonce] = useState(0);
   const prevInFlightRef = useRef(0);
 
   const activeUrl = runtimeState?.url ?? activeBoard.url;
@@ -342,9 +343,14 @@ export function BrainstormPanel({
     [activeBoard.title, insertPromptIntoChat, runtimeTabId],
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- executes pending Send-to-Brainstorm actions dispatched from Artifacts Explorer or Watch Clips
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- executes pending Send-to-Brainstorm actions once the target board webview is attached and ready
   useEffect(() => {
     if (!visible || !pendingAction) return;
+    const needsLiveWebview =
+      isElectron &&
+      ((pendingAction.kind === "drop-artifact" && pendingAction.isImage) ||
+        pendingAction.kind === "drop-clip");
+    if (needsLiveWebview && runtimeState?.ready !== true) return;
     const action = consumePendingAction();
     if (!action) return;
     if (action.kind === "drop-artifact") {
@@ -374,6 +380,7 @@ export function BrainstormPanel({
     dropWorkspaceImageToCanvas,
     insertPromptIntoChat,
     pendingAction,
+    runtimeState?.ready,
     setTrayOpen,
     visible,
   ]);
@@ -479,6 +486,7 @@ export function BrainstormPanel({
         const failure = squashAtomCommandFailure(saved);
         throw failure instanceof Error ? failure : new Error("Could not write snapshot artifact.");
       }
+      setTrayRefreshNonce((n) => n + 1);
       toastManager.add({
         type: "success",
         title: "Saved Brainstorm snapshot",
@@ -975,6 +983,7 @@ export function BrainstormPanel({
             environmentId={environmentId}
             project={project}
             busyKey={trayBusyKey}
+            refreshNonce={trayRefreshNonce}
             onClose={() => setTrayOpen(false)}
             onDropArtifact={handleDropArtifact}
             onIdeateArtifact={handleIdeateArtifact}
