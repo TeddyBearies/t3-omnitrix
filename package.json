@@ -9,6 +9,10 @@
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
     "build:repackager": "pnpm --filter @t3-omnitrix/repackager build",
+    "mod:hydrate": "node scripts/mod-hydrate.mjs",
+    "mod:sync": "node scripts/mod-sync.mjs",
+    "mod:diff": "node scripts/mod-diff.mjs",
+    "mod:verify": "node scripts/mod-verify.mjs",
     "dev:jetray": "pnpm --filter jetray dev",
     "build:jetray": "pnpm --filter jetray build"
   },

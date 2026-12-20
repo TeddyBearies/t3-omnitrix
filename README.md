@@ -10,7 +10,7 @@
 
   <p>
     <a href="https://github.com/TeddyBearies/t3-omnitrix/releases/latest">
-      <img src="https://img.shields.io/badge/release-v0.2.0-10B981?style=for-the-badge" alt="Latest Release" />
+      <img src="https://img.shields.io/badge/release-v0.3.1-10B981?style=for-the-badge" alt="Latest Release" />
     </a>
     <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows-181C1A?style=for-the-badge" alt="macOS & Windows" />
     <img src="https://img.shields.io/badge/modules-12%20Toggleable-10B981?style=for-the-badge" alt="12 Toggleable Modules" />
@@ -117,25 +117,44 @@ pnpm dev:jetray
 ---
 
 <details>
-<summary><strong>For Developers: Monorepo Layout & Source-Mode Repacking</strong></summary>
+<summary><strong>For Developers: Unified Mod-Layer Architecture &amp; Local Source Builds</strong></summary>
 
 <br />
 
+This repository contains **only the T3 Omnitrix layer** (mod patches, new Omnitrix files, installer, repackager, and Jetray extension) — never a full vendored copy of upstream T3 Code.
+
 | Path | Description |
 | :--- | :--- |
-| `packages/omnitrix-config` | Shared 12-module catalog, presets, and atomic JSON config helpers |
-| `packages/t3-core` | Shared T3 HTTP & WebSocket RPC v2 client (used by Jetray & CLI tools) |
-| `packages/repackager` | Cross-platform repackager (`omnitrix-repack.mjs`) for macOS & Windows |
+| `mod/upstream.json` | Pinned upstream `pingdotgg/t3code` version &amp; base commit |
+| `mod/files/` | Purely added Omnitrix source files (Watch, Notch, Clips, Artifacts, Open Design, Provider Import, Usage Reserves) |
+| `mod/patches/` | Clean scoped diffs (`01-desktop.patch`..`05-packages.patch`) + SHA-256 `manifest.json` |
+| `scripts/mod-{hydrate,sync,diff,verify}.mjs` | Hydrate ephemeral `.work/t3code/` (on a clean `omnitrix-base` commit, auto-reusing local worktree caches), inspect feature-only diffs, sync edits back to `mod/`, and verify integrity |
+| `scripts/prepare-local-build.sh` | Portable local build &amp; codesigned staging script |
+| `packages/omnitrix-config` | Shared 12-module catalog, dial/notch prefs, presets &amp; atomic JSON config helpers |
+| `packages/t3-core` | Shared T3 HTTP &amp; WebSocket RPC v2 client (used by Jetray &amp; CLI tools) |
+| `packages/repackager` | Cross-platform repackager (`omnitrix-repack.mjs`) for macOS &amp; Windows |
 | `apps/jetray-raycast` | Optional **Jetray** Raycast extension (`@jetray` AI tools) |
 
 ```bash
+# 1. Install, build, test, and verify the Omnitrix layer
 pnpm install
 pnpm build
 pnpm typecheck
 pnpm test
+pnpm mod:verify
 
-# Repack directly from a local t3code source checkout:
-node packages/repackager/dist/omnitrix-repack.mjs build-repack --repo /path/to/t3code
+# 2. Hydrate an ephemeral local T3 Code workspace (.work/t3code, gitignored)
+#    Creates a clean `omnitrix-base` commit so new feature work has an isolated git diff.
+#    In linked git worktrees, automatically reuses the main checkout's cache offline.
+pnpm mod:hydrate -- --install
+
+# 3. Inspect only your new feature changes, then export them back into mod/files + mod/patches
+pnpm mod:diff
+pnpm mod:sync
+pnpm mod:verify
+
+# 4. Build & repack locally (stages a signed T3 Omnitrix.app without touching official T3 Code)
+./scripts/prepare-local-build.sh --prepare
 ```
 
 </details>
