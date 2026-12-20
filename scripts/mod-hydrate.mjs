@@ -101,7 +101,8 @@ function ensureUpstreamCheckout(outDir, upstreamRepo, targetCommit, upstreamCach
   if (!hasGitCommit(outDir, targetCommit)) {
     if (upstreamCache && fs.existsSync(path.join(upstreamCache, ".git")) && hasGitCommit(upstreamCache, targetCommit)) {
       console.log(`-> Fetching upstream commit ${targetCommit.slice(0, 10)} from local cache ${upstreamCache}...`);
-      run("git", ["fetch", "--no-tags", upstreamCache, targetCommit], { cwd: outDir });
+      const cacheUrl = url.pathToFileURL(upstreamCache).href;
+      run("git", ["fetch", "--depth=1", "--no-tags", cacheUrl, targetCommit], { cwd: outDir });
     }
   }
 
