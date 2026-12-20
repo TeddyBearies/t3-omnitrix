@@ -67,13 +67,36 @@ describe("omnitrix-config", () => {
     }
   });
 
-  it("includes Jetray Raycast and all 9 server modules in catalog", () => {
+  it("includes Jetray Raycast and all 12 server modules plus dial/notch prefs", () => {
     const ids = new Set(OMNITRIX_MODULE_CATALOG.map((m) => m.id));
     expect(ids.has("jetrayRaycast")).toBe(true);
+    expect(ids.has("flyingWatch")).toBe(true);
     expect(ids.has("notchHud")).toBe(true);
+    expect(ids.has("quickChat")).toBe(true);
     expect(ids.has("floatingChat")).toBe(true);
     expect(ids.has("artifactsExplorer")).toBe(true);
     expect(ids.has("openDesignStudio")).toBe(true);
     expect(ids.has("inlineMediaAndReasoning")).toBe(true);
+
+    const full = createDefaultServerConfig("full");
+    expect(full.modules.flyingWatch.enabled).toBe(true);
+    expect(full.modules.notchHud.enabled).toBe(true);
+    expect(full.modules.quickChat.hotkey).toBe("Alt+Space");
+
+    const withPrefs = applyServerConfigPatch(full, {
+      dial: { motionStyle: "snappy", dialSize: 1.5, dialOpacity: 0.2 },
+      notch: { showClips: false, chatHeight: 999, pinnedThreads: ["t1", "t1", "t2"] },
+    });
+    expect(withPrefs.preset).toBe("full");
+    expect(withPrefs.dial?.motionStyle).toBe("snappy");
+    expect(withPrefs.dial?.dialSize).toBe(1.15);
+    expect(withPrefs.dial?.dialOpacity).toBe(0.6);
+    expect(withPrefs.notch?.showClips).toBe(false);
+    expect(withPrefs.notch?.chatHeight).toBe(560);
+    expect(withPrefs.notch?.pinnedThreads).toEqual(["t1", "t2"]);
+
+    const normalized = normalizeServerConfig(withPrefs);
+    expect(normalized.dial?.motionStyle).toBe("snappy");
+    expect(normalized.notch?.pinnedThreads).toEqual(["t1", "t2"]);
   });
 });

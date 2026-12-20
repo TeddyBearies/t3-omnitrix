@@ -3,18 +3,27 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import * as url from "node:url";
 import { omnitrixPaths, readDeviceConfig, readServerConfig } from "@t3-omnitrix/config/node";
 import {
   buildMacDragWatcher,
   detectT3Installs,
   repackMacAppFromDists,
   repackWinAppFromDists,
+  resolveModpackBaseAppDecision,
   runExec,
   verifySourceFeatures,
 } from "./index.js";
-import { checkForUpdates, exportModpack, updateEverything } from "./updater.js";
+import {
+  checkForUpdates,
+  exportModpack,
+  fetchOfficialMacApp,
+  type OmnitrixManifest,
+  updateEverything,
+} from "./updater.js";
 
 const DEFAULT_RELEASE_REPO = process.env.OMNITRIX_REPO ?? "TeddyBearies/t3-omnitrix";
+const CLI_DIR = path.dirname(url.fileURLToPath(import.meta.url));
 
 function findSourceRepo(explicitRepo?: string | null): string | null {
   const deviceCfg = readDeviceConfig();
@@ -22,6 +31,9 @@ function findSourceRepo(explicitRepo?: string | null): string | null {
     explicitRepo,
     process.env.OMNITRIX_SOURCE_REPO,
     deviceCfg.repackager.customSourceRepoPath,
+    path.join(process.cwd(), ".work", "t3code"),
+    path.resolve(CLI_DIR, "../../..", ".work", "t3code"),
+    path.join(os.homedir(), "Developer", "t3-omnitrix", ".work", "t3code"),
     path.join(os.homedir(), "Developer", "t3-omnitrix", "mod-pack"),
   ].filter((p): p is string => Boolean(p));
 
@@ -97,6 +109,8 @@ async function downloadTextOptional(url: string): Promise<string | null> {
 
 async function installFromModPack(params: {
   explicitModpack?: string | null;
+  explicitOut?: string | null;
+  allowVersionMismatch?: boolean;
   asJson: boolean;
 }): Promise<Record<string, unknown>> {
   const installs = detectT3Installs();
@@ -152,30 +166,81 @@ async function installFromModPack(params: {
   const serverDistDir = path.join(extractDir, "server-dist");
   const desktopDistDir = path.join(extractDir, "desktop-dist");
   const iconIcnsPath = path.join(extractDir, "omnitrix.icns");
+  const extractedOdHeadlessDir = path.join(extractDir, "open-design-headless");
+  const manifestPath = path.join(extractDir, "omnitrix-manifest.json");
+  let manifest: OmnitrixManifest | null = null;
+  if (fs.existsSync(manifestPath)) {
+    try {
+      manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as OmnitrixManifest;
+    } catch {
+      manifest = null;
+    }
+  }
 
   if (!fs.existsSync(path.join(webDistDir, "index.html")) || !fs.existsSync(serverDistDir)) {
     throw new Error("Invalid mod-pack archive: missing web-dist/ or server-dist/.");
   }
 
-  log(`-> Repacking side-by-side from ${installs.officialAppPath} ...`);
+  const versionDecision = resolveModpackBaseAppDecision({
+    platform: installs.platform,
+    officialVersion: installs.officialVersion,
+    manifestVersion: manifest?.t3Version ?? null,
+    allowMismatch: params.allowVersionMismatch,
+  });
+
+  if (versionDecision.action === "mismatch-error") {
+    fs.rmSync(extractDir, { recursive: true, force: true });
+    throw new Error(versionDecision.reason);
+  }
+  if (versionDecision.action === "use-installed" && versionDecision.warning) {
+    log(`! ${versionDecision.warning}`);
+  }
+
+  let baseAppPath = installs.officialAppPath;
+  if (versionDecision.action === "fetch-matching-mac") {
+    log(
+      `-> Installed T3 Code is v${versionDecision.installedVersion ?? "unknown"}, while this Omnitrix mod-pack targets v${versionDecision.targetVersion}.`,
+    );
+    log(
+      `   Fetching official T3 Code v${versionDecision.targetVersion} into the Omnitrix cache (your /Applications/T3 Code.app stays untouched)...`,
+    );
+    try {
+      baseAppPath = await fetchOfficialMacApp(versionDecision.targetVersion, log);
+    } catch (err) {
+      fs.rmSync(extractDir, { recursive: true, force: true });
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new Error(
+        `Could not download matching T3 Code v${versionDecision.targetVersion} (${msg}). Re-run when online, or pass --allow-version-mismatch to force repacking against v${versionDecision.installedVersion ?? "unknown"}.`,
+      );
+    }
+  }
+
+  const targetAppPath = params.explicitOut ? path.resolve(params.explicitOut) : installs.omnitrixAppPath;
+
+  log(`-> Repacking side-by-side from ${baseAppPath} ...`);
   log("   (Your official T3 Code install is NEVER modified.)");
 
   const repacked =
     installs.platform === "darwin"
       ? repackMacAppFromDists({
-          upstreamAppPath: installs.officialAppPath,
-          targetAppPath: installs.omnitrixAppPath,
+          upstreamAppPath: baseAppPath,
+          targetAppPath,
           asarBinPath: null,
           webDistDir,
           serverDistDir,
           desktopDistDir: fs.existsSync(desktopDistDir) ? desktopDistDir : null,
+          openDesignHeadlessDir: fs.existsSync(
+            path.join(extractedOdHeadlessDir, ".build-fingerprint.json"),
+          )
+            ? extractedOdHeadlessDir
+            : null,
           iconIcnsPath: fs.existsSync(iconIcnsPath) ? iconIcnsPath : null,
           workDir,
         })
       : installs.platform === "win32"
         ? repackWinAppFromDists({
-            upstreamAppPath: installs.officialAppPath,
-            targetAppPath: installs.omnitrixAppPath,
+            upstreamAppPath: baseAppPath,
+            targetAppPath,
             asarBinPath: null,
             webDistDir,
             serverDistDir,
@@ -195,6 +260,8 @@ async function installFromModPack(params: {
     action: "install",
     platform: installs.platform,
     officialAppUntouched: installs.officialAppPath,
+    baseAppUsed: baseAppPath,
+    manifestVersion: manifest?.t3Version ?? null,
     repacked,
   };
 }
@@ -240,10 +307,21 @@ async function main() {
     const icon = flagValue("--icon");
     result = {
       action,
-      ...exportModpack({ repo, out, iconPath: icon, t3Version: flagValue("--t3-version") }),
+      ...exportModpack({
+        repo,
+        out,
+        iconPath: icon,
+        t3Version: flagValue("--t3-version"),
+        includeOpenDesignHeadless: args.includes("--include-open-design-headless"),
+      }),
     };
   } else if (action === "install" || action === "update") {
-    result = await installFromModPack({ explicitModpack, asJson });
+    result = await installFromModPack({
+      explicitModpack,
+      explicitOut: flagValue("--out"),
+      allowVersionMismatch: args.includes("--allow-version-mismatch"),
+      asJson,
+    });
   } else if (action === "status") {
     const verify = sourceRepo ? verifySourceFeatures(sourceRepo) : null;
     const branch = sourceRepo
@@ -300,6 +378,13 @@ async function main() {
     }
     const explicitOut = flagValue("--out");
     const outPath = explicitOut ? path.resolve(explicitOut) : installs.omnitrixAppPath;
+    const defaultIconPath = path.resolve(CLI_DIR, "../../..", "assets", "omnitrix.icns");
+    const explicitIcon = flagValue("--icon");
+    const iconIcnsPath = explicitIcon
+      ? path.resolve(explicitIcon)
+      : fs.existsSync(defaultIconPath)
+        ? defaultIconPath
+        : null;
     const repacked =
       installs.platform === "darwin"
         ? repackMacAppFromDists({
@@ -310,6 +395,7 @@ async function main() {
             serverDistDir: path.join(sourceRepo, "apps", "server", "dist"),
             desktopDistDir: fs.existsSync(desktopDistDir) ? desktopDistDir : null,
             openDesignHeadlessDir: fs.existsSync(odHeadlessDir) ? odHeadlessDir : null,
+            iconIcnsPath,
             workDir,
           })
         : repackWinAppFromDists({

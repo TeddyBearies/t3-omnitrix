@@ -9,6 +9,9 @@ import { createJetrayClient } from "./lib/client";
 import { toErrorView } from "./lib/errors";
 
 const MODULE_LABELS: Array<{ key: keyof OmnitrixServerModules; title: string; subtitle: string }> = [
+  { key: "flyingWatch", title: "Flying Omnitrix Watch", subtitle: "Draggable in-T3 radial watch dial" },
+  { key: "notchHud", title: "Dynamic Notch HUD", subtitle: "Native hardware notch / top-bezel overlay" },
+  { key: "quickChat", title: "Floating Quick-Chat", subtitle: "Global Alt+Space translucent chat popout" },
   { key: "openDesignStudio", title: "Open Design Studio", subtitle: "Embedded headless design engine & tools" },
   { key: "promptEnhancer", title: "Prompt Enhancer", subtitle: "Flash / custom model prompt upgrader" },
   { key: "previewStudio", title: "Chat Preview Studio", subtitle: "Code, Split, Inspect, Element Picker & Export" },

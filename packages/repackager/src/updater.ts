@@ -177,7 +177,7 @@ export function pruneOldBuilds(workDir: string = WORK_DIR, keepBuilds = 1, keepB
   return removed;
 }
 
-function readMacVersion(appPath: string): string | null {
+export function readMacVersion(appPath: string): string | null {
   return runExec("defaults", ["read", path.join(appPath, "Contents", "Info.plist"), "CFBundleShortVersionString"], {
     check: false,
   }) || null;
@@ -203,7 +203,7 @@ async function officialMacZip(version: string): Promise<{ url: string; sha512: s
 }
 
 /** Downloads and unpacks an official T3 Code app (verified against its sha512). Cached per version. */
-async function fetchOfficialMacApp(version: string, log: (m: string) => void): Promise<string> {
+export async function fetchOfficialMacApp(version: string, log: (m: string) => void): Promise<string> {
   const dir = path.join(WORK_DIR, "official", version.replace(/^v/, ""));
   const existing = fs.existsSync(dir) ? fs.readdirSync(dir).find((n) => n.endsWith(".app")) : undefined;
   if (existing) return path.join(dir, existing);
@@ -432,6 +432,18 @@ export async function updateEverything(opts: {
 
     const desktopDist = path.join(extract, "desktop-dist");
     const icon = path.join(extract, "omnitrix.icns");
+    const extractedOdHeadless = path.join(extract, "open-design-headless");
+    const existingOdHeadless = path.join(
+      installs.omnitrixAppPath,
+      "Contents",
+      "Resources",
+      "open-design-headless",
+    );
+    const odHeadlessDir = fs.existsSync(path.join(extractedOdHeadless, ".build-fingerprint.json"))
+      ? extractedOdHeadless
+      : fs.existsSync(path.join(existingOdHeadless, ".build-fingerprint.json"))
+        ? existingOdHeadless
+        : null;
     if (installs.platform === "darwin") {
       const officialNow = installs.officialAppPath ? readMacVersion(installs.officialAppPath) : null;
       const baseApp =
@@ -447,6 +459,7 @@ export async function updateEverything(opts: {
         webDistDir: path.join(extract, "web-dist"),
         serverDistDir: path.join(extract, "server-dist"),
         desktopDistDir: fs.existsSync(desktopDist) ? desktopDist : null,
+        openDesignHeadlessDir: odHeadlessDir,
         iconIcnsPath: fs.existsSync(icon) ? icon : null,
         workDir: WORK_DIR,
       });
@@ -497,7 +510,13 @@ export async function updateEverything(opts: {
 }
 
 /** Packs a built fork into a release folder: mod-pack, checksum, manifest and this repacker. */
-export function exportModpack(opts: { repo: string; out: string; iconPath?: string | null; t3Version?: string | null }) {
+export function exportModpack(opts: {
+  repo: string;
+  out: string;
+  iconPath?: string | null;
+  t3Version?: string | null;
+  includeOpenDesignHeadless?: boolean;
+}) {
   const { repo, out } = opts;
   const need = [
     path.join(repo, "apps", "web", "dist", "index.html"),
@@ -528,6 +547,16 @@ export function exportModpack(opts: { repo: string; out: string; iconPath?: stri
   fs.cpSync(path.join(repo, "apps", "desktop", "dist-electron"), path.join(stage, "desktop-dist"), { recursive: true });
   if (process.platform === "darwin" && !fs.existsSync(path.join(stage, "desktop-dist", "omnitrix-drag-watcher"))) {
     buildMacDragWatcher(repo, path.join(stage, "desktop-dist", "omnitrix-drag-watcher"));
+  }
+  const odHeadlessSrc = path.join(repo, ".open-design-headless");
+  if (
+    opts.includeOpenDesignHeadless &&
+    fs.existsSync(path.join(odHeadlessSrc, ".build-fingerprint.json"))
+  ) {
+    fs.cpSync(odHeadlessSrc, path.join(stage, "open-design-headless"), {
+      recursive: true,
+      verbatimSymlinks: true,
+    });
   }
   if (opts.iconPath && fs.existsSync(opts.iconPath)) fs.copyFileSync(opts.iconPath, path.join(stage, "omnitrix.icns"));
   writeJson(path.join(stage, "omnitrix-manifest.json"), manifest);

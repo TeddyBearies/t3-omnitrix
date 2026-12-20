@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  compareSemver,
   computeAsarHeaderHash,
   hasIsolatedOmnitrixIdentity,
   OMNITRIX_BUNDLE_ID,
@@ -11,10 +12,11 @@ import {
   OMNITRIX_IDENTITY_MARKER_FILE,
   patchInfoPlistAsarHash,
   patchInfoPlistIdentity,
+  resolveModpackBaseAppDecision,
 } from "./index.js";
 
 describe("repackager", () => {
-  it("verifies all 12 Omnitrix modules are registered in the integrity manifest", () => {
+  it("verifies all 15 Omnitrix features & modules are registered in the integrity manifest", () => {
     const ids = OMNITRIX_FEATURE_SPECS.map((f) => f.id);
     expect(ids).toEqual([
       "flyingWatch",
@@ -29,7 +31,54 @@ describe("repackager", () => {
       "pooledUsage",
       "enhancedModelPicker",
       "omnitrixControlCenter",
+      "clipsAndDrops",
+      "unifiedProviderImport",
+      "usageReserves",
     ]);
+  });
+
+  it("handles official T3 Code vs mod-pack version mismatches cleanly across platforms", () => {
+    expect(compareSemver("0.1.11", "0.1.11")).toBe(0);
+    expect(compareSemver("v0.1.12", "0.1.11")).toBe(1);
+    expect(compareSemver("0.1.10", "0.1.11")).toBe(-1);
+
+    expect(
+      resolveModpackBaseAppDecision({
+        platform: "darwin",
+        officialVersion: "0.1.11",
+        manifestVersion: "0.1.11",
+      }),
+    ).toEqual({ action: "use-installed" });
+
+    expect(
+      resolveModpackBaseAppDecision({
+        platform: "darwin",
+        officialVersion: "0.1.12",
+        manifestVersion: "0.1.11",
+      }),
+    ).toEqual({
+      action: "fetch-matching-mac",
+      targetVersion: "0.1.11",
+      installedVersion: "0.1.12",
+    });
+
+    const winMismatch = resolveModpackBaseAppDecision({
+      platform: "win32",
+      officialVersion: "0.1.12",
+      manifestVersion: "0.1.11",
+    });
+    expect(winMismatch.action).toBe("mismatch-error");
+
+    const forced = resolveModpackBaseAppDecision({
+      platform: "win32",
+      officialVersion: "0.1.12",
+      manifestVersion: "0.1.11",
+      allowMismatch: true,
+    });
+    expect(forced.action).toBe("use-installed");
+    if (forced.action === "use-installed") {
+      expect(forced.warning).toContain("0.1.12");
+    }
   });
 
   it("computes SHA-256 over the ASAR header JSON and patches Info.plist hash cleanly", () => {

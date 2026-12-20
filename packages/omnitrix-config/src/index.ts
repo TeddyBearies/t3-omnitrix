@@ -1,6 +1,9 @@
 export type OmnitrixPresetId = "full" | "essentials" | "vanilla" | "custom";
 
 export type ServerModuleId =
+  | "flyingWatch"
+  | "notchHud"
+  | "quickChat"
   | "openDesignStudio"
   | "promptEnhancer"
   | "previewStudio"
@@ -20,6 +23,19 @@ export type DeviceModuleId =
 export type OmnitrixModuleId = ServerModuleId | DeviceModuleId;
 
 export interface OmnitrixServerModules {
+  flyingWatch: {
+    enabled: boolean;
+  };
+  notchHud: {
+    enabled: boolean;
+    hideInFullscreen: boolean;
+    screenShareStealth: boolean;
+  };
+  quickChat: {
+    enabled: boolean;
+    hotkey: string;
+    screenShareStealth: boolean;
+  };
   openDesignStudio: {
     enabled: boolean;
     autoStartHeadlessDaemon: boolean;
@@ -54,10 +70,86 @@ export interface OmnitrixServerModules {
   };
 }
 
+export type OmnitrixDialMotionStyle = "fluid" | "snappy" | "minimal";
+export type OmnitrixDialVisibility = "t3-only" | "always" | "when-needed" | "hotkey-only";
+export type OmnitrixNotchDefaultView = "overview" | "waiting" | "running" | "results" | "recent";
+
+export interface OmnitrixServerDialPrefs {
+  motionStyle: OmnitrixDialMotionStyle;
+  reduceMotion: boolean;
+  dialPinned: boolean;
+  dialVisibility: OmnitrixDialVisibility;
+  dialHotkey: string;
+  dialSize: number;
+  dialOpacity: number;
+  notchAutoPeekOnWaiting: boolean;
+  notchAutoPeekOnFinished: boolean;
+  notchUrgentPeekInFullscreen: boolean;
+  notchClipboard: boolean;
+  dialClipboard: boolean;
+  dialFileDrop: boolean;
+  globalHotkeysEnabled: boolean;
+}
+
+export interface OmnitrixServerNotchPrefs {
+  pillOnNonNotch: boolean;
+  fileDrop: boolean;
+  preventMissionControl: boolean;
+  showPrs: boolean;
+  showUsage: boolean;
+  showClips: boolean;
+  autoPeekOnLowUsage: boolean;
+  drawerHotkey: string;
+  defaultView: OmnitrixNotchDefaultView;
+  defaultProject: string;
+  pinnedThreads: string[];
+  overviewRunning: boolean;
+  overviewResults: boolean;
+  overviewRecent: boolean;
+  chatHeight: number;
+}
+
+export const DEFAULT_OMNITRIX_SERVER_DIAL_PREFS: OmnitrixServerDialPrefs = {
+  motionStyle: "fluid",
+  reduceMotion: false,
+  dialPinned: false,
+  dialVisibility: "t3-only",
+  dialHotkey: "",
+  dialSize: 1,
+  dialOpacity: 1,
+  notchAutoPeekOnWaiting: true,
+  notchAutoPeekOnFinished: true,
+  notchUrgentPeekInFullscreen: true,
+  notchClipboard: false,
+  dialClipboard: false,
+  dialFileDrop: true,
+  globalHotkeysEnabled: false,
+};
+
+export const DEFAULT_OMNITRIX_SERVER_NOTCH_PREFS: OmnitrixServerNotchPrefs = {
+  pillOnNonNotch: false,
+  fileDrop: true,
+  preventMissionControl: true,
+  showPrs: true,
+  showUsage: true,
+  showClips: true,
+  autoPeekOnLowUsage: true,
+  drawerHotkey: "Alt+Shift+Space",
+  defaultView: "overview",
+  defaultProject: "",
+  pinnedThreads: [],
+  overviewRunning: true,
+  overviewResults: true,
+  overviewRecent: true,
+  chatHeight: 372,
+};
+
 export interface OmnitrixServerConfig {
   schemaVersion: 1;
   preset: OmnitrixPresetId;
   modules: OmnitrixServerModules;
+  dial?: OmnitrixServerDialPrefs;
+  notch?: OmnitrixServerNotchPrefs;
   updatedAt: string;
 }
 
@@ -137,6 +229,17 @@ export interface OmnitrixModuleDescriptor {
 
 export const OMNITRIX_MODULE_CATALOG: readonly OmnitrixModuleDescriptor[] = [
   {
+    id: "flyingWatch",
+    scope: "server",
+    category: "overlay",
+    name: "Flying Omnitrix Watch",
+    tagline: "Draggable radial watch dial hovering inside T3 Code",
+    description:
+      "Interactive Omnitrix dial with live agent status glow, thread switching, clips, file drops, and instant toggles.",
+    canDisable: true,
+    accent: "emerald",
+  },
+  {
     id: "notchHud",
     scope: "device",
     category: "overlay",
@@ -144,6 +247,17 @@ export const OMNITRIX_MODULE_CATALOG: readonly OmnitrixModuleDescriptor[] = [
     tagline: "Live agent telemetry hugging your MacBook notch or Windows 11 top edge",
     description:
       "Concave liquid-obsidian notch HUD on MacBook Pro and focus-free Mica pill on Windows 11 with live 3-bar waveform, event peeks, inline 1/2/3 decisions, quick reply, and file drop zone.",
+    canDisable: true,
+    accent: "emerald",
+  },
+  {
+    id: "quickChat",
+    scope: "server",
+    category: "overlay",
+    name: "Floating Quick-Chat",
+    tagline: "Summon a translucent T3 live chat popout from anywhere via global hotkey",
+    description:
+      "Global Alt+Space translucent chat popout to reply to running threads, launch new sessions, or jump straight into T3.",
     canDisable: true,
     accent: "emerald",
   },
@@ -290,6 +404,17 @@ export function createDefaultServerConfig(
     schemaVersion: 1,
     preset,
     modules: {
+      flyingWatch: { enabled: modEnabled },
+      notchHud: {
+        enabled: modEnabled,
+        hideInFullscreen: true,
+        screenShareStealth: false,
+      },
+      quickChat: {
+        enabled: modEnabled,
+        hotkey: "Alt+Space",
+        screenShareStealth: false,
+      },
       openDesignStudio: {
         enabled: powerEnabled,
         autoStartHeadlessDaemon: powerEnabled,
@@ -367,10 +492,102 @@ function asBool(v: unknown, fallback: boolean): boolean {
   return typeof v === "boolean" ? v : fallback;
 }
 
+function asString(v: unknown, fallback: string): string {
+  return typeof v === "string" && v.trim().length > 0 ? v.trim() : fallback;
+}
+
 function asNum(v: unknown, fallback: number, min: number, max: number): number {
   return typeof v === "number" && Number.isFinite(v)
     ? Math.min(max, Math.max(min, v))
     : fallback;
+}
+
+function clampRounded(v: unknown, min: number, max: number, fallback: number): number {
+  if (typeof v !== "number" || !Number.isFinite(v)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(v * 100) / 100));
+}
+
+function normalizeDialPrefs(
+  raw: unknown,
+  base: OmnitrixServerDialPrefs = DEFAULT_OMNITRIX_SERVER_DIAL_PREFS,
+): OmnitrixServerDialPrefs {
+  const input = asObj(raw);
+  const motion = input.motionStyle;
+  const visibility = input.dialVisibility;
+  return {
+    motionStyle:
+      motion === "fluid" || motion === "snappy" || motion === "minimal"
+        ? motion
+        : base.motionStyle,
+    reduceMotion: asBool(input.reduceMotion, base.reduceMotion),
+    dialPinned: asBool(input.dialPinned, base.dialPinned),
+    dialVisibility:
+      visibility === "t3-only" ||
+      visibility === "always" ||
+      visibility === "when-needed" ||
+      visibility === "hotkey-only"
+        ? visibility
+        : base.dialVisibility,
+    dialHotkey:
+      typeof input.dialHotkey === "string" ? input.dialHotkey.trim() : base.dialHotkey,
+    dialSize: clampRounded(input.dialSize, 0.85, 1.15, base.dialSize),
+    dialOpacity: clampRounded(input.dialOpacity, 0.6, 1, base.dialOpacity),
+    notchAutoPeekOnWaiting: asBool(input.notchAutoPeekOnWaiting, base.notchAutoPeekOnWaiting),
+    notchAutoPeekOnFinished: asBool(input.notchAutoPeekOnFinished, base.notchAutoPeekOnFinished),
+    notchUrgentPeekInFullscreen: asBool(
+      input.notchUrgentPeekInFullscreen,
+      base.notchUrgentPeekInFullscreen,
+    ),
+    notchClipboard: asBool(input.notchClipboard, base.notchClipboard),
+    dialClipboard: asBool(input.dialClipboard, base.dialClipboard),
+    dialFileDrop: asBool(input.dialFileDrop, base.dialFileDrop),
+    globalHotkeysEnabled: asBool(input.globalHotkeysEnabled, base.globalHotkeysEnabled),
+  };
+}
+
+function normalizeNotchPrefs(
+  raw: unknown,
+  base: OmnitrixServerNotchPrefs = DEFAULT_OMNITRIX_SERVER_NOTCH_PREFS,
+): OmnitrixServerNotchPrefs {
+  const input = asObj(raw);
+  const defaultView = input.defaultView;
+  return {
+    pillOnNonNotch: asBool(input.pillOnNonNotch, base.pillOnNonNotch),
+    fileDrop: asBool(input.fileDrop, base.fileDrop),
+    preventMissionControl: asBool(input.preventMissionControl, base.preventMissionControl),
+    showPrs: asBool(input.showPrs, base.showPrs),
+    showUsage: asBool(input.showUsage, base.showUsage),
+    showClips: asBool(input.showClips, base.showClips),
+    autoPeekOnLowUsage: asBool(input.autoPeekOnLowUsage, base.autoPeekOnLowUsage),
+    drawerHotkey:
+      typeof input.drawerHotkey === "string" ? input.drawerHotkey.trim() : base.drawerHotkey,
+    defaultView:
+      defaultView === "overview" ||
+      defaultView === "waiting" ||
+      defaultView === "running" ||
+      defaultView === "results" ||
+      defaultView === "recent"
+        ? defaultView
+        : base.defaultView,
+    defaultProject:
+      typeof input.defaultProject === "string" ? input.defaultProject : base.defaultProject,
+    pinnedThreads: Array.isArray(input.pinnedThreads)
+      ? [
+          ...new Set(
+            input.pinnedThreads.filter(
+              (key): key is string => typeof key === "string" && key.length <= 300,
+            ),
+          ),
+        ].slice(-50)
+      : [...base.pinnedThreads],
+    overviewRunning: asBool(input.overviewRunning, base.overviewRunning),
+    overviewResults: asBool(input.overviewResults, base.overviewResults),
+    overviewRecent: asBool(input.overviewRecent, base.overviewRecent),
+    chatHeight:
+      typeof input.chatHeight === "number" && Number.isFinite(input.chatHeight)
+        ? Math.max(160, Math.min(560, Math.round(input.chatHeight)))
+        : base.chatHeight,
+  };
 }
 
 export function normalizeServerConfig(raw: unknown): OmnitrixServerConfig {
@@ -378,6 +595,9 @@ export function normalizeServerConfig(raw: unknown): OmnitrixServerConfig {
   const obj = asObj(raw);
   const m = asObj(obj.modules);
 
+  const fw = asObj(m.flyingWatch);
+  const nh = asObj(m.notchHud);
+  const qc = asObj(m.quickChat);
   const od = asObj(m.openDesignStudio);
   const pe = asObj(m.promptEnhancer);
   const ps = asObj(m.previewStudio);
@@ -400,6 +620,25 @@ export function normalizeServerConfig(raw: unknown): OmnitrixServerConfig {
     schemaVersion: 1,
     preset,
     modules: {
+      flyingWatch: {
+        enabled: asBool(fw.enabled, def.modules.flyingWatch.enabled),
+      },
+      notchHud: {
+        enabled: asBool(nh.enabled, def.modules.notchHud.enabled),
+        hideInFullscreen: asBool(nh.hideInFullscreen, def.modules.notchHud.hideInFullscreen),
+        screenShareStealth: asBool(
+          nh.screenShareStealth,
+          def.modules.notchHud.screenShareStealth,
+        ),
+      },
+      quickChat: {
+        enabled: asBool(qc.enabled, def.modules.quickChat.enabled),
+        hotkey: asString(qc.hotkey, def.modules.quickChat.hotkey),
+        screenShareStealth: asBool(
+          qc.screenShareStealth,
+          def.modules.quickChat.screenShareStealth,
+        ),
+      },
       openDesignStudio: {
         enabled: asBool(od.enabled, def.modules.openDesignStudio.enabled),
         autoStartHeadlessDaemon: asBool(
@@ -449,6 +688,12 @@ export function normalizeServerConfig(raw: unknown): OmnitrixServerConfig {
         enabled: true,
       },
     },
+    ...(obj.dial && typeof obj.dial === "object"
+      ? { dial: normalizeDialPrefs(obj.dial) }
+      : {}),
+    ...(obj.notch && typeof obj.notch === "object"
+      ? { notch: normalizeNotchPrefs(obj.notch) }
+      : {}),
     updatedAt:
       typeof obj.updatedAt === "string" && obj.updatedAt.length > 0
         ? obj.updatedAt
@@ -578,16 +823,42 @@ export type PartialServerConfigPatch = {
   modules?: {
     [K in keyof OmnitrixServerModules]?: Partial<OmnitrixServerModules[K]>;
   };
+  dial?: Partial<OmnitrixServerDialPrefs>;
+  notch?: Partial<OmnitrixServerNotchPrefs>;
 };
 
 export function applyServerConfigPatch(
   current: OmnitrixServerConfig,
   patch: PartialServerConfigPatch,
 ): OmnitrixServerConfig {
-  if (patch.preset && patch.preset !== "custom" && !patch.modules) {
-    return createDefaultServerConfig(patch.preset);
+  const nextDial = patch.dial
+    ? normalizeDialPrefs(patch.dial, current.dial ?? DEFAULT_OMNITRIX_SERVER_DIAL_PREFS)
+    : current.dial;
+  const nextNotch = patch.notch
+    ? normalizeNotchPrefs(patch.notch, current.notch ?? DEFAULT_OMNITRIX_SERVER_NOTCH_PREFS)
+    : current.notch;
+
+  if (patch.preset && patch.preset !== "custom" && !patch.modules && !patch.dial && !patch.notch) {
+    return {
+      ...createDefaultServerConfig(patch.preset),
+      ...(current.dial ? { dial: current.dial } : {}),
+      ...(current.notch ? { notch: current.notch } : {}),
+    };
   }
   const mergedModules: OmnitrixServerModules = {
+    flyingWatch: {
+      ...current.modules.flyingWatch,
+      ...(patch.modules?.flyingWatch ?? {}),
+    },
+    notchHud: {
+      ...current.modules.notchHud,
+      ...(patch.modules?.notchHud ?? {}),
+    },
+    quickChat: {
+      ...current.modules.quickChat,
+      ...(patch.modules?.quickChat ?? {}),
+      hotkey: asString(patch.modules?.quickChat?.hotkey, current.modules.quickChat.hotkey),
+    },
     openDesignStudio: {
       ...current.modules.openDesignStudio,
       ...(patch.modules?.openDesignStudio ?? {}),
@@ -624,8 +895,10 @@ export function applyServerConfigPatch(
   };
   return {
     schemaVersion: 1,
-    preset: patch.preset ?? "custom",
+    preset: patch.preset ?? (patch.modules ? "custom" : current.preset),
     modules: mergedModules,
+    ...(nextDial ? { dial: nextDial } : {}),
+    ...(nextNotch ? { notch: nextNotch } : {}),
     updatedAt: new Date().toISOString(),
   };
 }

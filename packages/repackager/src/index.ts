@@ -11,7 +11,7 @@ export interface FeatureCheckSpec {
   marker?: { file: string; pattern: string };
 }
 
-/** Complete verification manifest covering all 12 built-in Omnitrix modules. */
+/** Complete verification manifest covering all 15 built-in Omnitrix features & modules. */
 export const OMNITRIX_FEATURE_SPECS: readonly FeatureCheckSpec[] = [
   {
     id: "flyingWatch",
@@ -140,7 +140,122 @@ export const OMNITRIX_FEATURE_SPECS: readonly FeatureCheckSpec[] = [
       "apps/web/src/components/settings/CustomUpdateSection.tsx",
     ],
   },
+  {
+    id: "clipsAndDrops",
+    name: "Clipboard History, Screenshot Clips & File Drop Shelf",
+    files: [
+      "apps/desktop/src/omnitrix/clipboardHistory.ts",
+      "apps/web/src/components/omnitrix/clipboardStore.ts",
+      "packages/shared/src/omnitrixDrop.ts",
+    ],
+    marker: {
+      file: "apps/desktop/src/omnitrix/clipboardHistory.ts",
+      pattern: "createClipboardHistory",
+    },
+  },
+  {
+    id: "unifiedProviderImport",
+    name: "Unified Provider Chat Import Flow",
+    files: [
+      "apps/server/src/providerImport/ProviderImportService.ts",
+      "apps/web/src/components/import/ProviderImportFlow.tsx",
+      "packages/contracts/src/providerImport.ts",
+    ],
+    marker: {
+      file: "apps/server/src/providerImport/ProviderImportService.ts",
+      pattern: "ProviderImportService",
+    },
+  },
+  {
+    id: "usageReserves",
+    name: "Usage Reserves & Quota Guardrails",
+    files: [
+      "apps/server/src/usage/UsageReserveGate.ts",
+      "apps/web/src/components/usage/UsageReserves.tsx",
+    ],
+    marker: {
+      file: "apps/server/src/usage/UsageReserveGate.ts",
+      pattern: "UsageReserveGate",
+    },
+  },
 ];
+
+export function compareSemver(a: string, b: string): number {
+  const parse = (v: string) =>
+    v
+      .replace(/^v/, "")
+      .split("-")[0]!
+      .split(".")
+      .map((n) => Number(n) || 0);
+  const pa = parse(a);
+  const pb = parse(b);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0) return Math.sign(diff);
+  }
+  return 0;
+}
+
+export type ModpackBaseAppDecision =
+  | { readonly action: "use-installed"; readonly warning?: string }
+  | {
+      readonly action: "fetch-matching-mac";
+      readonly targetVersion: string;
+      readonly installedVersion: string | null;
+    }
+  | {
+      readonly action: "mismatch-error";
+      readonly targetVersion: string;
+      readonly installedVersion: string;
+      readonly reason: string;
+    };
+
+/**
+ * Decides how `install` / `update` should handle differences between the user's installed
+ * official T3 Code version and the version recorded in `omnitrix-manifest.json`.
+ */
+export function resolveModpackBaseAppDecision(params: {
+  platform: NodeJS.Platform;
+  officialVersion: string | null;
+  manifestVersion: string | null;
+  allowMismatch?: boolean;
+}): ModpackBaseAppDecision {
+  const { platform, officialVersion, manifestVersion, allowMismatch } = params;
+  if (!manifestVersion) {
+    return { action: "use-installed" };
+  }
+  if (allowMismatch) {
+    if (officialVersion && compareSemver(officialVersion, manifestVersion) !== 0) {
+      return {
+        action: "use-installed",
+        warning: `Installed T3 Code ${officialVersion} differs from mod-pack target ${manifestVersion} (continuing because --allow-version-mismatch was set).`,
+      };
+    }
+    return { action: "use-installed" };
+  }
+  if (officialVersion && compareSemver(officialVersion, manifestVersion) === 0) {
+    return { action: "use-installed" };
+  }
+  if (platform === "darwin") {
+    return {
+      action: "fetch-matching-mac",
+      targetVersion: manifestVersion,
+      installedVersion: officialVersion,
+    };
+  }
+  if (!officialVersion) {
+    return {
+      action: "use-installed",
+      warning: `Could not detect installed official T3 Code version; proceeding with mod-pack built for T3 Code ${manifestVersion}.`,
+    };
+  }
+  return {
+    action: "mismatch-error",
+    targetVersion: manifestVersion,
+    installedVersion: officialVersion,
+    reason: `Installed official T3 Code is v${officialVersion}, but this Omnitrix mod-pack was built for v${manifestVersion}. Install T3 Code v${manifestVersion} (or wait for an Omnitrix release targeting v${officialVersion}), or pass --allow-version-mismatch to force.`,
+  };
+}
 
 export interface FeatureVerifyResult {
   id: string;
