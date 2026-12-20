@@ -20,6 +20,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 
 import {
+  ALL_BRAINSTORM_DEDICATED_PROFILE_IDS,
   BRAINSTORM_DEDICATED_PROFILE_ID,
   useBrainstormStore,
   type BrainstormSessionMode,
@@ -256,13 +257,15 @@ function BrainstormConnectionEditor({
     if (!bridge) return;
     setBusy("clear-canvas");
     try {
-      await bridge.clearCookies(environmentId, BRAINSTORM_DEDICATED_PROFILE_ID);
-      await bridge.clearCache(environmentId, BRAINSTORM_DEDICATED_PROFILE_ID);
+      for (const profileId of ALL_BRAINSTORM_DEDICATED_PROFILE_IDS) {
+        await bridge.clearCookies(environmentId, profileId);
+        await bridge.clearCache(environmentId, profileId);
+      }
       clearAllLiveBoards();
       toastManager.add({
         type: "success",
-        title: "Cleared Brainstorm canvas session",
-        description: "Browser Preview profiles were left untouched.",
+        title: "Cleared Brainstorm canvas sessions",
+        description: "MagicPath, Local, and Web board partitions were cleared; Browser Preview was left untouched.",
       });
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "Could not clear canvas session.");

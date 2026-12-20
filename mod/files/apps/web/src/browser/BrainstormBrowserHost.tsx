@@ -5,10 +5,11 @@ import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 
 import {
-  brainstormRuntimeTabId,
-  DEFAULT_BRAINSTORM_URL,
+  BRAINSTORM_BOARD_PROVIDERS,
   resolveBrainstormProfileId,
+  resolveProjectBoards,
   useBrainstormStore,
+  type BrainstormBoardKind,
 } from "~/brainstormStore";
 import { previewBridge } from "~/components/preview/previewBridge";
 import { isElectron } from "~/env";
@@ -39,6 +40,8 @@ interface BrainstormRuntimeStoreState {
   readonly applyDesktopState: (
     tabId: string,
     projectKey: string,
+    boardId: string,
+    kind: BrainstormBoardKind,
     state: DesktopPreviewTabState,
   ) => void;
   readonly clearTab: (tabId: string) => void;
@@ -46,12 +49,12 @@ interface BrainstormRuntimeStoreState {
 
 export const useBrainstormRuntimeStore = create<BrainstormRuntimeStoreState>()((set) => ({
   byTabId: {},
-  applyDesktopState: (tabId, projectKey, desktopState) => {
+  applyDesktopState: (tabId, projectKey, boardId, kind, desktopState) => {
     const nav = desktopState.navStatus;
-    const nextUrl =
-      nav.kind === "Idle" ? DEFAULT_BRAINSTORM_URL : nav.url || DEFAULT_BRAINSTORM_URL;
+    const fallbackUrl = BRAINSTORM_BOARD_PROVIDERS[kind].defaultUrl;
+    const nextUrl = nav.kind === "Idle" ? fallbackUrl : nav.url || fallbackUrl;
     if (nextUrl.startsWith("http://") || nextUrl.startsWith("https://")) {
-      useBrainstormStore.getState().setProjectUrl(projectKey, nextUrl);
+      useBrainstormStore.getState().updateBoardUrl(projectKey, boardId, nextUrl);
     }
     set((state) => ({
       byTabId: {
@@ -86,14 +89,16 @@ interface ElectronWebviewEl extends HTMLElement {
 /**
  * App-root persistent webview host for Brainstorm boards.
  * Uses standalone PreviewManager tabs (no `serverTab`) so `preview_*` MCP tools cannot reach
- * Brainstorm sessions, while retaining native Chromium WebGL performance and persistent OAuth cookies.
+ * Brainstorm sessions, while giving each board kind (`magicpath`, `local`, `web`) its own
+ * persistent Chromium session partition.
  */
 export function BrainstormBrowserHost() {
   const omnitrixConfig = useOmnitrixConfig();
   const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
-  const { liveProjectKeys, urlByProjectKey, sessionMode } = useBrainstormStore(
+  const { liveBoardSlots, boardsByProjectKey, urlByProjectKey, sessionMode } = useBrainstormStore(
     useShallow((state) => ({
-      liveProjectKeys: state.liveProjectKeys,
+      liveBoardSlots: state.liveBoardSlots,
+      boardsByProjectKey: state.boardsByProjectKey,
       urlByProjectKey: state.urlByProjectKey,
       sessionMode: state.sessionMode,
     })),
@@ -104,22 +109,33 @@ export function BrainstormBrowserHost() {
   }
 
   // Electron destroys a moved webview's guest, so render in deterministic key order.
-  const orderedKeys = liveProjectKeys.toSorted((left, right) =>
-    left < right ? -1 : left > right ? 1 : 0,
+  const orderedSlots = liveBoardSlots.toSorted((left, right) =>
+    left.runtimeTabId < right.runtimeTabId
+      ? -1
+      : left.runtimeTabId > right.runtimeTabId
+        ? 1
+        : 0,
   );
-  const profileId = resolveBrainstormProfileId(sessionMode);
 
   return (
     <div className="contents" data-brainstorm-browser-host>
-      {orderedKeys.map((projectKey) => {
-        const runtimeTabId = brainstormRuntimeTabId(projectKey);
-        const initialUrl = urlByProjectKey[projectKey] ?? DEFAULT_BRAINSTORM_URL;
+      {orderedSlots.map((slot) => {
+        const projectBoards = resolveProjectBoards(
+          boardsByProjectKey,
+          urlByProjectKey,
+          slot.projectKey,
+        );
+        const board = projectBoards.boards.find((entry) => entry.id === slot.boardId);
+        const initialUrl = board?.url ?? BRAINSTORM_BOARD_PROVIDERS[slot.kind].defaultUrl;
+        const profileId = resolveBrainstormProfileId(sessionMode, slot.kind);
         return (
           <BrainstormWebviewInstance
-            key={`${runtimeTabId}:${profileId}`}
+            key={`${slot.runtimeTabId}:${profileId}`}
             environmentId={primaryEnvironmentId}
-            projectKey={projectKey}
-            runtimeTabId={runtimeTabId}
+            projectKey={slot.projectKey}
+            boardId={slot.boardId}
+            kind={slot.kind}
+            runtimeTabId={slot.runtimeTabId}
             initialUrl={initialUrl}
             profileId={profileId}
           />
@@ -132,11 +148,13 @@ export function BrainstormBrowserHost() {
 function BrainstormWebviewInstance(props: {
   readonly environmentId: EnvironmentId;
   readonly projectKey: string;
+  readonly boardId: string;
+  readonly kind: BrainstormBoardKind;
   readonly runtimeTabId: string;
   readonly initialUrl: string;
   readonly profileId: string;
 }) {
-  const { environmentId, projectKey, runtimeTabId, initialUrl, profileId } = props;
+  const { environmentId, projectKey, boardId, kind, runtimeTabId, initialUrl, profileId } = props;
   const clientSettingsHydrated = useClientSettingsHydrated();
   const config = usePreviewWebviewConfig(environmentId, profileId);
   const [initialSrc] = useState(() => initialUrl);
@@ -171,19 +189,27 @@ function BrainstormWebviewInstance(props: {
     };
   }, [clientSettingsHydrated, runtimeTabId]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to Electron PreviewManager state events for this Brainstorm tab
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to Electron PreviewManager state events for this Brainstorm board tab
   useEffect(() => {
     const bridge = previewBridge;
     if (!bridge) return;
     return bridge.onStateChange((changedTabId, state) => {
       if (changedTabId !== runtimeTabId) return;
-      useBrainstormRuntimeStore.getState().applyDesktopState(runtimeTabId, projectKey, state);
+      useBrainstormRuntimeStore
+        .getState()
+        .applyDesktopState(runtimeTabId, projectKey, boardId, kind, state);
     });
-  }, [projectKey, runtimeTabId]);
+  }, [boardId, kind, projectKey, runtimeTabId]);
 
   const remountCrashedWebview = useEffectEvent(() => {
-    const latestUrl =
-      useBrainstormStore.getState().urlByProjectKey[projectKey] ?? DEFAULT_BRAINSTORM_URL;
+    const store = useBrainstormStore.getState();
+    const projectBoards = resolveProjectBoards(
+      store.boardsByProjectKey,
+      store.urlByProjectKey,
+      projectKey,
+    );
+    const board = projectBoards.boards.find((entry) => entry.id === boardId);
+    const latestUrl = board?.url ?? BRAINSTORM_BOARD_PROVIDERS[kind].defaultUrl;
     setRecoverySrc(latestUrl);
     setWebviewGeneration((generation) => generation + 1);
   });

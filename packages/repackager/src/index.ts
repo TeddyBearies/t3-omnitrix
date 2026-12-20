@@ -189,6 +189,7 @@ export const OMNITRIX_FEATURE_SPECS: readonly FeatureCheckSpec[] = [
       "apps/web/src/browser/BrainstormBrowserHost.tsx",
       "apps/web/src/components/brainstorm/BrainstormPanel.tsx",
       "apps/web/src/components/brainstorm/BrainstormArtifactsTray.tsx",
+      "apps/web/src/components/brainstorm/brainstormBoards.ts",
       "apps/web/src/components/brainstorm/brainstormPrompts.ts",
       "apps/web/src/components/settings/omnitrix/OmnitrixBrainstormSection.tsx",
     ],

@@ -15,26 +15,33 @@ import {
   CameraIcon,
   CheckCircle2Icon,
   ExternalLinkIcon,
+  GlobeIcon,
   LayersIcon,
   Link2Icon,
   Loader2Icon,
   Maximize2Icon,
   MessageSquarePlusIcon,
   Minimize2Icon,
+  MonitorIcon,
+  PlusIcon,
   RotateCwIcon,
   Settings2Icon,
+  XIcon,
   ZapIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { resolveAssetUrl } from "~/assets/assetUrls";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
 import { useBrainstormRuntimeStore } from "~/browser/BrainstormBrowserHost";
 import {
+  BRAINSTORM_BOARD_PROVIDERS,
   brainstormRuntimeTabId,
-  DEFAULT_BRAINSTORM_URL,
-  normalizeBrainstormUrl,
+  normalizeBrainstormUrlForKind,
+  resolveActiveBoard,
+  resolveProjectBoards,
   useBrainstormStore,
+  type BrainstormBoardKind,
 } from "~/brainstormStore";
 import { readMediaPng } from "~/components/media/mediaContent";
 import { requestOpenOmnitrixArtifacts } from "~/components/omnitrix/omnitrixArtifactsBus";
@@ -58,6 +65,7 @@ import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import type { Project } from "~/types";
 import { toastManager } from "../ui/toast";
 import { BrainstormArtifactsTray } from "./BrainstormArtifactsTray";
+import { BRAINSTORM_BOARD_PRESETS, type BrainstormBoardPreset } from "./brainstormBoards";
 import {
   appendBrainstormPrompt,
   base64ToUint8Array,
@@ -66,6 +74,23 @@ import {
   buildBrainstormSnapshotFilename,
   bytesToDataUrl,
 } from "./brainstormPrompts";
+
+function BoardKindIcon({
+  kind,
+  className,
+}: {
+  readonly kind: BrainstormBoardKind;
+  readonly className?: string;
+}) {
+  switch (kind) {
+    case "magicpath":
+      return <BrainCircuitIcon className={className} />;
+    case "local":
+      return <MonitorIcon className={className} />;
+    case "web":
+      return <GlobeIcon className={className} />;
+  }
+}
 
 interface BrainstormPanelProps {
   readonly threadRef: ScopedThreadRef;
@@ -81,16 +106,26 @@ export function BrainstormPanel({
   visible,
 }: BrainstormPanelProps) {
   const projectKey = `${environmentId}:${projectId ?? "global"}`;
-  const runtimeTabId = brainstormRuntimeTabId(projectKey);
-  const savedUrl = useBrainstormStore(
-    (state) => state.urlByProjectKey[projectKey] ?? DEFAULT_BRAINSTORM_URL,
-  );
-  const setProjectUrl = useBrainstormStore((state) => state.setProjectUrl);
-  const markBoardActive = useBrainstormStore((state) => state.markBoardActive);
+  const boardsByProjectKey = useBrainstormStore((state) => state.boardsByProjectKey);
+  const urlByProjectKey = useBrainstormStore((state) => state.urlByProjectKey);
+  const markBoardSlotActive = useBrainstormStore((state) => state.markBoardSlotActive);
+  const addBoard = useBrainstormStore((state) => state.addBoard);
+  const selectBoard = useBrainstormStore((state) => state.selectBoard);
+  const updateBoardUrl = useBrainstormStore((state) => state.updateBoardUrl);
+  const renameBoard = useBrainstormStore((state) => state.renameBoard);
+  const removeBoard = useBrainstormStore((state) => state.removeBoard);
   const trayOpen = useBrainstormStore((state) => state.trayOpen);
   const setTrayOpen = useBrainstormStore((state) => state.setTrayOpen);
   const pendingAction = useBrainstormStore((state) => state.pendingAction);
   const consumePendingAction = useBrainstormStore((state) => state.consumePendingAction);
+
+  const projectBoards = useMemo(
+    () => resolveProjectBoards(boardsByProjectKey, urlByProjectKey, projectKey),
+    [boardsByProjectKey, projectKey, urlByProjectKey],
+  );
+  const activeBoard = resolveActiveBoard(projectBoards);
+  const activeProvider = BRAINSTORM_BOARD_PROVIDERS[activeBoard.kind];
+  const runtimeTabId = brainstormRuntimeTabId(projectKey, activeBoard.id);
 
   const runtimeState = useBrainstormRuntimeStore((state) => state.byTabId[runtimeTabId]);
   const maximized = useRightPanelStore(
@@ -126,12 +161,14 @@ export function BrainstormPanel({
   const [captureBusy, setCaptureBusy] = useState<"artifacts" | "chat" | null>(null);
   const [trayBusyKey, setTrayBusyKey] = useState<string | null>(null);
   const [editingUrl, setEditingUrl] = useState(false);
-  const [urlDraft, setUrlDraft] = useState(savedUrl);
+  const [urlDraft, setUrlDraft] = useState(activeBoard.url);
+  const [renamingBoardId, setRenamingBoardId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [flashActive, setFlashActive] = useState(false);
   const prevInFlightRef = useRef(0);
 
-  const activeUrl = runtimeState?.url ?? savedUrl;
+  const activeUrl = runtimeState?.url ?? activeBoard.url;
   const displayUrl = editingUrl ? urlDraft : activeUrl;
 
   const refreshMcpStatus = useCallback(async () => {
@@ -145,11 +182,16 @@ export function BrainstormPanel({
     }
   }, [environmentId, listExternalMcp]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- activates this project's persistent webview slot in the LRU host
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- activates this board's persistent webview slot in the LRU host
   useEffect(() => {
     if (!visible) return;
-    markBoardActive(projectKey);
-  }, [markBoardActive, projectKey, visible]);
+    markBoardSlotActive({
+      runtimeTabId,
+      projectKey,
+      boardId: activeBoard.id,
+      kind: activeBoard.kind,
+    });
+  }, [activeBoard.id, activeBoard.kind, markBoardSlotActive, projectKey, runtimeTabId, visible]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches MagicPath MCP connection state for the header status badge
   useEffect(() => {
@@ -239,7 +281,7 @@ export function BrainstormPanel({
         await previewBridge.pasteImageToTab({ tabId: runtimeTabId, dataUrl });
         toastManager.add({
           type: "success",
-          title: `Dropped ${name} onto Brainstorm`,
+          title: `Dropped ${name} onto ${activeBoard.title}`,
         });
       } catch (err) {
         toastManager.add({
@@ -251,7 +293,7 @@ export function BrainstormPanel({
         setTrayBusyKey(null);
       }
     },
-    [createAssetUrl, httpBaseUrl, runtimeTabId],
+    [activeBoard.title, createAssetUrl, httpBaseUrl, runtimeTabId],
   );
 
   const dropClipToCanvas = useCallback(
@@ -274,7 +316,7 @@ export function BrainstormPanel({
           await previewBridge.pasteImageToTab({ tabId: runtimeTabId, dataUrl });
           toastManager.add({
             type: "success",
-            title: `Dropped ${label ?? imageFile.name} onto Brainstorm`,
+            title: `Dropped ${label ?? imageFile.name} onto ${activeBoard.title}`,
           });
           return;
         }
@@ -297,7 +339,7 @@ export function BrainstormPanel({
         setTrayBusyKey(null);
       }
     },
-    [insertPromptIntoChat, runtimeTabId],
+    [activeBoard.title, insertPromptIntoChat, runtimeTabId],
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- executes pending Send-to-Brainstorm actions dispatched from Artifacts Explorer or Watch Clips
@@ -337,7 +379,7 @@ export function BrainstormPanel({
   ]);
 
   const navigateTo = async (raw: string) => {
-    const normalized = normalizeBrainstormUrl(raw);
+    const normalized = normalizeBrainstormUrlForKind(raw, activeBoard.kind);
     if (!normalized) {
       toastManager.add({
         type: "error",
@@ -345,7 +387,7 @@ export function BrainstormPanel({
       });
       return;
     }
-    setProjectUrl(projectKey, normalized);
+    updateBoardUrl(projectKey, activeBoard.id, normalized);
     setUrlDraft(normalized);
     setEditingUrl(false);
     if (isElectron && previewBridge) {
@@ -356,6 +398,23 @@ export function BrainstormPanel({
   const handleSubmitUrl = (event: FormEvent) => {
     event.preventDefault();
     void navigateTo(urlDraft);
+  };
+
+  const handleAddBoardPreset = (preset: BrainstormBoardPreset) => {
+    const created = addBoard(projectKey, {
+      kind: preset.kind,
+      title: preset.title,
+      url: preset.url,
+    });
+    setEditingUrl(false);
+    setUrlDraft(created.url);
+  };
+
+  const handleCommitRename = () => {
+    if (renamingBoardId) {
+      renameBoard(projectKey, renamingBoardId, renameDraft);
+    }
+    setRenamingBoardId(null);
   };
 
   const handleStartAuth = async () => {
@@ -516,6 +575,38 @@ export function BrainstormPanel({
   const connected = mcpSnapshot?.state === "connected";
   const pendingAuth = mcpSnapshot?.state === "pending_auth";
   const activeOnThread = activeThreadActivity !== null;
+  const isMagicPathBoard = activeProvider.supportsMcp;
+  const hasMultipleBoards = projectBoards.boards.length > 1;
+
+  const addBoardMenu = (
+    <Menu>
+      <MenuTrigger
+        render={
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            title="Add Brainstorm board (MagicPath, Local Canvas, FigJam, Excalidraw)"
+            aria-label="Add Brainstorm board"
+          />
+        }
+      >
+        <PlusIcon className="size-3.5" />
+      </MenuTrigger>
+      <MenuPopup align="start">
+        {BRAINSTORM_BOARD_PRESETS.map((preset) => (
+          <MenuItem key={preset.id} onClick={() => handleAddBoardPreset(preset)}>
+            <div className="flex items-start gap-2">
+              <BoardKindIcon kind={preset.kind} className="mt-0.5 size-3.5 shrink-0 opacity-80" />
+              <div className="flex flex-col">
+                <span className="text-xs font-medium">{preset.title}</span>
+                <span className="text-[11px] text-muted-foreground">{preset.description}</span>
+              </div>
+            </div>
+          </MenuItem>
+        ))}
+      </MenuPopup>
+    </Menu>
+  );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-background" data-brainstorm-panel>
@@ -523,15 +614,21 @@ export function BrainstormPanel({
         <span
           className={cn(
             "flex size-6 shrink-0 items-center justify-center rounded-md border transition-[transform,opacity,background-color,border-color] duration-300",
-            flashActive && "scale-110 opacity-100",
-            activeOnThread
-              ? "border-amber-400/70 bg-amber-500/20 text-amber-500"
-              : "border-amber-500/35 bg-amber-500/10 text-amber-600 dark:text-amber-400",
+            flashActive && isMagicPathBoard && "scale-110 opacity-100",
+            isMagicPathBoard
+              ? activeOnThread
+                ? "border-amber-400/70 bg-amber-500/20 text-amber-500"
+                : "border-amber-500/35 bg-amber-500/10 text-amber-600 dark:text-amber-400"
+              : activeBoard.kind === "local"
+                ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                : "border-border bg-muted/60 text-foreground",
           )}
-          title="Brainstorm (MagicPath)"
+          title={`Brainstorm (${activeProvider.label})`}
         >
-          <BrainCircuitIcon className="size-3.5" />
+          <BoardKindIcon kind={activeBoard.kind} className="size-3.5" />
         </span>
+
+        {!hasMultipleBoards ? addBoardMenu : null}
 
         {isElectron ? (
           <div className="flex shrink-0 items-center gap-0.5">
@@ -578,48 +675,62 @@ export function BrainstormPanel({
             onBlur={() => setEditingUrl(false)}
             onChange={(event) => setUrlDraft(event.target.value)}
             aria-label="Brainstorm board URL"
-            placeholder={DEFAULT_BRAINSTORM_URL}
+            placeholder={activeProvider.placeholder}
             className="h-6 w-full truncate rounded-md border border-border/70 bg-background/80 px-2 text-xs text-foreground outline-none focus:border-amber-500/60"
           />
         </form>
 
-        {connected ? (
-          <Link
-            to="/settings/omnitrix"
-            hash="omnitrix-brainstorm"
-            className={cn(
-              "inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-[10px] font-semibold transition-[transform,opacity,background-color,border-color] duration-300",
-              flashActive && "scale-105",
-              activeOnThread
-                ? "border-amber-400/70 bg-amber-500/15 text-amber-600 dark:text-amber-300"
-                : "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/15 dark:text-emerald-400",
-            )}
-            title="MagicPath MCP connected — manage agent access in Settings → Omnitrix → Connections"
-          >
-            <CheckCircle2Icon className="size-3" />
-            <span>
-              {activeOnThread
-                ? inFlightCount > 1
-                  ? `Drawing · ${inFlightCount}`
-                  : "Drawing"
-                : "MCP"}
-            </span>
-          </Link>
+        {isMagicPathBoard ? (
+          connected ? (
+            <Link
+              to="/settings/omnitrix"
+              hash="omnitrix-brainstorm"
+              className={cn(
+                "inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-[10px] font-semibold transition-[transform,opacity,background-color,border-color] duration-300",
+                flashActive && "scale-105",
+                activeOnThread
+                  ? "border-amber-400/70 bg-amber-500/15 text-amber-600 dark:text-amber-300"
+                  : "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/15 dark:text-emerald-400",
+              )}
+              title="MagicPath MCP connected — manage agent access in Settings → Omnitrix → Connections"
+            >
+              <CheckCircle2Icon className="size-3" />
+              <span>
+                {activeOnThread
+                  ? inFlightCount > 1
+                    ? `Drawing · ${inFlightCount}`
+                    : "Drawing"
+                  : "MCP"}
+              </span>
+            </Link>
+          ) : (
+            <button
+              type="button"
+              disabled={authBusy}
+              onClick={() => void handleStartAuth()}
+              className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-amber-500/45 bg-amber-500/12 px-2 text-[10px] font-semibold text-amber-700 hover:bg-amber-500/20 disabled:opacity-60 dark:text-amber-300"
+              title="Sign in to MagicPath to link all coding agents"
+            >
+              {pendingAuth || authBusy ? (
+                <Loader2Icon className="size-3 animate-spin" />
+              ) : (
+                <Link2Icon className="size-3" />
+              )}
+              <span>{pendingAuth ? "Authorizing..." : "Connect MCP"}</span>
+            </button>
+          )
         ) : (
-          <button
-            type="button"
-            disabled={authBusy}
-            onClick={() => void handleStartAuth()}
-            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-amber-500/45 bg-amber-500/12 px-2 text-[10px] font-semibold text-amber-700 hover:bg-amber-500/20 disabled:opacity-60 dark:text-amber-300"
-            title="Sign in to MagicPath to link all coding agents"
-          >
-            {pendingAuth || authBusy ? (
-              <Loader2Icon className="size-3 animate-spin" />
-            ) : (
-              <Link2Icon className="size-3" />
+          <span
+            className={cn(
+              "inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-[10px] font-semibold",
+              activeBoard.kind === "local"
+                ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                : "border-border bg-muted/50 text-muted-foreground",
             )}
-            <span>{pendingAuth ? "Authorizing..." : "Connect MCP"}</span>
-          </button>
+            title={`${activeProvider.label} isolated session partition`}
+          >
+            {activeProvider.shortLabel}
+          </span>
         )}
 
         <div className="flex shrink-0 items-center gap-0.5">
@@ -729,7 +840,75 @@ export function BrainstormPanel({
         </div>
       </div>
 
-      {!connected && !bannerDismissed ? (
+      {hasMultipleBoards ? (
+        <div
+          role="tablist"
+          aria-label="Brainstorm boards"
+          className="flex h-7 shrink-0 items-center gap-1 overflow-x-auto border-b border-border/60 bg-muted/25 px-2"
+        >
+          {projectBoards.boards.map((board) => {
+            const selected = board.id === activeBoard.id;
+            const isRenaming = renamingBoardId === board.id;
+            return (
+              <div
+                key={board.id}
+                role="tab"
+                aria-selected={selected}
+                className={cn(
+                  "group inline-flex h-5.5 max-w-[160px] shrink-0 items-center gap-1 rounded border px-1.5 text-[11px] transition-colors",
+                  selected
+                    ? "border-amber-500/45 bg-background font-medium text-foreground shadow-2xs"
+                    : "border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                )}
+              >
+                <BoardKindIcon kind={board.kind} className="size-3 shrink-0 opacity-80" />
+                {isRenaming ? (
+                  <input
+                    type="text"
+                    autoFocus
+                    value={renameDraft}
+                    onChange={(event) => setRenameDraft(event.currentTarget.value)}
+                    onBlur={handleCommitRename}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") handleCommitRename();
+                      if (event.key === "Escape") setRenamingBoardId(null);
+                    }}
+                    aria-label="Rename Brainstorm board"
+                    className="w-24 bg-transparent text-[11px] text-foreground outline-none"
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingUrl(false);
+                      selectBoard(projectKey, board.id);
+                    }}
+                    onDoubleClick={() => {
+                      setRenamingBoardId(board.id);
+                      setRenameDraft(board.title);
+                    }}
+                    title={`${board.title} — ${board.url} (double-click to rename)`}
+                    className="min-w-0 flex-1 truncate text-left"
+                  >
+                    {board.title}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => removeBoard(projectKey, board.id)}
+                  aria-label={`Close ${board.title}`}
+                  className="flex size-3.5 shrink-0 items-center justify-center rounded opacity-60 hover:bg-accent hover:opacity-100"
+                >
+                  <XIcon className="size-2.5" />
+                </button>
+              </div>
+            );
+          })}
+          {addBoardMenu}
+        </div>
+      ) : null}
+
+      {isMagicPathBoard && !connected && !bannerDismissed ? (
         <div className="flex items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-500/8 px-3 py-1.5 text-[11px]">
           <span className="min-w-0 truncate text-foreground">
             Sign in once to let Antigravity, Codex, Claude, OpenCode &amp; Cursor draw live on this
@@ -756,13 +935,16 @@ export function BrainstormPanel({
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
             <span className="flex size-12 items-center justify-center rounded-2xl border border-amber-500/35 bg-amber-500/10 text-amber-500">
-              <BrainCircuitIcon className="size-6" />
+              <BoardKindIcon kind={activeBoard.kind} className="size-6" />
             </span>
             <div className="max-w-sm space-y-1">
-              <h3 className="text-sm font-semibold text-foreground">Brainstorm Canvas</h3>
+              <h3 className="text-sm font-semibold text-foreground">
+                Brainstorm · {activeBoard.title}
+              </h3>
               <p className="text-xs text-muted-foreground">
-                Open MagicPath in your browser alongside this thread. Your connected coding agents
-                still draw and read designs live through MagicPath MCP.
+                {isMagicPathBoard
+                  ? "Open MagicPath in your browser alongside this thread. Your connected coding agents still draw and read designs live through MagicPath MCP."
+                  : "Open this board in your browser alongside your coding thread, or switch to the T3 Omnitrix desktop app for embedded multi-board canvases."}
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-2">
@@ -771,9 +953,9 @@ export function BrainstormPanel({
                 onClick={() => void ensureLocalApi().shell.openExternal(activeUrl)}
               >
                 <ExternalLinkIcon className="size-3.5" />
-                Open MagicPath Board
+                Open {activeBoard.title}
               </Button>
-              {!connected ? (
+              {isMagicPathBoard && !connected ? (
                 <Button
                   size="sm"
                   variant="outline"
