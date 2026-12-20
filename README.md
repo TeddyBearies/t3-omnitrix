@@ -1,160 +1,112 @@
 <div align="center">
-  <img src="./assets/omnitrix-logo.png" alt="T3 Omnitrix Logo" width="116" />
-
+  <img src="./assets/omnitrix-logo.png" alt="T3 Omnitrix logo" width="116" />
   <h1>T3 Omnitrix</h1>
-
-  <p>
-    <strong>The modular super-suite built directly into T3 Code — for macOS &amp; Windows.</strong><br />
-    Flying Omnitrix Watch · Dynamic Notch HUD · Floating Quick-Chat · 12 Live Toggles · One App.
-  </p>
-
+  <p>A desktop edition of T3 Code with an interactive watch, a notch drawer, and tools for managing agent threads, projects, and artifacts.</p>
   <p>
     <a href="https://github.com/TeddyBearies/t3-omnitrix/releases/latest">
-      <img src="https://img.shields.io/badge/release-v0.3.1-10B981?style=for-the-badge" alt="Latest Release" />
+      <img src="https://img.shields.io/github/v/release/TeddyBearies/t3-omnitrix?style=for-the-badge&amp;color=10B981" alt="Latest published release" />
     </a>
-    <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows-181C1A?style=for-the-badge" alt="macOS & Windows" />
-    <img src="https://img.shields.io/badge/modules-12%20Toggleable-10B981?style=for-the-badge" alt="12 Toggleable Modules" />
     <a href="https://github.com/TeddyBearies/t3-omnitrix/actions/workflows/ci-verify.yml">
-      <img src="https://img.shields.io/github/actions/workflow/status/TeddyBearies/t3-omnitrix/ci-verify.yml?branch=main&style=for-the-badge&label=CI" alt="CI Status" />
+      <img src="https://img.shields.io/github/actions/workflow/status/TeddyBearies/t3-omnitrix/ci-verify.yml?branch=main&amp;style=for-the-badge&amp;label=CI" alt="CI status" />
     </a>
   </p>
-
-  <br />
-
-  <img src="./assets/omnitrix-hero.png" alt="T3 Omnitrix Hero Preview — Dynamic Notch HUD, Omnitrix Dial, and Floating Quick-Chat" width="880" />
+  <img src="./assets/omnitrix-hero.png" alt="T3 Omnitrix showing the watch, notch drawer, and Quick Chat" width="880" />
 </div>
 
-<br />
+## Install
 
-## Install in 10 Seconds
+### Apple Silicon Mac
 
-> **Safe & non-destructive:** T3 Omnitrix creates a side-by-side **T3 Omnitrix** app from your official T3 Code install. Your official **T3 Code** app, chats, and projects are **never modified**.
+1. Open **Assets** on the latest release and download `T3-Omnitrix-<version>-arm64.dmg`. [Latest release](https://github.com/TeddyBearies/t3-omnitrix/releases/latest)
+2. Open the disk image and copy **T3 Omnitrix.app** to `~/Applications`, the Applications folder in your home directory. If you already have Omnitrix installed, replace the existing copy in its current folder.
+3. Open T3 Omnitrix and go to **Settings → Omnitrix**.
 
-### Step 1 — Install Official T3 Code
-Make sure you already have official **T3 Code** installed on your Mac or Windows PC (and Node.js 20+).
+The disk image bundles the app and its runtime for a standalone install.
 
-### Step 2 — Run One Command
+### Intel Mac and Windows
 
-**macOS** *(Terminal)*
+The release repacker uses prebuilt bundles and requires Node.js 20 or later and an official T3 Code installation. Use the T3 Code version listed in the release notes or in `omnitrix-manifest.json` under **Assets**. [Latest release](https://github.com/TeddyBearies/t3-omnitrix/releases/latest)
+
+On an Intel Mac, run this in Terminal and open `~/Applications/T3 Omnitrix.app`.
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/TeddyBearies/t3-omnitrix/main/install.sh | bash
 ```
 
-**Windows** *(PowerShell)*
+On Windows, run this in PowerShell and open T3 Omnitrix from `%LOCALAPPDATA%\Programs\T3 Omnitrix`.
+
 ```powershell
 irm https://raw.githubusercontent.com/TeddyBearies/t3-omnitrix/main/install.ps1 | iex
 ```
 
-### Step 3 — Open **T3 Omnitrix**
-- Launch **T3 Omnitrix** from `~/Applications/T3 Omnitrix.app` (macOS) or `%LOCALAPPDATA%\Programs\T3 Omnitrix` (Windows).
-- Everything works immediately using your existing T3 session — **no second app, no extra login, no token pasting**.
-- Open **`Settings → Omnitrix`** inside T3 anytime to toggle any feature ON or OFF live.
+## Features
 
-<div align="center">
-  <br />
-  <img src="./assets/how-it-works.svg" alt="How T3 Omnitrix Works: 1. Official T3 Code -> 2. Paste 1 Command -> 3. Open T3 Omnitrix" width="880" />
-</div>
-
----
-
-## Why One App?
-
-You shouldn't have to leave T3 to use T3. Every Omnitrix overlay, watch dial, and workspace upgrade runs **inside T3 Omnitrix itself** and is controlled from one native tab: **`Settings → Omnitrix`**.
+Open **Settings → Omnitrix → Overview** to choose **Essentials**, **Everything**, or **Plain T3**. Use **Watch**, **Notch**, **Features**, and **Connections** to configure individual features. Turn on **System-wide shortcuts** under **Hotkeys** to use them outside the app.
 
 | Feature | What it does |
-| :--- | :--- |
-| **Flying Omnitrix Watch** | Draggable, interactive Omnitrix dial hovering inside T3. Glows **emerald** while agents run and **amber** when a thread needs your input. Click to jump between threads, open Quick-Chat, or flip module toggles on the fly. |
-| **Dynamic Notch HUD *(macOS)* & Top-Bezel Pill *(Windows)*** | Native frameless overlay hugging your MacBook hardware notch (or floating cleanly at the top edge on Windows). Expands on hover/click, shrinks so transparent areas never block clicks, auto-hides in fullscreen, and supports **Screen-Share Stealth** (invisible on Zoom/Meet/OBS). |
-| **Floating Quick-Chat (`⌥Space` / `Alt+Space`)** | Summon a translucent T3 chat popout from **any app** on your Mac or PC. Read live transcripts, reply directly into running threads, launch new threads, pin on top, or jump straight into T3 with 1 click. |
-| **Dedicated `Settings → Omnitrix`** | First-class sidebar section inside T3 Settings with 3 starter presets (**Omnitrix Full**, **Essentials**, **Vanilla T3**) and individual switches for all 12 modules. |
+| --- | --- |
+| **Omnitrix watch** | Shows agent activity and requests for input, switches threads, and opens quick actions from a draggable dial. |
+| **Notch and Quick Chat** | See threads, approvals, usage, and pull requests at the top of the desktop. Reply or start a thread from the drawer. |
+| **Clips** | Save dropped files, links, and text for reuse from the watch or notch. Clipboard history is opt-in. |
+| **Projects rail and Artifacts browser** | Switch projects from a collapsible icon rail and browse project files with Quick Look. |
+| **Preview Studio and chat** | Inspect HTML previews, export elements as SVG or PNG, and view inline media and streaming model reasoning. |
+| **Prompt and model tools** | Refine prompts, see model credit tiers, and refresh the model catalog. |
+| **Pooled usage and reserves** | View quota across accounts of the same provider and set aside usage for later. |
+| **Open Design** | Work on designs with live previews and design systems in chat. |
 
----
+To bring in existing threads, open **Settings → Providers → Import from coding agents**. Choose a detected agent and review the projects and chats before importing.
 
-## All 12 Toggleable Modules
+## Update or uninstall
 
-Every upgrade can be turned **ON** or **OFF** live inside **`Settings → Omnitrix`** (no repacking required):
+- **Update** in **Settings → Omnitrix → Updates and about**. On Apple Silicon you can also replace the installed app with the latest DMG. On Intel Mac and Windows you can rerun the installer above. [Latest release](https://github.com/TeddyBearies/t3-omnitrix/releases/latest)
+- **Uninstall** by quitting Omnitrix and moving **T3 Omnitrix.app** to the Trash on macOS. On Windows, run `node "$HOME\.t3\omnitrix-repacker\omnitrix-repack.mjs" uninstall` in PowerShell. These steps remove the app and keep its saved data.
 
-| Category | Module | What it adds |
-| :--- | :--- | :--- |
-| **Overlays & Watch** | **Flying Omnitrix Watch** | Draggable in-T3 radial watch dial with live status & quick toggles |
-| **Overlays & Watch** | **Dynamic Notch HUD / Top-Bezel Pill** | Live hardware notch / top-bezel status shell + Screen-Share Stealth |
-| **Overlays & Watch** | **Floating Quick-Chat** | Global `⌥Space` / `Alt+Space` floating live chat overlay |
-| **Workspace** | **Projects Sidebar Rail & Smart Icons** | Resizable/collapsible icon rail + automatic smart project icons |
-| **Workspace** | **Finder-Style Artifacts Browser** | Folder tree filtering, sorting, grid/list views & split Quick Look |
-| **Workspace** | **Open Design Studio** | Native design workbench & headless engine *(old threads stay readable when off)* |
-| **AI & Composer** | **Prompt Enhancer** | 1-click context-aware prompt upgrading (Flash / custom model) |
-| **AI & Composer** | **Upgraded Model Picker** | Credit tier badges, engine icons & 1-click live catalog refresh |
-| **AI & Composer** | **Pooled Usage Dashboard** | Unified quota & limit tracking across pooled provider accounts |
-| **Chat & Previews** | **Interactive Preview Studio** | Code, Split, Inspect, Element Picker & SVG/PNG export in chat previews |
-| **Chat & Previews** | **Inline Media & Live Reasoning** | Rich inline media previews & live reasoning streams inside chat |
-| **Core** | **Omnitrix Control Center** | Always-on `Settings → Omnitrix` hub & upstream sync tools |
+## Develop locally
 
----
+This repository stores the Omnitrix source and patches. The tooling applies them to the T3 Code revision in `mod/upstream.json` and creates a gitignored checkout at `.work/t3code`.
 
-## <img src="./assets/jetray-logo.svg" alt="Jetray Logo" width="26" align="absmiddle" /> Optional: Jetray for Raycast
+| Path | Contents |
+| --- | --- |
+| [`mod/upstream.json`](./mod/upstream.json) | Upstream T3 Code version and exact base commit |
+| [`mod/files/`](./mod/files/) | Files added by Omnitrix |
+| [`mod/patches/`](./mod/patches/) | Changes to upstream files and the manifest used by `mod:verify` |
+| [`packages/omnitrix-config/`](./packages/omnitrix-config/) | Shared settings types, presets, and storage |
+| [`packages/repackager/`](./packages/repackager/) | Installer, updater, and mod-pack tooling |
+| [`packages/t3-core/`](./packages/t3-core/) | Shared T3 HTTP and WebSocket client |
 
-Want to control T3 directly from **Raycast** (macOS & Windows)? **Jetray** is our optional Raycast extension built specifically for T3 Omnitrix — including waiting-thread triage, instant prompt launching, menu bar status, and `@jetray` AI tools.
+Install the repository's dependencies and hydrate the T3 Code checkout. Use the pnpm version in the root `package.json` for the outer repo and the Node.js and package manager versions declared by T3 Code when building the hydrated app.
+
+```bash
+pnpm install
+pnpm mod:hydrate --install
+```
+
+Edit the app inside `.work/t3code`. Review your changes against the `omnitrix-base` tag, then sync them into `mod/` and verify the generated layer.
+
+```bash
+pnpm mod:diff
+pnpm mod:sync
+pnpm mod:verify
+```
+
+The repository's CI also runs `pnpm build`, `pnpm typecheck`, and `pnpm test`. [CI workflow](./.github/workflows/ci-verify.yml)
+
+## Jetray for Raycast
+
+Jetray adds Raycast commands for triaging threads, sending captures, and starting T3 sessions. With Raycast installed, run the commands below. In Omnitrix, open **Settings → Omnitrix → Connections → Jetray for Raycast** and choose **Link Raycast**. [Extension source](./apps/jetray-raycast/)
 
 ```bash
 git clone https://github.com/TeddyBearies/t3-omnitrix.git
 cd t3-omnitrix
 pnpm install
+pnpm build
 pnpm dev:jetray
 ```
 
----
+## Stage a local macOS build
 
-## Updating & Uninstalling
-
-**Update T3 Omnitrix** *(after official T3 Code updates or a new Omnitrix release)*:
-- **macOS:** `curl -fsSL https://raw.githubusercontent.com/TeddyBearies/t3-omnitrix/main/install.sh | bash -s -- update`
-- **Windows:** `node "$HOME\.t3\omnitrix-repacker\omnitrix-repack.mjs" update`
-
-**Uninstall completely** *(removes `T3 Omnitrix` only — official T3 Code & all your chats stay untouched)*:
-- **macOS:** `node ~/.t3/omnitrix-repacker/omnitrix-repack.mjs uninstall`
-- **Windows:** `node "$HOME\.t3\omnitrix-repacker\omnitrix-repack.mjs" uninstall`
-
----
-
-<details>
-<summary><strong>For Developers: Unified Mod-Layer Architecture &amp; Local Source Builds</strong></summary>
-
-<br />
-
-This repository contains **only the T3 Omnitrix layer** (mod patches, new Omnitrix files, installer, repackager, and Jetray extension) — never a full vendored copy of upstream T3 Code.
-
-| Path | Description |
-| :--- | :--- |
-| `mod/upstream.json` | Pinned upstream `pingdotgg/t3code` version &amp; base commit |
-| `mod/files/` | Purely added Omnitrix source files (Watch, Notch, Clips, Artifacts, Open Design, Provider Import, Usage Reserves) |
-| `mod/patches/` | Clean scoped diffs (`01-desktop.patch`..`05-packages.patch`) + SHA-256 `manifest.json` |
-| `scripts/mod-{hydrate,sync,diff,verify}.mjs` | Hydrate ephemeral `.work/t3code/` (on a clean `omnitrix-base` commit, auto-reusing local worktree caches), inspect feature-only diffs, sync edits back to `mod/`, and verify integrity |
-| `scripts/prepare-local-build.sh` | Portable local build &amp; codesigned staging script |
-| `packages/omnitrix-config` | Shared 12-module catalog, dial/notch prefs, presets &amp; atomic JSON config helpers |
-| `packages/t3-core` | Shared T3 HTTP &amp; WebSocket RPC v2 client (used by Jetray &amp; CLI tools) |
-| `packages/repackager` | Cross-platform repackager (`omnitrix-repack.mjs`) for macOS &amp; Windows |
-| `apps/jetray-raycast` | Optional **Jetray** Raycast extension (`@jetray` AI tools) |
+With official T3 Code installed in `/Applications`, run the following to build and stage a signed Omnitrix app. The script prints the staged app path.
 
 ```bash
-# 1. Install, build, test, and verify the Omnitrix layer
-pnpm install
-pnpm build
-pnpm typecheck
-pnpm test
-pnpm mod:verify
-
-# 2. Hydrate an ephemeral local T3 Code workspace (.work/t3code, gitignored)
-#    Creates a clean `omnitrix-base` commit so new feature work has an isolated git diff.
-#    In linked git worktrees, automatically reuses the main checkout's cache offline.
-pnpm mod:hydrate -- --install
-
-# 3. Inspect only your new feature changes, then export them back into mod/files + mod/patches
-pnpm mod:diff
-pnpm mod:sync
-pnpm mod:verify
-
-# 4. Build & repack locally (stages a signed T3 Omnitrix.app without touching official T3 Code)
 ./scripts/prepare-local-build.sh --prepare
 ```
-
-</details>
