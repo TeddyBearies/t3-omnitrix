@@ -9,6 +9,21 @@ export const BRAINSTORM_DEDICATED_PROFILE_ID = "brainstorm:magicpath";
 export const MAX_LIVE_BRAINSTORM_WEBVIEWS = 3;
 
 export type BrainstormSessionMode = "dedicated" | "shared";
+export type BrainstormTrayTab = "artifacts" | "clips";
+
+export type BrainstormPendingAction =
+  | {
+      readonly kind: "drop-artifact";
+      readonly environmentId: string;
+      readonly workspaceRoot: string;
+      readonly relativePath: string;
+      readonly name: string;
+      readonly isImage: boolean;
+    }
+  | {
+      readonly kind: "drop-clip";
+      readonly clipId: string;
+    };
 
 export interface BrainstormBoardEntry {
   readonly projectKey: string;
@@ -60,6 +75,9 @@ interface BrainstormStoreState {
   readonly sessionMode: BrainstormSessionMode;
   readonly urlByProjectKey: Readonly<Record<string, string>>;
   readonly liveProjectKeys: ReadonlyArray<string>;
+  readonly trayOpen: boolean;
+  readonly trayTab: BrainstormTrayTab;
+  readonly pendingAction: BrainstormPendingAction | null;
   readonly setSessionMode: (mode: BrainstormSessionMode) => void;
   readonly setProjectUrl: (projectKey: string, url: string) => void;
   readonly markBoardActive: (
@@ -68,16 +86,23 @@ interface BrainstormStoreState {
   ) => void;
   readonly closeBoard: (projectKey: string) => void;
   readonly clearAllLiveBoards: () => void;
+  readonly setTrayOpen: (open: boolean) => void;
+  readonly setTrayTab: (tab: BrainstormTrayTab) => void;
+  readonly setPendingAction: (action: BrainstormPendingAction | null) => void;
+  readonly consumePendingAction: () => BrainstormPendingAction | null;
 }
 
 const BRAINSTORM_STORAGE_KEY = "t3code:omnitrix-brainstorm:v1";
 
 export const useBrainstormStore = create<BrainstormStoreState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       sessionMode: "dedicated",
       urlByProjectKey: {},
       liveProjectKeys: [],
+      trayOpen: false,
+      trayTab: "artifacts",
+      pendingAction: null,
       setSessionMode: (sessionMode) => set({ sessionMode, liveProjectKeys: [] }),
       setProjectUrl: (projectKey, url) => {
         const normalized = normalizeBrainstormUrl(url);
@@ -95,6 +120,14 @@ export const useBrainstormStore = create<BrainstormStoreState>()(
           liveProjectKeys: state.liveProjectKeys.filter((id) => id !== projectKey),
         })),
       clearAllLiveBoards: () => set({ liveProjectKeys: [] }),
+      setTrayOpen: (trayOpen) => set({ trayOpen }),
+      setTrayTab: (trayTab) => set({ trayTab }),
+      setPendingAction: (pendingAction) => set({ pendingAction }),
+      consumePendingAction: () => {
+        const current = get().pendingAction;
+        if (current) set({ pendingAction: null });
+        return current;
+      },
     }),
     {
       name: BRAINSTORM_STORAGE_KEY,

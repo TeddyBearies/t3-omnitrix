@@ -34,10 +34,14 @@ import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { formatRelativeTimeLabel } from "../timestampFormat";
 
 import { useAssetUrlState } from "../assets/assetUrls";
+import { useBrainstormStore } from "../brainstormStore";
 import { useComposerHandleContext } from "../composerHandleContext";
 import { useFileContextMenu } from "../fileContextMenu";
+import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import { cn } from "../lib/utils";
 import { readLocalApi } from "../localApi";
+import { useOmnitrixConfig } from "../omnitrixConfig";
+import { useRightPanelStore } from "../rightPanelStore";
 import { useServerConfigs } from "../state/entities";
 import { projectEnvironment } from "../state/projects";
 import { useProjectPathSearch } from "../state/queries";
@@ -568,6 +572,12 @@ export function ProjectArtifacts({
 
   const fileMenu = useFileContextMenu(project.environmentId);
   const composerRef = useComposerHandleContext();
+  const omnitrixConfig = useOmnitrixConfig();
+  const { shownTarget } = useShownThreadRouteTarget();
+  const brainstormTargetRef =
+    omnitrixConfig.modules.brainstorm.enabled && shownTarget?.kind === "server"
+      ? shownTarget.threadRef
+      : null;
   const writeFile = useAtomCommand(projectEnvironment.writeFile, { reportFailure: false });
   const filePicker = useRef<HTMLInputElement>(null);
   /** Set while one of our own files is being dragged, so it is not imported back. */
@@ -605,6 +615,20 @@ export function ProjectArtifacts({
     });
   };
 
+  const sendToBrainstorm = (item: ArtifactItem) => {
+    if (!brainstormTargetRef) return;
+    useBrainstormStore.getState().setPendingAction({
+      kind: "drop-artifact",
+      environmentId: project.environmentId,
+      workspaceRoot: project.workspaceRoot,
+      relativePath: item.path,
+      name: item.name,
+      isImage: item.isImage,
+    });
+    useRightPanelStore.getState().open(brainstormTargetRef, "brainstorm");
+    onClose?.();
+  };
+
   const showItemMenu = async (item: ArtifactItem, event: ReactMouseEvent) => {
     event.preventDefault();
     setSelectedPath(item.path);
@@ -613,12 +637,16 @@ export function ProjectArtifacts({
       [
         ...fileMenu.buildItems(target),
         { id: "add-to-chat", label: gt("Add to chat") },
+        ...(brainstormTargetRef
+          ? [{ id: "send-to-brainstorm", label: gt("Send to Brainstorm") }]
+          : []),
         { id: "copy-path", label: gt("Copy full path") },
       ],
       { x: event.clientX, y: event.clientY },
     );
     if (!clicked) return;
     if (clicked === "add-to-chat") addToChat(item);
+    else if (clicked === "send-to-brainstorm") sendToBrainstorm(item);
     else if (clicked === "copy-path") copySelectedPath(item);
     else await fileMenu.activate(clicked as "open", target);
   };
@@ -1208,6 +1236,12 @@ export function ProjectArtifacts({
                     />
                   ) : null}
                   <ActionButton label={gt("Add to chat")} onClick={() => addToChat(selectedItem)} />
+                  {brainstormTargetRef ? (
+                    <ActionButton
+                      label={gt("Send to Brainstorm")}
+                      onClick={() => sendToBrainstorm(selectedItem)}
+                    />
+                  ) : null}
                   <ActionButton
                     label={copiedPath ? gt("Copied path") : gt("Copy full path")}
                     onClick={() => copySelectedPath(selectedItem)}

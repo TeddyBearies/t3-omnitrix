@@ -88,6 +88,7 @@ export interface OmnitrixWatchSnapshot {
   readonly quotaBadge: string | null;
   readonly manageReserves: boolean;
   readonly hasArtifactsProject: boolean;
+  readonly brainstormEnabled?: boolean;
   readonly clips: ReadonlyArray<DesktopOmnitrixClip>;
   readonly clipsEnabled: boolean;
   readonly quickChatAvailable: boolean;
@@ -117,6 +118,7 @@ export interface OmnitrixWatchCommandDriver {
   readonly openCommandPalette: () => void;
   readonly openQuickChat: (threadId?: string, environmentId?: string) => void;
   readonly openArtifacts: () => void;
+  readonly openBrainstorm?: () => void;
   readonly openUsage: (manage: boolean) => void;
   readonly openPullRequests: () => void;
   readonly openSettings: () => void;
@@ -164,6 +166,7 @@ export interface OmnitrixWatchCommandDriver {
     threadId: string,
     projectId?: string,
   ) => Promise<boolean>;
+  readonly sendClipToBrainstorm?: (clipId: string) => void;
 }
 
 export function buildOmnitrixWatchPods(input: {
@@ -194,6 +197,7 @@ export function buildOmnitrixWatchPods(input: {
     quotaBadge,
     manageReserves,
     hasArtifactsProject,
+    brainstormEnabled = true,
     clips,
     clipsEnabled,
     quickChatAvailable,
@@ -348,6 +352,24 @@ export function buildOmnitrixWatchPods(input: {
         engageCue: "CHOOSE",
         onEngage: () => pushRing(buildClipDestinationsRing(clip.id)),
       },
+      ...(brainstormEnabled && commands.sendClipToBrainstorm
+        ? [
+            {
+              id: "brainstorm",
+              label: "Brainstorm",
+              category: "Workspace" as const,
+              kind: "leaf" as const,
+              glyphId: "brainstorm" as const,
+              accent: "amber" as const,
+              description: "Drop this clip directly into Brainstorm.",
+              engageCue: "DROP",
+              onEngage: () => {
+                closeDial();
+                commands.sendClipToBrainstorm?.(clip.id);
+              },
+            },
+          ]
+        : []),
       {
         id: "pin",
         label: clip.pinned ? "Unpin" : "Pin",
@@ -1206,6 +1228,24 @@ export function buildOmnitrixWatchPods(input: {
           }
         },
       },
+      ...(brainstormEnabled && commands.openBrainstorm
+        ? [
+            {
+              id: "tool:brainstorm",
+              label: "Brainstorm",
+              category: "Workspace" as const,
+              description: "Open the MagicPath visual ideation canvas.",
+              glyphId: "brainstorm" as const,
+              accent: "amber" as const,
+              kind: "leaf" as const,
+              engageCue: "OPEN",
+              onEngage: () => {
+                closeDial();
+                commands.openBrainstorm?.();
+              },
+            },
+          ]
+        : []),
       {
         id: "tool:pull-requests",
         label: "Pull requests",
@@ -1356,6 +1396,15 @@ export function buildOmnitrixWatchPods(input: {
         showStatus("No project available", "warn");
         flashCoreToast("warn", "No project");
       }
+    },
+    brainstorm: () => {
+      if (!brainstormEnabled || !commands.openBrainstorm) {
+        showStatus("Enable Brainstorm in Omnitrix Settings", "warn");
+        flashCoreToast("warn", "Disabled");
+        return;
+      }
+      closeDial();
+      commands.openBrainstorm();
     },
     "slash-compact": async () => {
       await fireSlashCommand("/compact");

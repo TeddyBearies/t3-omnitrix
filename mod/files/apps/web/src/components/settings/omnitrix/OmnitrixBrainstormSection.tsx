@@ -1,8 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ExternalMcpStatusSnapshot } from "@t3tools/contracts";
+import type {
+  BrowserImportSource,
+  EnvironmentId,
+  ExternalMcpStatusSnapshot,
+} from "@t3tools/contracts";
 import {
   CheckCircle2Icon,
+  CookieIcon,
   ExternalLinkIcon,
   Link2Icon,
   Loader2Icon,
@@ -96,6 +101,9 @@ function BrainstormConnectionEditor({
   const [busy, setBusy] = useState<string | null>(null);
   const [probeMessage, setProbeMessage] = useState<string>("");
   const [errorMessage, setErrorMessage] = useState<string>("");
+  const [importSources, setImportSources] = useState<ReadonlyArray<BrowserImportSource>>([]);
+  const [selectedImportKey, setSelectedImportKey] = useState<string>("");
+  const [importPickerOpen, setImportPickerOpen] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -258,6 +266,75 @@ function BrainstormConnectionEditor({
       });
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "Could not clear canvas session.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleOpenCookieImport = async () => {
+    const bridge = window.desktopBridge?.preview;
+    if (!bridge) return;
+    if (importPickerOpen) {
+      setImportPickerOpen(false);
+      return;
+    }
+    setBusy("load-browsers");
+    setErrorMessage("");
+    try {
+      const sources = await bridge.listBrowserImportSources();
+      const usable = sources.filter((source) => source.profiles.length > 0);
+      setImportSources(usable);
+      const first = usable[0];
+      const firstProfile = first?.profiles[0];
+      if (first && firstProfile) {
+        setSelectedImportKey(`${first.id}::${firstProfile.directory}`);
+      }
+      setImportPickerOpen(true);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : "Could not inspect installed browsers for cookies.",
+      );
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleImportMagicPathCookies = async () => {
+    const bridge = window.desktopBridge?.preview;
+    if (!bridge || !selectedImportKey) return;
+    const sep = selectedImportKey.indexOf("::");
+    if (sep <= 0) return;
+    const sourceId = selectedImportKey.slice(0, sep) as BrowserImportSource["id"];
+    const sourceProfileDirectory = selectedImportKey.slice(sep + 2);
+    setBusy("import-cookies");
+    setErrorMessage("");
+    try {
+      const result = await bridge.importBrowserCookies({
+        environmentId,
+        sourceId,
+        sourceProfileDirectory,
+        targetProfileId: BRAINSTORM_DEDICATED_PROFILE_ID,
+        allowedDomains: ["magicpath.ai"],
+      });
+      clearAllLiveBoards();
+      setImportPickerOpen(false);
+      if (result.imported > 0) {
+        toastManager.add({
+          type: "success",
+          title: `Imported ${result.imported} MagicPath cookies`,
+          description: "Only magicpath.ai cookies were copied into your Brainstorm session.",
+        });
+      } else {
+        toastManager.add({
+          type: "info",
+          title: "No MagicPath cookies found in that profile",
+          description: "Sign in to magicpath.ai in your browser first, or sign in directly in Brainstorm.",
+        });
+      }
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : "Could not import MagicPath browser cookies.",
+      );
     } finally {
       setBusy(null);
     }
@@ -468,36 +545,86 @@ function BrainstormConnectionEditor({
       ) : null}
 
       {isElectron ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-background/50 px-3 py-2.5">
-          <div className="min-w-0">
-            <div className="text-xs font-medium text-foreground">Canvas browser session</div>
-            <p className="text-[10px] text-muted-foreground">
-              Keep MagicPath cookies isolated from Browser Preview, or reuse your Default profile.
-            </p>
+        <div className="space-y-2 rounded-lg border border-border/70 bg-background/50 px-3 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-foreground">Canvas browser session</div>
+              <p className="text-[10px] text-muted-foreground">
+                Keep MagicPath cookies isolated from Browser Preview, or reuse your Default profile.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(["dedicated", "shared"] as const).map((mode: BrainstormSessionMode) => (
+                <Button
+                  key={mode}
+                  size="xs"
+                  variant={sessionMode === mode ? "secondary" : "ghost"}
+                  onClick={() => setSessionMode(mode)}
+                >
+                  {mode === "dedicated" ? "Dedicated session" : "Default profile"}
+                </Button>
+              ))}
+              {sessionMode === "dedicated" ? (
+                <>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={busy !== null}
+                    onClick={() => void handleOpenCookieImport()}
+                  >
+                    <CookieIcon className="size-3.5" />
+                    {busy === "load-browsers" ? "Scanning..." : "Import login"}
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={busy !== null}
+                    onClick={() => void handleClearCanvasSession()}
+                  >
+                    <Trash2Icon className="size-3.5" />
+                    Sign out canvas
+                  </Button>
+                </>
+              ) : null}
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(["dedicated", "shared"] as const).map((mode: BrainstormSessionMode) => (
-              <Button
-                key={mode}
-                size="xs"
-                variant={sessionMode === mode ? "secondary" : "ghost"}
-                onClick={() => setSessionMode(mode)}
-              >
-                {mode === "dedicated" ? "Dedicated session" : "Default profile"}
-              </Button>
-            ))}
-            {sessionMode === "dedicated" ? (
-              <Button
-                size="xs"
-                variant="ghost"
-                disabled={busy !== null}
-                onClick={() => void handleClearCanvasSession()}
-              >
-                <Trash2Icon className="size-3.5" />
-                Sign out canvas
-              </Button>
-            ) : null}
-          </div>
+
+          {sessionMode === "dedicated" && importPickerOpen ? (
+            <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-2">
+              {importSources.length === 0 ? (
+                <span className="text-[11px] text-muted-foreground">
+                  No local browser profiles detected for cookie import.
+                </span>
+              ) : (
+                <>
+                  <select
+                    aria-label="Choose browser profile for MagicPath cookie import"
+                    value={selectedImportKey}
+                    onChange={(event) => setSelectedImportKey(event.currentTarget.value)}
+                    className="h-7 min-w-[200px] flex-1 rounded-md border border-border/70 bg-background px-2 text-xs text-foreground outline-none focus:border-amber-500/60"
+                  >
+                    {importSources.flatMap((source) =>
+                      source.profiles.map((profile) => {
+                        const key = `${source.id}::${profile.directory}`;
+                        return (
+                          <option key={key} value={key}>
+                            {source.name} — {profile.name}
+                          </option>
+                        );
+                      }),
+                    )}
+                  </select>
+                  <Button
+                    size="xs"
+                    disabled={busy !== null || !selectedImportKey}
+                    onClick={() => void handleImportMagicPathCookies()}
+                  >
+                    {busy === "import-cookies" ? "Importing..." : "Copy magicpath.ai cookies"}
+                  </Button>
+                </>
+              )}
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>

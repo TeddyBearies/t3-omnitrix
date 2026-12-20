@@ -368,10 +368,19 @@ index 0124aa72e0ad5e6bd05ea4a5b8bdfda861d9fffb..773bac2f8dcb3eabc5d1b528423cb60b
      // Chromium databases require their own profile for each running version.
      if (input.platform !== "win32") return destinationPath;
 diff --git a/apps/desktop/src/ipc/channels.ts b/apps/desktop/src/ipc/channels.ts
-index 4a99d52b0e79dc62da23705379b5cd90c22511c5..c62cdf8cb630ce1c7d6362a1020c876d568fc6f7 100644
+index 4a99d52b0e79dc62da23705379b5cd90c22511c5..a71fedabdf0647cc310afa377254e021a919a252 100644
 --- a/apps/desktop/src/ipc/channels.ts
 +++ b/apps/desktop/src/ipc/channels.ts
-@@ -151,3 +151,16 @@ export const COMPLETE_LEGACY_LOCAL_STORAGE_CHANNEL = "desktop:complete-legacy-lo
+@@ -116,6 +116,8 @@ export const PREVIEW_CANCEL_PICK_ELEMENT_CHANNEL = "desktop:preview-cancel-pick-
+ export const PREVIEW_CAPTURE_SCREENSHOT_CHANNEL = "desktop:preview-capture-screenshot";
+ export const PREVIEW_REVEAL_ARTIFACT_CHANNEL = "desktop:preview-reveal-artifact";
+ export const PREVIEW_COPY_ARTIFACT_CHANNEL = "desktop:preview-copy-artifact";
++export const PREVIEW_READ_ARTIFACT_BASE64_CHANNEL = "desktop:preview-read-artifact-base64";
++export const PREVIEW_PASTE_IMAGE_CHANNEL = "desktop:preview-paste-image";
+ export const PREVIEW_PICTURE_IN_PICTURE_OPEN_CHANNEL = "desktop:preview-pip-open";
+ export const PREVIEW_PICTURE_IN_PICTURE_CLOSE_CHANNEL = "desktop:preview-pip-close";
+ export const PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL = "desktop:preview-pip-frame";
+@@ -151,3 +153,16 @@ export const COMPLETE_LEGACY_LOCAL_STORAGE_CHANNEL = "desktop:complete-legacy-lo
  export const RESTART_AUDIO_SERVICE_CHANNEL = "desktop:restart-audio-service";
  
  export const START_FILE_DRAG_CHANNEL = "desktop:start-file-drag";
@@ -388,8 +397,56 @@ index 4a99d52b0e79dc62da23705379b5cd90c22511c5..c62cdf8cb630ce1c7d6362a1020c876d
 +export const OMNITRIX_UNLINK_JETRAY_CHANNEL = "desktop:omnitrix-unlink-jetray";
 +export const OMNITRIX_GET_STATUS_CHANNEL = "desktop:omnitrix-get-status";
 +export const OMNITRIX_ACTION_CHANNEL = "desktop:omnitrix-action";
+diff --git a/apps/desktop/src/ipc/methods/preview.ts b/apps/desktop/src/ipc/methods/preview.ts
+index 9dc0465c1e55ae5a8ad879a9513a1f4cc0ab2a68..a9f4b9e3e2eb116e2d8894dc1aa2be7209f34ab4 100644
+--- a/apps/desktop/src/ipc/methods/preview.ts
++++ b/apps/desktop/src/ipc/methods/preview.ts
+@@ -4,6 +4,7 @@ import {
+   DesktopPreviewAnnotationVoiceStateSchema,
+   DesktopPreviewPickElementInputSchema,
+   DesktopPreviewArtifactInputSchema,
++  DesktopPreviewPasteImageInputSchema,
+   DesktopPreviewConfigInputSchema,
+   DesktopPreviewFindInPageInputSchema,
+   DesktopPreviewNavigateInputSchema,
+@@ -533,6 +534,26 @@ const copyArtifactToClipboard = DesktopIpc.makeIpcMethod({
+   }),
+ });
+ 
++const readArtifactBase64 = DesktopIpc.makeIpcMethod({
++  channel: IpcChannels.PREVIEW_READ_ARTIFACT_BASE64_CHANNEL,
++  payload: DesktopPreviewArtifactInputSchema,
++  result: Schema.String,
++  handler: Effect.fn("desktop.ipc.preview.readArtifactBase64")(function* ({ path }) {
++    const manager = yield* PreviewManager.PreviewManager;
++    return yield* manager.readArtifactBase64(path);
++  }),
++});
++
++const pasteImageToTab = DesktopIpc.makeIpcMethod({
++  channel: IpcChannels.PREVIEW_PASTE_IMAGE_CHANNEL,
++  payload: DesktopPreviewPasteImageInputSchema,
++  result: Schema.Void,
++  handler: Effect.fn("desktop.ipc.preview.pasteImageToTab")(function* ({ tabId, dataUrl }) {
++    const manager = yield* PreviewManager.PreviewManager;
++    yield* manager.pasteImageToTab(tabId, dataUrl);
++  }),
++});
++
+ const saveRecording = DesktopIpc.makeIpcMethod({
+   channel: IpcChannels.PREVIEW_RECORDING_SAVE_CHANNEL,
+   payload: DesktopPreviewRecordingSaveInputSchema,
+@@ -581,6 +602,8 @@ export const methods = [
+   captureScreenshot,
+   revealArtifact,
+   copyArtifactToClipboard,
++  readArtifactBase64,
++  pasteImageToTab,
+   openPictureInPicture,
+   closePictureInPicture,
+   startRecording,
 diff --git a/apps/desktop/src/preload.ts b/apps/desktop/src/preload.ts
-index 280c5ad6c6716e082df03dcae7787ee17ef7d158..47ee657d82374e145abe10e8b6a178393c22bf20 100644
+index 280c5ad6c6716e082df03dcae7787ee17ef7d158..8dad7fb1f6744a0838905d17e77c1d9e61123ed3 100644
 --- a/apps/desktop/src/preload.ts
 +++ b/apps/desktop/src/preload.ts
 @@ -1,5 +1,6 @@
@@ -399,7 +456,18 @@ index 280c5ad6c6716e082df03dcae7787ee17ef7d158..47ee657d82374e145abe10e8b6a17839
    DesktopPreviewAnnotationVoiceEvent,
    DesktopPreviewFindResultEvent,
    DesktopPreviewOpenLinkEvent,
-@@ -562,4 +563,37 @@ contextBridge.exposeInMainWorld("desktopBridge", {
+@@ -494,6 +495,10 @@ contextBridge.exposeInMainWorld("desktopBridge", {
+       ipcRenderer.invoke(IpcChannels.PREVIEW_REVEAL_ARTIFACT_CHANNEL, { path }),
+     copyArtifactToClipboard: (path) =>
+       ipcRenderer.invoke(IpcChannels.PREVIEW_COPY_ARTIFACT_CHANNEL, { path }),
++    readArtifactBase64: (path) =>
++      ipcRenderer.invoke(IpcChannels.PREVIEW_READ_ARTIFACT_BASE64_CHANNEL, { path }),
++    pasteImageToTab: (input) =>
++      ipcRenderer.invoke(IpcChannels.PREVIEW_PASTE_IMAGE_CHANNEL, input),
+     pictureInPicture: {
+       open: (tabId) =>
+         ipcRenderer.invoke(IpcChannels.PREVIEW_PICTURE_IN_PICTURE_OPEN_CHANNEL, { tabId }),
+@@ -562,4 +567,37 @@ contextBridge.exposeInMainWorld("desktopBridge", {
          ipcRenderer.removeListener(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, wrappedListener);
      },
    },
@@ -473,6 +541,378 @@ index e5f8665d113580394bcd490be7d9fddcad58f1dc..b4e437cc02042b20a43a97eea0344e5a
    });
  
    return BrowserImport.of({ listSources, importCookies });
+diff --git a/apps/desktop/src/preview/Manager.test.ts b/apps/desktop/src/preview/Manager.test.ts
+index 2091ff3c7f8f2166f8fc9d918ea742e8a487e81a..08cbfa773424bc6fc1f1a1f0f660a892eab46c34 100644
+--- a/apps/desktop/src/preview/Manager.test.ts
++++ b/apps/desktop/src/preview/Manager.test.ts
+@@ -145,30 +145,47 @@ describe("previewWindowOpenAction", () => {
+ const {
+   browserWindowConstructor,
+   clipboardItemConstructor,
++  createFromDataURL,
+   createFromPath,
+   fromId,
+   getFocusedWebContents,
++  hasClipboard,
+   mkdir,
+   previewSession,
++  readClipboard,
++  readClipboardText,
++  readFile,
+   showItemInFolder,
+   webviewSend,
+   writeFile,
+   writeClipboard,
++  writeClipboardText,
+ } = vi.hoisted(() => ({
+   browserWindowConstructor: vi.fn(),
+   clipboardItemConstructor: vi.fn(),
++  createFromDataURL: vi.fn(
++    (dataUrl: string): { readonly isEmpty: () => boolean; readonly toPNG: () => Buffer } => ({
++      isEmpty: () => dataUrl.includes("empty"),
++      toPNG: () => Buffer.from("pasted-png"),
++    }),
++  ),
+   createFromPath: vi.fn((): { readonly isEmpty: () => boolean; readonly toPNG: () => Buffer } => ({
+     isEmpty: () => false,
+     toPNG: () => Buffer.from("png"),
+   })),
+   fromId: vi.fn<(_id?: number) => Electron.WebContents | null>((_id?: number) => null),
+   getFocusedWebContents: vi.fn(() => null),
++  hasClipboard: vi.fn(async (_format: string) => false),
+   mkdir: vi.fn((_path: string) => undefined),
+   previewSession: { on: vi.fn() },
++  readClipboard: vi.fn(async (): Promise<Array<{ types: string[]; getType: (t: string) => Promise<Blob> }>> => []),
++  readClipboardText: vi.fn(async () => ""),
++  readFile: vi.fn((_path: string) => Uint8Array.from(Buffer.from("png-bytes"))),
+   showItemInFolder: vi.fn(),
+   webviewSend: vi.fn(),
+   writeFile: vi.fn((_path: string, _data: Uint8Array) => undefined),
+   writeClipboard: vi.fn(async () => undefined),
++  writeClipboardText: vi.fn(async (_text: string) => undefined),
+ }));
+ 
+ vi.mock("electron", () => ({
+@@ -181,9 +198,14 @@ vi.mock("electron", () => ({
+     }
+   },
+   clipboard: {
++    has: hasClipboard,
++    read: readClipboard,
++    readText: readClipboardText,
+     write: writeClipboard,
++    writeText: writeClipboardText,
+   },
+   nativeImage: {
++    createFromDataURL,
+     createFromPath,
+   },
+   shell: {
+@@ -226,6 +248,7 @@ const layerFileSystem = FileSystem.layerNoop({
+     Effect.sync(() => {
+       mkdir(path);
+     }),
++  readFile: (path) => Effect.sync(() => readFile(path)),
+   writeFile: (path, data) =>
+     Effect.sync(() => {
+       writeFile(path, data);
+@@ -3670,4 +3693,127 @@ describe("PreviewManager", () => {
+       }),
+     ),
+   );
++
++  effectIt.effect("reads artifact base64 only inside the configured browser artifact directory", () =>
++    withManager((manager) =>
++      Effect.gen(function* () {
++        readFile.mockReturnValueOnce(Uint8Array.from(Buffer.from("brainstorm-shot")));
++        const base64 = yield* manager.readArtifactBase64(
++          "/tmp/t3/dev/browser-artifacts/browser-screenshot-brainstorm.png",
++        );
++        expect(Buffer.from(base64, "base64").toString("utf8")).toBe("brainstorm-shot");
++
++        const outside = yield* Effect.exit(manager.readArtifactBase64("/tmp/t3/dev/secrets.json"));
++        expect(Exit.isFailure(outside)).toBe(true);
++        if (Exit.isSuccess(outside)) return;
++        expect(Option.getOrThrow(Cause.findErrorOption(outside.cause))).toMatchObject({
++          _tag: "PreviewArtifactPathOutsideDirectoryError",
++        });
++      }),
++    ),
++  );
++
++  effectIt.effect(
++    "pastes an image into a guest webview and restores prior clipboard text",
++    () =>
++      withManager((manager) =>
++        Effect.gen(function* () {
++          writeClipboard.mockClear();
++          writeClipboardText.mockClear();
++          hasClipboard.mockResolvedValueOnce(false);
++          readClipboardText.mockResolvedValueOnce("keep-my-clipboard");
++
++          const focus = vi.fn();
++          const paste = vi.fn();
++          const wc = Object.assign(
++            makeTestPreviewWebContents(async () => makeStillImage(), 88),
++            { focus, paste },
++          );
++          fromId.mockReturnValue(wc);
++          yield* manager.createTab("brainstorm:local:p1");
++          yield* manager.registerWebview("brainstorm:local:p1", wc.id);
++
++          const fiber = yield* Effect.forkChild(
++            manager.pasteImageToTab("brainstorm:local:p1", "data:image/png;base64,AAAA"),
++          );
++          yield* TestClock.adjust("200 millis");
++          yield* Fiber.join(fiber);
++
++          expect(writeClipboard).toHaveBeenCalledTimes(1);
++          expect(focus).toHaveBeenCalledTimes(1);
++          expect(paste).toHaveBeenCalledTimes(1);
++          expect(writeClipboardText).toHaveBeenCalledWith("keep-my-clipboard");
++        }),
++      ),
++  );
++
++  effectIt.effect(
++    "rejects non-image data URLs for pasteImageToTab without touching the clipboard",
++    () =>
++      withManager((manager) =>
++        Effect.gen(function* () {
++          writeClipboard.mockClear();
++          const exit = yield* Effect.exit(
++            manager.pasteImageToTab("brainstorm:local:p1", "file:///etc/passwd"),
++          );
++          expect(Exit.isFailure(exit)).toBe(true);
++          expect(writeClipboard).not.toHaveBeenCalled();
++        }),
++      ),
++  );
++
++  effectIt.effect(
++    "isolates standalone brainstorm tabs (no serverTab) from DesktopBrowserHost automation",
++    () =>
++      Effect.gen(function* () {
++        const attach = vi.fn();
++        const isolatedLayer = PreviewManager.layer.pipe(
++          Layer.provideMerge(
++            Layer.succeed(DesktopRendererHistory.DesktopRendererHistory, {
++              register: () => Effect.void,
++              recordMetrics: () => Effect.void,
++              shutdown: Effect.void,
++            }),
++          ),
++          Layer.provideMerge(
++            Layer.succeed(DesktopBrowserHost.DesktopBrowserHost, {
++              events: Stream.empty,
++              handleCommandLine: () => Effect.void,
++              attach,
++              detach: () => {},
++              loadFailed: () => {},
++              setShown: () => {},
++              setCaptureDrawn: () => {},
++              humanStartedDownload: () => false,
++              agentLedPage: () => false,
++              placeDownload: () => false,
++              pointers: Stream.empty,
++              painting: Stream.empty,
++            }),
++          ),
++          Layer.provideMerge(layerBrowserSession),
++          Layer.provideMerge(
++            Layer.mock(PreviewPasskeys.PreviewPasskeys)({
++              bridgeEnabled: false,
++              installSessionHandlers: () => {},
++              attachGuest: () => () => {},
++            }),
++          ),
++          Layer.provideMerge(layerEnvironment),
++          Layer.provideMerge(layerFileSystem),
++          Layer.provideMerge(Path.layer),
++          Layer.provideMerge(NodeCrypto.layer),
++          Layer.provideMerge(Layer.succeed(HostProcess.Platform, "darwin")),
++        );
++
++        yield* Effect.gen(function* () {
++          const manager = yield* PreviewManager.PreviewManager;
++          const wc = makeTestPreviewWebContents(async () => makeStillImage(), 91);
++          fromId.mockReturnValue(wc);
++          yield* manager.createTab("brainstorm:local:proj-1");
++          yield* manager.registerWebview("brainstorm:local:proj-1", wc.id);
++          expect(attach).not.toHaveBeenCalled();
++        }).pipe(Effect.provide(isolatedLayer), Effect.scoped);
++      }),
++  );
+ });
+diff --git a/apps/desktop/src/preview/Manager.ts b/apps/desktop/src/preview/Manager.ts
+index 1f28826bcc19689957aacf19e6a493e016c0110c..69b40901ebaa627322154aac746c566f79c20f20 100644
+--- a/apps/desktop/src/preview/Manager.ts
++++ b/apps/desktop/src/preview/Manager.ts
+@@ -602,6 +602,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+   >(new Map());
+   const pictureInPictureAspectRatiosRef = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
+   const pictureInPictureMutationSemaphore = yield* Semaphore.make(1);
++  const clipboardPasteSemaphore = yield* Semaphore.make(1);
+   const closingTabIdsRef = yield* Ref.make<ReadonlySet<string>>(new Set());
+   // Legacy tab capture is unsupported (electron/electron#44618); recording uses setDisplayMediaRequestHandler.
+   let pendingRecording: PendingRecording | null = null;
+@@ -3587,6 +3588,126 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+     );
+   });
+ 
++  const readArtifactBase64 = Effect.fn("PreviewManager.readArtifactBase64")(function* (
++    artifactPath: string,
++  ) {
++    const resolvedPath = yield* resolveArtifactPath(artifactPath);
++    const bytes = yield* fileSystem.readFile(resolvedPath).pipe(
++      Effect.mapError(
++        (cause) =>
++          new PreviewOperationError({
++            operation: "readArtifactBase64.readFile",
++            artifactPath: resolvedPath,
++            cause,
++          }),
++      ),
++    );
++    return Buffer.from(bytes).toString("base64");
++  });
++
++  const MAX_PASTE_IMAGE_DATA_URL_LENGTH = 32 * 1024 * 1024;
++  type ClipboardSnapshot =
++    | { readonly kind: "image"; readonly png: Uint8Array }
++    | { readonly kind: "text"; readonly text: string }
++    | null;
++
++  const snapshotSystemClipboard = async (): Promise<ClipboardSnapshot> => {
++    try {
++      if (typeof clipboard.has === "function" && (await clipboard.has("image/png"))) {
++        if (typeof clipboard.read === "function") {
++          for (const item of await clipboard.read()) {
++            if (!item.types.includes("image/png")) continue;
++            const blob = await item.getType("image/png");
++            if (blob instanceof Blob && blob.size > 0 && blob.size <= MAX_PASTE_IMAGE_DATA_URL_LENGTH) {
++              return { kind: "image", png: new Uint8Array(await blob.arrayBuffer()) };
++            }
++          }
++        }
++      }
++      if (typeof clipboard.readText === "function") {
++        const text = await clipboard.readText();
++        if (text.length > 0) return { kind: "text", text };
++      }
++    } catch {
++      // Preserve drop reliability when OS pasteboard contains unsupported formats.
++    }
++    return null;
++  };
++
++  const restoreSystemClipboard = async (snapshot: ClipboardSnapshot): Promise<void> => {
++    if (!snapshot) return;
++    try {
++      if (snapshot.kind === "image") {
++        await clipboard.write([
++          new ClipboardItem({
++            "image/png": new Blob([Uint8Array.from(snapshot.png)], { type: "image/png" }),
++          }),
++        ]);
++      } else if (typeof clipboard.writeText === "function") {
++        await clipboard.writeText(snapshot.text);
++      }
++    } catch {
++      // Best-effort clipboard restore after synthetic paste.
++    }
++  };
++
++  const pasteImageToTab = Effect.fn("PreviewManager.pasteImageToTab")(function* (
++    tabId: string,
++    dataUrl: string,
++  ) {
++    if (!dataUrl.startsWith("data:image/") || dataUrl.length > MAX_PASTE_IMAGE_DATA_URL_LENGTH) {
++      return yield* new PreviewOperationError({
++        operation: "pasteImageToTab.validate",
++        tabId,
++        cause: new Error("Expected a valid image data URL."),
++      });
++    }
++    const wc = yield* requireWebContents(tabId);
++    if (wc.isDestroyed()) {
++      return yield* new PreviewWebContentsNotFoundError({ tabId, webContentsId: wc.id });
++    }
++    const png = yield* attempt({ operation: "pasteImageToTab.decode", tabId, webContentsId: wc.id }, () => {
++      const image = nativeImage.createFromDataURL(dataUrl);
++      if (image.isEmpty()) return null;
++      const bytes = image.toPNG();
++      return bytes.byteLength > 0 ? Uint8Array.from(bytes) : null;
++    });
++    if (!png) {
++      return yield* new PreviewOperationError({
++        operation: "pasteImageToTab.decode",
++        tabId,
++        webContentsId: wc.id,
++        cause: new Error("Could not decode image data for canvas paste."),
++      });
++    }
++    yield* clipboardPasteSemaphore.withPermit(
++      Effect.gen(function* () {
++        const saved = yield* Effect.promise(() => snapshotSystemClipboard());
++        yield* Effect.gen(function* () {
++          yield* attemptPromise(
++            { operation: "pasteImageToTab.writeClipboard", tabId, webContentsId: wc.id },
++            () =>
++              clipboard.write([
++                new ClipboardItem({
++                  "image/png": new Blob([Uint8Array.from(png)], { type: "image/png" }),
++                }),
++              ]),
++          );
++          yield* attempt(
++            { operation: "pasteImageToTab.paste", tabId, webContentsId: wc.id },
++            () => {
++              if (wc.isDestroyed()) return;
++              wc.focus();
++              wc.paste();
++            },
++          );
++          // Give the guest Chromium renderer time to read the pasteboard before restoring it.
++          yield* Effect.sleep("180 millis");
++        }).pipe(Effect.ensuring(Effect.promise(() => restoreSystemClipboard(saved))));
++      }),
++    );
++  });
++
+   let pointerSequence = 0;
+   const emitAgentPointer = Effect.fn("PreviewManager.emitAgentPointer")(function* (pointer: {
+     readonly key: { readonly threadId: string; readonly tabId: string };
+@@ -3709,6 +3830,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+     captureScreenshot,
+     closeTab,
+     copyArtifactToClipboard,
++    readArtifactBase64,
++    pasteImageToTab,
+     createTab,
+     findInPage,
+     goBack,
+@@ -3983,6 +4106,11 @@ export class PreviewManager extends Context.Service<
+     ) => Effect.Effect<DesktopPreviewScreenshotArtifact, PreviewManagerError>;
+     readonly revealArtifact: (path: string) => Effect.Effect<void, PreviewManagerError>;
+     readonly copyArtifactToClipboard: (path: string) => Effect.Effect<void, PreviewManagerError>;
++    readonly readArtifactBase64: (path: string) => Effect.Effect<string, PreviewManagerError>;
++    readonly pasteImageToTab: (
++      tabId: string,
++      dataUrl: string,
++    ) => Effect.Effect<void, PreviewManagerError>;
+     readonly openPictureInPicture: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
+     readonly closePictureInPicture: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
+     readonly startRecording: (
+@@ -4150,6 +4278,8 @@ export const make = Effect.gen(function* PreviewManagerMake() {
+     captureScreenshot: operations.captureScreenshot,
+     revealArtifact: operations.revealArtifact,
+     copyArtifactToClipboard: operations.copyArtifactToClipboard,
++    readArtifactBase64: operations.readArtifactBase64,
++    pasteImageToTab: operations.pasteImageToTab,
+     openPictureInPicture: operations.openPictureInPicture,
+     closePictureInPicture: operations.closePictureInPicture,
+     startRecording: operations.startRecording,
 diff --git a/apps/desktop/vite.config.ts b/apps/desktop/vite.config.ts
 index f4e04317e49246522b63a38979c7184a66b3fda0..7ad1ffad3c4f5e250996f66a22fa96f94433c04f 100644
 --- a/apps/desktop/vite.config.ts

@@ -31,14 +31,17 @@ import * as Option from "effect/Option";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { openCommandPalette } from "../../commandPaletteBus";
+import { useBrainstormStore } from "../../brainstormStore";
 import { newMessageId, newThreadId } from "../../lib/utils";
 import {
   applyLocalOmnitrixPatch,
   hydrateOmnitrixFromServerConfig,
+  readOmnitrixConfig,
   type OmnitrixServerConfigPatch,
   setOmnitrixConfigSnapshot,
   useOmnitrixConfig,
 } from "../../omnitrixConfig";
+import { useRightPanelStore } from "../../rightPanelStore";
 import {
   useProjects,
   useServerConfigs,
@@ -109,6 +112,8 @@ export function OmnitrixDesktopBridge() {
   const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
   const { shownTarget } = useShownThreadRouteTarget();
   const shownThreadRef = shownTarget?.kind === "server" ? shownTarget.threadRef : null;
+  const shownThreadRefCurrent = useRef(shownThreadRef);
+  shownThreadRefCurrent.current = shownThreadRef;
   const currentShell = useThreadShell(shownThreadRef);
   const serverConfigs = useServerConfigs();
   const threads = useThreadShells();
@@ -834,6 +839,30 @@ export function OmnitrixDesktopBridge() {
         requestOpenOmnitrixArtifacts();
         return;
       }
+      if (action.type === "open-brainstorm") {
+        if (!readOmnitrixConfig().modules.brainstorm.enabled) {
+          void navigate({ to: "/settings/omnitrix", hash: "omnitrix-brainstorm" });
+          return;
+        }
+        const activeShown = shownThreadRefCurrent.current;
+        const target =
+          activeShown ??
+          (threadsRef.current[0]
+            ? scopeThreadRef(threadsRef.current[0].environmentId, threadsRef.current[0].id)
+            : null);
+        if (!target) {
+          void navigate({ to: "/settings/omnitrix", hash: "omnitrix-brainstorm" });
+          return;
+        }
+        useRightPanelStore.getState().open(target, "brainstorm");
+        if (!activeShown) {
+          void navigate({
+            to: "/$environmentId/$threadId",
+            params: buildThreadRouteParams(target),
+          });
+        }
+        return;
+      }
       if (action.type === "disable-watch") {
         const patch: OmnitrixServerConfigPatch = { modules: { flyingWatch: { enabled: false } } };
         applyLocalOmnitrixPatch(patch);
@@ -1401,6 +1430,42 @@ export function OmnitrixDesktopBridge() {
             useComposerDraftStore.getState().setPrompt(ref, custom?.acceptsArgs ? `${cmd} ` : cmd);
           } else {
             openCommandPalette();
+          }
+        } else if (action.actionId === "brainstorm") {
+          const activeShown = shownThreadRefCurrent.current;
+          const target =
+            activeShown ??
+            (threadsRef.current[0]
+              ? scopeThreadRef(threadsRef.current[0].environmentId, threadsRef.current[0].id)
+              : null);
+          if (!readOmnitrixConfig().modules.brainstorm.enabled || !target) {
+            void navigate({ to: "/settings/omnitrix", hash: "omnitrix-brainstorm" });
+          } else {
+            useRightPanelStore.getState().open(target, "brainstorm");
+            if (!activeShown) {
+              void navigate({
+                to: "/$environmentId/$threadId",
+                params: buildThreadRouteParams(target),
+              });
+            }
+          }
+        } else if (action.actionId.startsWith("brainstorm-clip:")) {
+          const clipId = action.actionId.slice("brainstorm-clip:".length);
+          const activeShown = shownThreadRefCurrent.current;
+          const target =
+            activeShown ??
+            (threadsRef.current[0]
+              ? scopeThreadRef(threadsRef.current[0].environmentId, threadsRef.current[0].id)
+              : null);
+          if (clipId && target && readOmnitrixConfig().modules.brainstorm.enabled) {
+            useBrainstormStore.getState().setPendingAction({ kind: "drop-clip", clipId });
+            useRightPanelStore.getState().open(target, "brainstorm");
+            if (!activeShown) {
+              void navigate({
+                to: "/$environmentId/$threadId",
+                params: buildThreadRouteParams(target),
+              });
+            }
           }
         } else if (
           action.actionId === "artifacts" ||

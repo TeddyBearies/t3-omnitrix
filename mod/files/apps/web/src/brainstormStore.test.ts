@@ -7,6 +7,7 @@ import {
   normalizeBrainstormUrl,
   resolveBrainstormProfileId,
   touchLiveBoardIds,
+  useBrainstormStore,
 } from "./brainstormStore";
 
 describe("brainstormStore", () => {
@@ -41,5 +42,23 @@ describe("brainstormStore", () => {
   it("maps session mode to dedicated vs default browser profile partition", () => {
     expect(resolveBrainstormProfileId("dedicated")).toBe(BRAINSTORM_DEDICATED_PROFILE_ID);
     expect(resolveBrainstormProfileId("shared")).toBe(DEFAULT_BROWSER_PROFILE_ID);
+  });
+
+  it("consumes pending Send-to-Brainstorm actions exactly once and toggles tray state", () => {
+    const store = useBrainstormStore.getState();
+    store.setTrayOpen(true);
+    store.setTrayTab("clips");
+    expect(useBrainstormStore.getState().trayOpen).toBe(true);
+    expect(useBrainstormStore.getState().trayTab).toBe("clips");
+
+    store.setPendingAction({ kind: "drop-clip", clipId: "clip-123" });
+    expect(useBrainstormStore.getState().consumePendingAction()).toEqual({
+      kind: "drop-clip",
+      clipId: "clip-123",
+    });
+    expect(useBrainstormStore.getState().consumePendingAction()).toBeNull();
+
+    store.setTrayOpen(false);
+    store.setTrayTab("artifacts");
   });
 });

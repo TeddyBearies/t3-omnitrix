@@ -378,7 +378,7 @@ index c005fdd03900df4ef6ee9537ef7f4419209d5b12..e1eee491ec5aa2cdf764d71a33971e20
  export * from "./browserProfile.ts";
  export * from "./device.ts";
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index 77a523c03608f6de2b0b87afbcb5230e53eec38e..96fa1357d6ed653101bc64ca0ad5de108ff2700d 100644
+index 77a523c03608f6de2b0b87afbcb5230e53eec38e..fd1be12dd8b134c1232a989736d47aa30ddb26d0 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
 @@ -1,5 +1,6 @@
@@ -388,7 +388,20 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..96fa1357d6ed653101bc64ca0ad5de10
  
  import { SnapShotSource } from "./chatAttachment.ts";
  import { EnvironmentId, PortSchema, TrimmedNonEmptyString } from "./baseSchemas.ts";
-@@ -1222,6 +1223,520 @@ export interface DesktopBridge {
+@@ -1069,6 +1070,12 @@ export const DesktopPreviewArtifactInputSchema = Schema.Struct({
+   path: Schema.String.check(Schema.isTrimmed()).check(Schema.isNonEmpty()),
+ });
+ 
++export const DesktopPreviewPasteImageInputSchema = Schema.Struct({
++  tabId: DesktopPreviewTabIdSchema,
++  dataUrl: Schema.String.check(Schema.isTrimmed()).check(Schema.isNonEmpty()),
++});
++export type DesktopPreviewPasteImageInput = typeof DesktopPreviewPasteImageInputSchema.Type;
++
+ export const DesktopPreviewRecordingSaveInputSchema = Schema.Struct({
+   tabId: DesktopPreviewTabIdSchema,
+   mimeType: Schema.String.check(Schema.isTrimmed()).check(Schema.isNonEmpty()),
+@@ -1222,6 +1229,521 @@ export interface DesktopBridge {
      onRequest: (listener: (request: DesktopAppActivationRequest) => void) => () => void;
    };
    preview: DesktopPreviewBridge;
@@ -860,6 +873,7 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..96fa1357d6ed653101bc64ca0ad5de10
 +  | { readonly type: "open-model-settings" }
 +  | { readonly type: "open-new-thread-page" }
 +  | { readonly type: "open-artifacts" }
++  | { readonly type: "open-brainstorm" }
 +  | { readonly type: "open-screenshots-folder" }
 +  | { readonly type: "disable-watch" }
 +  | { readonly type: "open-external-url"; readonly url: string }
@@ -909,6 +923,23 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..96fa1357d6ed653101bc64ca0ad5de10
  }
  
  /** Renderer callback invoked by Electron with a fresh user gesture before display-media capture. */
+@@ -1353,6 +1875,7 @@ export interface DesktopPreviewBridge {
+     readonly sourceId: BrowserImportSourceId;
+     readonly sourceProfileDirectory: string;
+     readonly targetProfileId: string;
++    readonly allowedDomains?: ReadonlyArray<string>;
+   }) => Promise<BrowserImportResult>;
+   setAnnotationTheme: (theme: DesktopPreviewAnnotationTheme) => Promise<void>;
+   setAnnotationSendEnabled: (tabId: string, enabled: boolean) => Promise<void>;
+@@ -1373,6 +1896,8 @@ export interface DesktopPreviewBridge {
+   ) => Promise<DesktopPreviewScreenshotArtifact | PreviewCaptureFailureEncoded>;
+   revealArtifact: (path: string) => Promise<void>;
+   copyArtifactToClipboard: (path: string) => Promise<void>;
++  readArtifactBase64: (path: string) => Promise<string>;
++  pasteImageToTab: (input: DesktopPreviewPasteImageInput) => Promise<void>;
+   pictureInPicture: {
+     open: (tabId: string) => Promise<void>;
+     close: (tabId: string) => Promise<void>;
 diff --git a/packages/contracts/src/keybindings.ts b/packages/contracts/src/keybindings.ts
 index eda5138b760b9b3d028d89d9b4b7a0c0b7c8075b..65c97ad0342c79465b880f3b9d332790f7f68788 100644
 --- a/packages/contracts/src/keybindings.ts

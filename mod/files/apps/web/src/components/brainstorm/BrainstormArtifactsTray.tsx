@@ -1,0 +1,436 @@
+import type { DesktopOmnitrixClip, EnvironmentId } from "@t3tools/contracts";
+import {
+  ClipboardIcon,
+  FileCode2Icon,
+  FileIcon,
+  FileTextIcon,
+  FolderIcon,
+  GripVerticalIcon,
+  ImageIcon,
+  Loader2Icon,
+  PresentationIcon,
+  SearchIcon,
+  SendIcon,
+  SparklesIcon,
+  XIcon,
+} from "lucide-react";
+import { useState } from "react";
+
+import { useAssetUrlState } from "~/assets/assetUrls";
+import { useBrainstormStore, type BrainstormTrayTab } from "~/brainstormStore";
+import { useOmnitrixClipStore } from "~/components/omnitrix/clipboardStore";
+import {
+  classifyArtifact,
+  filterAndSortArtifacts,
+  isProjectArtifactPath,
+  type ArtifactCategoryId,
+  type ArtifactItem,
+} from "~/components/projectArtifacts";
+import { isElectron } from "~/env";
+import { cn } from "~/lib/utils";
+import { useServerConfigs } from "~/state/entities";
+import { projectEnvironment } from "~/state/projects";
+import { useProjectPathSearch } from "~/state/queries";
+import { useEnvironmentQuery } from "~/state/query";
+import type { Project } from "~/types";
+import { useNativeFileDrag } from "~/useNativeFileDrag";
+
+const TRAY_ARTIFACT_LIMIT = 120;
+const TRAY_CATEGORIES: ReadonlyArray<{
+  readonly id: ArtifactCategoryId;
+  readonly label: string;
+}> = [
+  { id: "all", label: "All" },
+  { id: "images", label: "Images" },
+  { id: "notes", label: "Notes" },
+  { id: "pdfs", label: "PDFs" },
+  { id: "presentations", label: "Decks" },
+];
+
+function fullWorkspacePath(project: Project, relativePath: string): string {
+  return `${project.workspaceRoot.replace(/\/+$/, "")}/${relativePath}`;
+}
+
+function artifactCategoryIcon(category: ArtifactItem["category"]) {
+  switch (category) {
+    case "images":
+      return ImageIcon;
+    case "pdfs":
+    case "documents":
+      return FileTextIcon;
+    case "presentations":
+      return PresentationIcon;
+    case "notes":
+      return FileCode2Icon;
+    default:
+      return FileIcon;
+  }
+}
+
+interface BrainstormArtifactsTrayProps {
+  readonly environmentId: EnvironmentId;
+  readonly project: Project | null;
+  readonly busyKey: string | null;
+  readonly onClose: () => void;
+  readonly onDropArtifact: (project: Project, item: ArtifactItem) => void;
+  readonly onIdeateArtifact: (project: Project, item: ArtifactItem) => void;
+  readonly onDropClip: (clip: DesktopOmnitrixClip) => void;
+  readonly onClipToChat: (clip: DesktopOmnitrixClip) => void;
+}
+
+export function BrainstormArtifactsTray({
+  environmentId,
+  project,
+  busyKey,
+  onClose,
+  onDropArtifact,
+  onIdeateArtifact,
+  onDropClip,
+  onClipToChat,
+}: BrainstormArtifactsTrayProps) {
+  const activeTab = useBrainstormStore((state) => state.trayTab);
+  const setTrayTab = useBrainstormStore((state) => state.setTrayTab);
+  const clips = useOmnitrixClipStore((state) => state.clips);
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState<ArtifactCategoryId>("all");
+
+  const capabilities = useServerConfigs().get(environmentId)?.environment.capabilities;
+  const hasLibrary = project !== null && capabilities?.artifactLibrary === true;
+  const listed = useEnvironmentQuery(
+    hasLibrary && project
+      ? projectEnvironment.listArtifacts({
+          environmentId: project.environmentId,
+          input: { cwd: project.workspaceRoot },
+        })
+      : null,
+  );
+  const baseTarget = {
+    environmentId,
+    cwd: !hasLibrary && project ? project.workspaceRoot : null,
+    query: "",
+    kind: "file" as const,
+  };
+  const searchOptions = { allowEmptyQuery: true };
+  const images = useProjectPathSearch(
+    { ...baseTarget, imageOnly: true },
+    TRAY_ARTIFACT_LIMIT,
+    searchOptions,
+  );
+  const files = useProjectPathSearch(baseTarget, TRAY_ARTIFACT_LIMIT, searchOptions);
+
+  const allArtifacts: ArtifactItem[] =
+    project === null
+      ? []
+      : hasLibrary
+        ? (listed.data?.files ?? []).map((file) => ({
+            ...classifyArtifact(file.path),
+            sizeBytes: file.byteLength,
+            modifiedAt: file.modifiedAt,
+          }))
+        : [
+            ...new Set(
+              [...images.entries, ...files.entries]
+                .map((entry) => entry.path)
+                .filter(isProjectArtifactPath),
+            ),
+          ].map(classifyArtifact);
+
+  const filteredArtifacts = filterAndSortArtifacts(allArtifacts, {
+    query,
+    category,
+    folder: null,
+    extension: null,
+    sort: "newest",
+  });
+
+  const isLoading = listed.isPending || images.isPending || files.isPending;
+
+  const setTab = (tab: BrainstormTrayTab) => setTrayTab(tab);
+
+  return (
+    <aside
+      aria-label="Brainstorm Artifacts & Clips Tray"
+      className="flex w-64 shrink-0 flex-col border-l border-border/70 bg-card/85 text-xs"
+    >
+      <div className="flex h-8 shrink-0 items-center justify-between border-b border-border/70 px-2">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setTab("artifacts")}
+            className={cn(
+              "inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors",
+              activeTab === "artifacts"
+                ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+            )}
+          >
+            <FolderIcon className="size-3" />
+            <span>Artifacts</span>
+            <span className="font-mono text-[10px] opacity-70">{allArtifacts.length}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("clips")}
+            className={cn(
+              "inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors",
+              activeTab === "clips"
+                ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+            )}
+          >
+            <ClipboardIcon className="size-3" />
+            <span>Clips</span>
+            <span className="font-mono text-[10px] opacity-70">{clips.length}</span>
+          </button>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close artifacts tray"
+          className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          <XIcon className="size-3.5" />
+        </button>
+      </div>
+
+      {activeTab === "artifacts" ? (
+        <>
+          <div className="space-y-1.5 border-b border-border/60 p-2">
+            <div className="relative">
+              <SearchIcon className="pointer-events-none absolute top-1/2 left-2 size-3 -translate-y-1/2 text-muted-foreground" />
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.currentTarget.value)}
+                placeholder="Filter workspace artifacts…"
+                aria-label="Filter workspace artifacts"
+                className="h-7 w-full rounded-md border border-border/70 bg-background/80 pr-2 pl-6.5 text-[11px] text-foreground outline-none focus:border-amber-500/60"
+              />
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {TRAY_CATEGORIES.map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setCategory(pill.id)}
+                  className={cn(
+                    "rounded border px-1.5 py-0.5 text-[10px] transition-colors",
+                    category === pill.id
+                      ? "border-amber-500/50 bg-amber-500/15 font-medium text-amber-700 dark:text-amber-300"
+                      : "border-border/70 bg-background/60 text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
+            {project === null ? (
+              <p className="p-3 text-center text-[11px] text-muted-foreground">
+                Open a project thread to browse workspace artifacts.
+              </p>
+            ) : isLoading && filteredArtifacts.length === 0 ? (
+              <div className="flex items-center justify-center gap-1.5 p-4 text-[11px] text-muted-foreground">
+                <Loader2Icon className="size-3.5 animate-spin" />
+                <span>Scanning artifacts…</span>
+              </div>
+            ) : filteredArtifacts.length === 0 ? (
+              <p className="p-3 text-center text-[11px] text-muted-foreground">
+                No matching artifacts in this workspace yet.
+              </p>
+            ) : (
+              <ul className="space-y-1">
+                {filteredArtifacts.slice(0, 60).map((item) => (
+                  <TrayArtifactRow
+                    key={item.path}
+                    project={project}
+                    item={item}
+                    busy={busyKey === `artifact:${item.path}`}
+                    onDrop={() => onDropArtifact(project, item)}
+                    onIdeate={() => onIdeateArtifact(project, item)}
+                  />
+                ))}
+              </ul>
+            )}
+          </div>
+        </>
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="border-b border-border/60 bg-muted/20 px-2.5 py-1.5 text-[10px] text-muted-foreground">
+            Explicit click only — Omnitrix never auto-syncs your clipboard to MagicPath.
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
+            {clips.length === 0 ? (
+              <p className="p-3 text-center text-[11px] text-muted-foreground">
+                No Clips captured yet. Drop a screenshot or file on the Watch or Notch to collect
+                items here.
+              </p>
+            ) : (
+              <ul className="space-y-1">
+                {clips.map((clip) => (
+                  <TrayClipRow
+                    key={clip.id}
+                    clip={clip}
+                    busy={busyKey === `clip:${clip.id}`}
+                    onDrop={() => onDropClip(clip)}
+                    onToChat={() => onClipToChat(clip)}
+                  />
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
+    </aside>
+  );
+}
+
+function TrayArtifactRow({
+  project,
+  item,
+  busy,
+  onDrop,
+  onIdeate,
+}: {
+  readonly project: Project;
+  readonly item: ArtifactItem;
+  readonly busy: boolean;
+  readonly onDrop: () => void;
+  readonly onIdeate: () => void;
+}) {
+  const asset = useAssetUrlState(
+    item.isImage ? project.environmentId : null,
+    item.isImage ? { _tag: "draft-workspace-file", cwd: project.workspaceRoot, path: item.path } : null,
+  );
+  const drag = useNativeFileDrag(project.environmentId, () => fullWorkspacePath(project, item.path));
+  const Icon = artifactCategoryIcon(item.category);
+  const canDrag = drag.draggable === true;
+
+  return (
+    <li
+      {...(canDrag ? { draggable: true, onDragStart: drag.onDragStart } : {})}
+      className="group rounded-md border border-border/60 bg-background/70 p-1.5 transition-colors hover:border-amber-500/40"
+    >
+      <div className="flex items-center gap-1.5">
+        {canDrag ? (
+          <GripVerticalIcon
+            className="size-3 shrink-0 cursor-grab text-muted-foreground/60 group-hover:text-muted-foreground"
+            aria-hidden="true"
+          />
+        ) : null}
+        <div className="flex size-7 shrink-0 items-center justify-center overflow-hidden rounded border border-border/60 bg-muted/40">
+          {item.isImage && asset._tag === "Success" ? (
+            <img
+              src={asset.url}
+              alt={item.name}
+              loading="lazy"
+              className="size-full object-cover"
+            />
+          ) : (
+            <Icon className="size-3.5 text-muted-foreground" />
+          )}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[11px] font-medium text-foreground" title={item.path}>
+            {item.name}
+          </div>
+          <div className="truncate text-[10px] text-muted-foreground">
+            {item.folder || "Root"}
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-1.5 flex items-center gap-1">
+        {item.isImage && isElectron ? (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onDrop}
+            className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 hover:bg-amber-500/20 disabled:opacity-50 dark:text-amber-300"
+          >
+            {busy ? <Loader2Icon className="size-2.5 animate-spin" /> : <ImageIcon className="size-2.5" />}
+            <span>Drop on Canvas</span>
+          </button>
+        ) : null}
+        <button
+          type="button"
+          onClick={onIdeate}
+          className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-border/70 bg-background px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:bg-accent"
+        >
+          <SparklesIcon className="size-2.5" />
+          <span>Ideate</span>
+        </button>
+      </div>
+    </li>
+  );
+}
+
+function TrayClipRow({
+  clip,
+  busy,
+  onDrop,
+  onToChat,
+}: {
+  readonly clip: DesktopOmnitrixClip;
+  readonly busy: boolean;
+  readonly onDrop: () => void;
+  readonly onToChat: () => void;
+}) {
+  const isImageClip =
+    clip.kind === "image" ||
+    Boolean(clip.thumb) ||
+    Boolean(clip.name && /\.(?:png|jpe?g|webp|gif|svg)$/i.test(clip.name));
+
+  return (
+    <li className="rounded-md border border-border/60 bg-background/70 p-1.5 transition-colors hover:border-amber-500/40">
+      <div className="flex items-center gap-1.5">
+        <div className="flex size-7 shrink-0 items-center justify-center overflow-hidden rounded border border-border/60 bg-muted/40">
+          {clip.thumb ? (
+            <img
+              src={clip.thumb}
+              alt={clip.name || clip.preview}
+              className="size-full object-cover"
+            />
+          ) : isImageClip ? (
+            <ImageIcon className="size-3.5 text-muted-foreground" />
+          ) : (
+            <ClipboardIcon className="size-3.5 text-muted-foreground" />
+          )}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[11px] font-medium text-foreground">
+            {clip.name || clip.preview}
+          </div>
+          <div className="truncate text-[10px] text-muted-foreground">
+            {clip.source ?? clip.kind}
+            {clip.pinned ? " · Pinned" : ""}
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-1.5 flex items-center gap-1">
+        {isImageClip && isElectron ? (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onDrop}
+            className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 hover:bg-amber-500/20 disabled:opacity-50 dark:text-amber-300"
+          >
+            {busy ? <Loader2Icon className="size-2.5 animate-spin" /> : <ImageIcon className="size-2.5" />}
+            <span>Drop on Canvas</span>
+          </button>
+        ) : null}
+        <button
+          type="button"
+          onClick={onToChat}
+          className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-border/70 bg-background px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:bg-accent"
+        >
+          <SendIcon className="size-2.5" />
+          <span>To Chat</span>
+        </button>
+      </div>
+    </li>
+  );
+}

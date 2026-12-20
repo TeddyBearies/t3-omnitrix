@@ -28,6 +28,7 @@ export type OmnitrixSlotGlyphId =
   | "notchHud"
   | "projectsRail"
   | "artifactsExplorer"
+  | "brainstorm"
   | "promptEnhancer"
   | "openDesignStudio"
   | "previewStudio"
@@ -1121,6 +1122,38 @@ export function OmnitrixSlotGlyph({
               transformOrigin: "16.5px 16.5px",
               animation: activeAnim ? "omniGlyphBeacon 1.4s ease-in-out infinite" : "none",
             }}
+          />
+        </svg>
+      );
+
+    case "brainstorm":
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path
+            d="M5.5 13.5C5.5 9.1 8.4 6 12 6C15.6 6 18.5 9.1 18.5 13.5"
+            stroke={frame}
+            strokeWidth="1.6"
+            strokeLinecap="round"
+          />
+          <path
+            d="M7.8 13.5C7.8 10.6 9.6 8.5 12 8.5C14.4 8.5 16.2 10.6 16.2 13.5"
+            stroke={accent}
+            strokeWidth="1.4"
+            strokeLinecap="round"
+          />
+          <path
+            d="M12.6 3.5L10.4 7.8H13.3L11.2 12"
+            stroke={accent}
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M6.8 16.2H17.2M9.2 19H14.8"
+            stroke={frame}
+            strokeOpacity="0.8"
+            strokeWidth="1.5"
+            strokeLinecap="round"
           />
         </svg>
       );
