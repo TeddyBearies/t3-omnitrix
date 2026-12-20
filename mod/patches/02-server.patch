@@ -3584,7 +3584,7 @@ index c96497c76a2c3f86de29ea35a31648ec896cc336..35933c4ea0c405db0391e6e0769adc2c
    Layer.mock(SourceControlDiscovery.SourceControlDiscovery)({}),
    Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
 diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
-index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f070056a021 100644
+index 7b4c232b92680e2d8f80199b61bfa58484f28d05..89d133253934e088862797d14623c09c2bfc3186 100644
 --- a/apps/server/src/ws.ts
 +++ b/apps/server/src/ws.ts
 @@ -1,4 +1,6 @@
@@ -3594,11 +3594,12 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f07
  // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
  import * as NodeCrypto from "node:crypto";
  import * as HostProcess from "@t3tools/shared/HostProcess";
-@@ -22,16 +24,31 @@ import * as Queue from "effect/Queue";
+@@ -22,16 +24,28 @@ import * as Queue from "effect/Queue";
  import * as Ref from "effect/Ref";
  import * as Schema from "effect/Schema";
  import * as Stream from "effect/Stream";
-+import { buildEnhancePromptInstruction } from "./enhancePromptBuilder.ts";
++import { runEnhancePrompt } from "./promptEnhancer/PromptEnhancerService.ts";
++import * as UsageReserveGate from "./usage/UsageReserveGate.ts";
 +import {
 +  readOmnitrixHelperStatus,
 +  readOmnitrixServerConfig,
@@ -3612,10 +3613,6 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f07
  import {
    AcpRegistryOperationError,
 +  TextGeneratorError,
-+  TrimmedNonEmptyString,
-+  isProviderAvailable,
-+  isProviderTextGenerationCapable,
-+  resolveProjectProviderInstanceEnabled,
    CommandId,
    authScopeResponse,
    AuthAccessStreamError,
@@ -3626,7 +3623,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f07
    type AuthEnvironmentScope,
    type ScheduledTaskListResult,
    AuthSessionId,
-@@ -286,6 +303,8 @@ import {
+@@ -286,6 +300,8 @@ import {
  } from "@t3tools/shared/usageLimits";
  import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
  import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
@@ -3635,7 +3632,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f07
  import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
  import { requestUrl } from "./requestUrl.ts";
  
-@@ -1524,6 +1543,7 @@ export const layerWsRpc = (
+@@ -1524,6 +1540,7 @@ export const layerWsRpc = (
        const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
        const agentSessionScanner = yield* AgentSessionScanner.AgentSessionScanner;
        const agentSessionImporter = yield* AgentSessionImporter.AgentSessionImporter;
@@ -3643,288 +3640,43 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f07
        const checkpointDiffQuery = yield* CheckpointDiffQuery.CheckpointDiffQuery;
        const nativeChildWork = yield* NativeChildWorkQuery.NativeChildWorkQuery;
        const keybindings = yield* Keybindings.Keybindings;
-@@ -2747,6 +2767,361 @@ export const layerWsRpc = (
+@@ -2747,6 +2764,116 @@ export const layerWsRpc = (
          [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
          [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
          [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
 +        [WS_METHODS.serverEnhancePrompt]: (input) =>
-+          Effect.scoped(
-+            Effect.gen(function* () {
-+              const omnitrix = readOmnitrixServerConfig(config.stateDir);
-+              if (!omnitrix.modules.promptEnhancer.enabled) {
-+                return yield* new TextGeneratorError({
-+                  detail:
-+                    "Prompt Enhancer is disabled in T3 Omnitrix Settings. Enable it under Settings → Omnitrix.",
-+                });
-+              }
-+              const settings = yield* serverSettings.getSettings.pipe(
-+                Effect.mapError(
-+                  () =>
-+                    new TextGeneratorError({ detail: "Could not read project provider settings." }),
-+                ),
-+              );
-+              const providers = yield* providerRegistry.getProviders;
-+              // Drivers known to not implement textGeneration.generateTranscriptionPostProcessing
-+              // are tried last (only if no capable driver succeeds).
-+              const nonTextGenDrivers = new Set(["fx", "kiro"]);
-+              const preferredDriverRank = new Map<string, number>([
-+                ["antigravity", 0],
-+                ["opencode", 1],
-+                ["claudeAgent", 2],
-+                ["cursor", 3],
-+                ["muse", 4],
-+                ["codex", 5],
-+                ["openDesign", 20],
-+              ]);
-+              const eligibleProviders = providers
-+                .filter(
-+                  (provider) =>
-+                    provider.enabled &&
-+                    provider.installed &&
-+                    provider.status !== "error" &&
-+                    provider.auth.status !== "unauthenticated" &&
-+                    isProviderAvailable(provider) &&
-+                    (provider.driver === "openDesign" ||
-+                      isProviderTextGenerationCapable(provider)) &&
-+                    resolveProjectProviderInstanceEnabled(
-+                      settings,
-+                      input.projectId ?? null,
-+                      provider.instanceId,
-+                    ),
-+                )
-+                .toSorted((a, b) => {
-+                  const aRank = nonTextGenDrivers.has(a.driver)
-+                    ? 100
-+                    : (preferredDriverRank.get(a.driver) ?? 50);
-+                  const bRank = nonTextGenDrivers.has(b.driver)
-+                    ? 100
-+                    : (preferredDriverRank.get(b.driver) ?? 50);
-+                  return aRank - bRank;
-+                });
-+
-+              const flashPattern = /(?:^|[^a-z])(?:flash(?:x|lite|eco)?|argon)(?:[^a-z]|$)/i;
-+              const fastPattern = /(?:^|[^a-z])(?:mini|haiku|fast|nano|lite|argon)(?:[^a-z]|$)/i;
-+
-+              // A pinned provider that is signed out, disabled, or off for this project never
-+              // reaches eligibleProviders, so name it rather than blaming every provider.
-+              const preferredProvider =
-+                input.preferredInstanceId === undefined
-+                  ? undefined
-+                  : providers.find((provider) => provider.instanceId === input.preferredInstanceId);
-+              const describePreferredProblem = (): string | null => {
-+                if (input.preferredInstanceId === undefined) return null;
-+                if (preferredProvider === undefined)
-+                  return "The enhancer provider saved in Settings -> Chat is no longer connected.";
-+                const name = preferredProvider.displayName?.trim() ?? preferredProvider.driver;
-+                if (
-+                  !eligibleProviders.some(
-+                    (provider) => provider.instanceId === preferredProvider.instanceId,
-+                  )
-+                )
-+                  return `${name} is not available right now (disabled, signed out, or turned off for this project).`;
-+                if (
-+                  input.preferredModel !== undefined &&
-+                  !preferredProvider.models.some((model) => model.slug === input.preferredModel)
-+                )
-+                  return `${name} no longer offers ${input.preferredModel}.`;
-+                return `${name} could not edit the prompt.`;
-+              };
-+              const preferredProblem = describePreferredProblem();
-+
-+              const orderedCandidates: Array<{
-+                readonly provider: (typeof eligibleProviders)[number];
-+                readonly model: (typeof eligibleProviders)[number]["models"][number];
-+                readonly isPreferred?: boolean;
-+              }> = [];
-+              const seen = new Set<string>();
-+              const pushCandidate = (
-+                provider: (typeof eligibleProviders)[number],
-+                model: (typeof eligibleProviders)[number]["models"][number] | undefined,
-+                isPreferred = false,
-+              ) => {
-+                if (
-+                  !model ||
-+                  (provider.driver !== "openDesign" && model.supportsTextGeneration === false)
-+                )
-+                  return;
-+                const key = `${provider.instanceId}:${model.slug}`;
-+                if (seen.has(key)) return;
-+                seen.add(key);
-+                orderedCandidates.push({ provider, model, isPreferred });
-+              };
-+
-+              const allowFallback = input.allowFallback !== false;
-+
-+              // Tier 0: Exact user-configured provider and/or model from Settings -> Chat
-+              if (input.preferredInstanceId || input.preferredModel) {
-+                const matchingProviders = input.preferredInstanceId
-+                  ? eligibleProviders.filter(
-+                      (provider) => provider.instanceId === input.preferredInstanceId,
-+                    )
-+                  : eligibleProviders;
-+                for (const provider of matchingProviders) {
-+                  if (input.preferredModel) {
-+                    const exact = provider.models.find(
-+                      (m) =>
-+                        m.slug === input.preferredModel &&
-+                        (provider.driver === "openDesign" || m.supportsTextGeneration !== false),
-+                    );
-+                    if (exact) {
-+                      pushCandidate(provider, exact, true);
-+                      continue;
-+                    }
-+                  }
-+                  if (input.preferredInstanceId) {
-+                    const fallbackOnProvider =
-+                      provider.models.find(
-+                        (m) =>
-+                          (flashPattern.test(m.slug) || fastPattern.test(m.slug)) &&
-+                          (provider.driver === "openDesign" || m.supportsTextGeneration !== false),
-+                      ) ??
-+                      provider.models.find(
-+                        (m) =>
-+                          m.isDefault &&
-+                          (provider.driver === "openDesign" || m.supportsTextGeneration !== false),
-+                      ) ??
-+                      provider.models.find(
-+                        (m) =>
-+                          provider.driver === "openDesign" || m.supportsTextGeneration !== false,
-+                      );
-+                    pushCandidate(provider, fallbackOnProvider, true);
-+                  }
-+                }
-+              }
-+
-+              if (allowFallback || orderedCandidates.length === 0) {
-+                // Tier 1: Antigravity Flash / Argon (fast native text generation)
-+                for (const provider of eligibleProviders) {
-+                  if (provider.driver !== "antigravity") continue;
-+                  const preferred =
-+                    provider.models.find(
-+                      (m) => flashPattern.test(m.slug) && m.supportsTextGeneration !== false,
-+                    ) ??
-+                    provider.models.find(
-+                      (m) => m.isDefault && m.supportsTextGeneration !== false,
-+                    ) ??
-+                    provider.models.find((m) => m.supportsTextGeneration !== false);
-+                  pushCandidate(provider, preferred);
-+                }
-+                // Tier 2: Fast / default model on OpenCode / Claude / Cursor / Muse / Codex
-+                for (const provider of eligibleProviders) {
-+                  if (
-+                    provider.driver === "antigravity" ||
-+                    provider.driver === "openDesign" ||
-+                    nonTextGenDrivers.has(provider.driver)
-+                  )
-+                    continue;
-+                  pushCandidate(
-+                    provider,
-+                    provider.models.find(
-+                      (m) => fastPattern.test(m.slug) && m.supportsTextGeneration !== false,
-+                    ) ??
-+                      provider.models.find(
-+                        (m) => m.isDefault && m.supportsTextGeneration !== false,
-+                      ) ??
-+                      provider.models.find((m) => m.supportsTextGeneration !== false),
-+                  );
-+                }
-+                // Tier 3: Additional fast/default fallback models on local providers
-+                for (const provider of eligibleProviders) {
-+                  if (provider.driver === "openDesign" || nonTextGenDrivers.has(provider.driver))
-+                    continue;
-+                  pushCandidate(
-+                    provider,
-+                    provider.models.find(
-+                      (m) => m.isDefault && m.supportsTextGeneration !== false,
-+                    ) ?? provider.models.find((m) => m.supportsTextGeneration !== false),
-+                  );
-+                }
-+                // Tier 4: Open Design as last resort (cleanly scoped & cancelable)
-+                for (const provider of eligibleProviders) {
-+                  if (provider.driver !== "openDesign") continue;
-+                  const preferred =
-+                    provider.models.find((m) => m.slug.startsWith("antigravity:")) ??
-+                    provider.models.find((m) => m.slug.startsWith("codex:")) ??
-+                    provider.models.find((m) => flashPattern.test(m.slug)) ??
-+                    provider.models.find((m) => m.isDefault) ??
-+                    provider.models[0];
-+                  pushCandidate(provider, preferred);
-+                }
-+              }
-+
-+              if (orderedCandidates.length === 0) {
-+                return yield* new TextGeneratorError({
-+                  detail: `${preferredProblem ?? "No connected provider is available to enhance prompts."} Configure a provider in Settings -> Chat -> Prompt Enhancer.`,
-+                });
-+              }
-+
-+              const fs = yield* FileSystem.FileSystem;
-+              const cwd = yield* fs
-+                .makeTempDirectoryScoped({ prefix: "t3-enhance-" })
-+                .pipe(
++          Effect.gen(function* () {
++            const fileSystem = yield* FileSystem.FileSystem;
++            const usageReserveGate = yield* UsageReserveGate.UsageReserveGate;
++            return yield* runEnhancePrompt(
++              {
++                stateDir: config.stateDir,
++                getSettings: serverSettings.getSettings.pipe(
 +                  Effect.mapError(
 +                    () =>
-+                      new TextGeneratorError({ detail: "Could not prepare the prompt editor." }),
++                      new TextGeneratorError({ detail: "Could not read project provider settings." }),
 +                  ),
-+                );
-+
-+              const enhanceInstruction = buildEnhancePromptInstruction({
-+                prompt: input.prompt,
-+                creativity: input.creativity,
-+                style: input.style,
-+                customInstructions: input.customInstructions,
-+                context: input.context,
-+              });
-+
-+              const failureSummaries: Array<string> = [];
-+              const candidatesToTry = allowFallback
-+                ? orderedCandidates.slice(0, 6)
-+                : orderedCandidates.slice(0, 1);
-+
-+              for (const [index, candidate] of candidatesToTry.entries()) {
-+                const instance = yield* providerInstances.getInstance(
-+                  candidate.provider.instanceId,
-+                );
-+                if (!instance) continue;
-+                const timeoutDuration =
-+                  candidate.isPreferred || index === 0 ? "25 seconds" : "18 seconds";
-+                const attempt = yield* instance.textGeneration
-+                  .generateTranscriptionPostProcessing({
-+                    cwd,
-+                    modelSelection: {
-+                      instanceId: instance.instanceId,
-+                      model: candidate.model.slug,
-+                    },
-+                    prompt: enhanceInstruction,
-+                  })
-+                  .pipe(
-+                    Effect.timeout(timeoutDuration),
-+                    Effect.mapError((error) =>
-+                      error._tag === "TimeoutError"
-+                        ? `${candidate.model.name} timed out after ${timeoutDuration}.`
-+                        : `${candidate.model.name}: ${error.detail}`,
++                ),
++                getProviders: providerRegistry.getProviders,
++                getProviderInstance: providerInstances.getInstance,
++                textGenerators,
++                usageReserveGate,
++                resolveProjectWorkspaceRoot: (projectId) =>
++                  projectService
++                    .getById(projectId)
++                    .pipe(
++                      Effect.map((proj) => Option.map(proj, (p) => p.workspaceRoot)),
++                      Effect.orElseSucceed(() => Option.none<string>()),
 +                    ),
-+                    Effect.result,
-+                  );
-+                if (attempt._tag === "Failure") {
-+                  failureSummaries.push(attempt.failure);
-+                  continue;
-+                }
-+                const text = attempt.success.transcription.trim();
-+                if (!text || text.length > 32000) {
-+                  failureSummaries.push(`${candidate.model.name} returned an empty draft.`);
-+                  continue;
-+                }
-+                return { text: TrimmedNonEmptyString.make(text), model: candidate.model.name };
-+              }
-+
-+              const detail =
-+                failureSummaries.length > 0
-+                  ? `${failureSummaries[0]}${failureSummaries.length > 1 ? ` (tried ${failureSummaries.length} models)` : ""} Change your enhancer model in Settings -> Chat.`
-+                  : `${preferredProblem === null ? "" : `${preferredProblem} `}No provider could enhance the prompt. Configure one in Settings -> Chat.`;
-+              return yield* new TextGeneratorError({ detail });
-+            }),
-+          ),
++                searchWorkspaceEntries: ({ cwd, query, limit }) =>
++                  workspaceEntries
++                    .search({ cwd, query, limit })
++                    .pipe(Effect.orElseSucceed(() => ({ entries: [] }))),
++                fileSystem,
++              },
++              input,
++            );
++          }),
 +        [WS_METHODS.serverCustomUpdate]: Effect.fn("server.customUpdate")(function* (input) {
 +          const homeDir = yield* HostProcess.HomeDirectory;
 +          return yield* Effect.tryPromise({
@@ -4005,7 +3757,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f07
          [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
          [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
          [WS_METHODS.serverReportClientActivity]: (input, metadata) =>
-@@ -3012,6 +3387,17 @@ export const layerWsRpc = (
+@@ -3012,6 +3139,17 @@ export const layerWsRpc = (
                  }),
              ),
            ),
@@ -4023,7 +3775,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f07
          [WS_METHODS.projectsReadFile]: (input) =>
            workspaceFileSystem.readFile(input).pipe(
              Effect.mapError(
-@@ -3067,6 +3453,17 @@ export const layerWsRpc = (
+@@ -3067,6 +3205,17 @@ export const layerWsRpc = (
          [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,
          [WS_METHODS.agentSessionsImport]: (input) =>
            agentSessionImporter.importRecentAgentThreads(input),
@@ -4041,7 +3793,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f07
          [WS_METHODS.assetsCreateUrl]:
            /* Request instrumentation already owns the span; keep this helper in that context. */
            Effect.fnUntraced(function* (input) {
-@@ -3611,6 +4008,7 @@ export const layer = Layer.unwrap(
+@@ -3611,6 +3760,7 @@ export const layer = Layer.unwrap(
      const serverBrowser = yield* ServerBrowser.ServerBrowser;
      const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
      const npmRelease = yield* NpmRelease.NpmRelease;
@@ -4049,7 +3801,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f07
      const pullRequests = yield* PullRequestService.PullRequestService;
      const issues = yield* IssueService.IssueService;
      const threadIssues = yield* ThreadIssueService.ThreadIssueService;
-@@ -3701,6 +4099,9 @@ export const layer = Layer.unwrap(
+@@ -3701,6 +3851,9 @@ export const layer = Layer.unwrap(
                Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
                Layer.provide(ProviderMaintenanceRunner.layer),
                Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
@@ -4059,7 +3811,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f07
                Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
                // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
                Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
-@@ -3771,4 +4172,12 @@ export const layer = Layer.unwrap(
+@@ -3771,4 +3924,12 @@ export const layer = Layer.unwrap(
        ),
      );
    }),

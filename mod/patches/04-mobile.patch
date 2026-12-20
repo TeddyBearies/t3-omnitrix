@@ -1,78 +1,112 @@
 diff --git a/apps/mobile/src/features/threads/ThreadComposer.tsx b/apps/mobile/src/features/threads/ThreadComposer.tsx
-index 50e67bcbedac81b135ec251b03741a76359ee7ac..c23eafb3bcaf5dea84c190087b2ba0c899758db4 100644
+index 50e67bcbedac81b135ec251b03741a76359ee7ac..293e164a8936c77b228e40f09a76cbe86db7c411 100644
 --- a/apps/mobile/src/features/threads/ThreadComposer.tsx
 +++ b/apps/mobile/src/features/threads/ThreadComposer.tsx
-@@ -1,3 +1,6 @@
-+import { useAtomCommand } from "../../state/use-atom-command";
-+import { serverEnvironment } from "../../state/server";
-+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+@@ -1,3 +1,12 @@
++import {
++  acceptMobilePromptEnhancement,
++  applyMobileConflictPromptEnhancement,
++  cancelMobilePromptEnhancement,
++  registerMobilePromptEnhancerViewer,
++  revertMobilePromptEnhancement,
++  startMobilePromptEnhancement,
++  useMobilePromptEnhancerEntry,
++} from "./promptEnhancerStore";
  import { Button } from "../../components/ui/Button";
  import * as Dialog from "../../components/ui/Dialog";
  import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
-@@ -297,6 +300,47 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
+@@ -297,6 +306,26 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
    const [previewVideo, setPreviewVideo] = useState<VideoPreviewSource | null>(null);
    const composerOwnerKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
    const composerDraftKey = props.draftKey ?? composerOwnerKey;
-+  const enhance = useAtomCommand(serverEnvironment.enhancePrompt, { reportFailure: false });
-+  const [enhancing, setEnhancing] = useState(false);
-+  const activeEnhancement = useRef<AbortController | null>(null);
-+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight prompt enhancement on unmount
-+  useEffect(() => {
-+    return () => {
-+      activeEnhancement.current?.abort();
-+      activeEnhancement.current = null;
-+    };
-+  }, []);
-+  async function enhanceDraft() {
-+    const original = getComposerDraftSnapshot(composerDraftKey).text;
-+    if (activeEnhancement.current || !original.trim()) return;
-+    const request = new AbortController();
-+    activeEnhancement.current = request;
-+    setEnhancing(true);
-+    try {
-+      const result = await enhance(
-+        {
-+          environmentId: props.environmentId,
-+          input: { prompt: original, projectId: props.selectedThread.projectId },
-+        },
-+        { signal: request.signal },
-+      );
-+      if (request.signal.aborted) return;
-+      if (result._tag !== "Success") throw squashAtomCommandFailure(result);
-+      if (getComposerDraftSnapshot(composerDraftKey).text === original)
-+        props.onChangeDraftMessage(result.value.text);
-+    } catch (error) {
-+      if (!request.signal.aborted)
-+        Dialog.alert(
-+          gt("Could not enhance prompt"),
-+          error instanceof Error ? error.message : gt("Check the Flash provider connection."),
-+        );
-+    } finally {
-+      if (activeEnhancement.current === request) {
-+        activeEnhancement.current = null;
-+        setEnhancing(false);
-+      }
++  const enhanceEntry = useMobilePromptEnhancerEntry(composerDraftKey);
++  const enhancing = enhanceEntry?.status === "running";
++  // Detaching only clears viewer visibility; in-flight enhancements keep running in the background
++  // and persist directly into the thread's composer draft store on completion.
++  useEffect(() => registerMobilePromptEnhancerViewer(composerDraftKey), [composerDraftKey]);
++  function enhanceDraft() {
++    if (enhancing) {
++      cancelMobilePromptEnhancement(composerDraftKey);
++      return;
 +    }
++    void startMobilePromptEnhancement({
++      environmentId: props.environmentId,
++      draftKey: composerDraftKey,
++      projectId: props.selectedThread.projectId,
++      threadTitle: props.selectedThread.title,
++      onErrorWhileViewing: (message) => {
++        Dialog.alert(gt("Could not enhance prompt"), message);
++      },
++    });
 +  }
    const readResetGeneration = useComposerDraftResetGeneration(composerDraftKey);
    const {
      text: draftMessage,
-@@ -1029,6 +1073,20 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
+@@ -579,6 +608,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
+       return;
+     }
+     if (sent.value === null) return;
++    acceptMobilePromptEnhancement(composerDraftKey);
+     // Arm after send so preference reads and native Activity startup do not delay tap-frame feedback.
+     armAgentAwarenessLiveActivityForLocalWork({
+       environmentId: props.environmentId,
+@@ -821,6 +851,41 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
+               </Text>
+             </View>
+           ) : null}
++          {enhanceEntry &&
++          (enhanceEntry.status === "review" || enhanceEntry.status === "conflict") ? (
++            <View className="mx-3 mb-1.5 flex-row items-center justify-between gap-2 rounded-xl border border-border/60 bg-muted/40 px-3 py-1.5">
++              <Text className="min-w-0 flex-1 text-xs text-muted-foreground" numberOfLines={1}>
++                {enhanceEntry.status === "conflict"
++                  ? gt("Draft changed while enhancing")
++                  : enhanceEntry.model
++                    ? gt("Enhanced with {model}", { model: enhanceEntry.model })
++                    : gt("Prompt enhanced")}
++              </Text>
++              <View className="flex-row items-center gap-1.5">
++                {enhanceEntry.status === "conflict" ? (
++                  <Button
++                    label={gt("Apply")}
++                    size="compact"
++                    tone="secondary"
++                    onPress={() => applyMobileConflictPromptEnhancement(composerDraftKey)}
++                  />
++                ) : (
++                  <Button
++                    label={gt("Revert")}
++                    size="compact"
++                    tone="text"
++                    onPress={() => revertMobilePromptEnhancement(composerDraftKey)}
++                  />
++                )}
++                <Button
++                  label={gt("Done")}
++                  size="compact"
++                  tone="text"
++                  onPress={() => acceptMobilePromptEnhancement(composerDraftKey)}
++                />
++              </View>
++            </View>
++          ) : null}
+           <View
+             onLayout={(event) => {
+               compactEditor.onRowLayout(event);
+@@ -1029,6 +1094,19 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                    {compactControl}
                    {modelControl}
                  </Animated.View>
-+                {draftMessage.trim().length > 0 && (
++                {(draftMessage.trim().length > 0 || enhancing) && (
 +                  <ComposerActionButton
-+                    accessibilityLabel={gt("Enhance prompt with Flash")}
-+                    icon={{ ios: "wand.and.stars", android: "bolt" }}
-+                    disabled={
-+                      enhancing ||
-+                      isSubmissionLocked ||
-+                      operateDenied ||
-+                      draftMessage.length > 32000 ||
-+                      collectComposerContextReferences(draftMessage).length > 0
++                    accessibilityLabel={
++                      enhancing ? gt("Stop enhancing prompt") : gt("Enhance prompt")
 +                    }
-+                    onPress={() => void enhanceDraft()}
++                    icon={enhancing ? "stop.fill" : { ios: "wand.and.stars", android: "bolt" }}
++                    disabled={
++                      !enhancing &&
++                      (isSubmissionLocked || operateDenied || draftMessage.length > 32000)
++                    }
++                    onPress={() => enhanceDraft()}
 +                  />
 +                )}
                  <ComposerDictationStartAction

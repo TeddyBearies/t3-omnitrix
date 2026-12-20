@@ -1016,10 +1016,10 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..e7a224bfe85e061249fd6465c9be7554
    );
  }
 diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
-index 603edc067dba8f61aa0ebcd98fef5328c754b474..a8d1569e8552dfdbc2b5ef67724d2e83d534a464 100644
+index 603edc067dba8f61aa0ebcd98fef5328c754b474..fbac5f867de4f5aebb3c7fadcb8050708cdb3221 100644
 --- a/apps/web/src/components/chat/ChatComposer.tsx
 +++ b/apps/web/src/components/chat/ChatComposer.tsx
-@@ -57,10 +57,15 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
+@@ -57,7 +57,11 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
  import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
  import { type FolderDropTarget, folderDropTarget, resolveDroppedFolderPath } from "./folderDrop";
  import { splitTransferredFiles } from "./workspaceFileDrop";
@@ -1032,19 +1032,7 @@ index 603edc067dba8f61aa0ebcd98fef5328c754b474..a8d1569e8552dfdbc2b5ef67724d2e83
  import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
  import {
    memo,
-+  type MouseEvent as ReactMouseEvent,
-   use,
-   useEffect,
-   useEffectEvent,
-@@ -70,6 +75,7 @@ import {
-   useRef,
-   useState,
- } from "react";
-+import { readLocalApi } from "../../localApi";
- import { msg, T, useGT, useMessages, Var } from "gt-react";
- import { flushSync } from "react-dom";
- import {
-@@ -114,6 +120,8 @@ import {
+@@ -114,6 +118,8 @@ import {
    useComposerThreadDraft,
  } from "../../composerDraftStore";
  import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
@@ -1053,7 +1041,7 @@ index 603edc067dba8f61aa0ebcd98fef5328c754b474..a8d1569e8552dfdbc2b5ef67724d2e83
  import { ComposerStashBadge } from "./ComposerStashBadge";
  import { ComposerStashMenu } from "./ComposerStashMenu";
  import { useComposerTriggerState } from "./useComposerTriggerState";
-@@ -146,6 +154,7 @@ import { useDictationShortcut } from "../../speech/useDictationShortcut";
+@@ -146,6 +152,7 @@ import { useDictationShortcut } from "../../speech/useDictationShortcut";
  import { useDictationSubmissionShortcut } from "../../speech/useDictationSubmissionShortcut";
  import { useEnvironmentSpeechInput } from "../../speech/useEnvironmentSpeechInput";
  import { ComposerSpeechButton, ComposerSpeechRecordingPill } from "./ComposerSpeechButton";
@@ -1061,38 +1049,18 @@ index 603edc067dba8f61aa0ebcd98fef5328c754b474..a8d1569e8552dfdbc2b5ef67724d2e83
  import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
  import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
  import {
-@@ -153,6 +162,7 @@ import {
-   type TerminalContextSelection,
- } from "../../lib/terminalContext";
- import {
-+  collectComposerContextReferences,
-   formatComposerContextReference,
-   threadContextRecord,
-   toKindScopedComposerContextId,
-@@ -178,6 +188,7 @@ import {
-   formatInlineContextReference,
-   insertInlineContextReference,
-   inlineContextReferenceReplacement,
-+  stripInlineContextReferences,
- } from "~/lib/composerContextReferences";
- import {
-   attachmentContextRecord,
-@@ -246,8 +257,13 @@ import { observeResize } from "~/lib/observeResize";
- const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
- import { toastManager } from "../ui/toast";
+@@ -248,6 +255,10 @@ import { toastManager } from "../ui/toast";
  import { m as resolveMessage } from "../../i18n/messages";
--import { BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
-+import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
-+import { useAtomCommand } from "../../state/use-atom-command";
-+import { serverEnvironment } from "../../state/server";
-+import { Wand2Icon, BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
+ import { BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
  import { useNavigate } from "@tanstack/react-router";
-+import { updateEnhancePromptSettings, useEnhancePromptSettings } from "../../enhancePromptSettings";
 +import { useOmnitrixConfig } from "../../omnitrixConfig";
++import { PromptEnhancerReviewBanner } from "./PromptEnhancerReviewBanner";
++import { PromptEnhancerTrigger } from "./PromptEnhancerTrigger";
++import { usePromptEnhancer } from "./usePromptEnhancer";
  import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
  import { assistantCitationNavigation } from "../../lib/assistantCitationNavigation";
  import { Button } from "../ui/button";
-@@ -303,7 +319,7 @@ function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
+@@ -303,7 +314,7 @@ function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
  export interface ChatComposerHandle {
    focusAtEnd: () => void;
    focusAt: (cursor: number) => void;
@@ -1101,278 +1069,55 @@ index 603edc067dba8f61aa0ebcd98fef5328c754b474..a8d1569e8552dfdbc2b5ef67724d2e83
    addDroppedFolders: (folders: File[]) => void;
    hasPendingAttachments: () => boolean;
    insertTextAtEnd: (
-@@ -1826,6 +1842,270 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -1826,6 +1837,39 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      return true;
    };
    const applyPromptReplacementStable = useStableCallback(applyPromptReplacement);
-+  const enhancePrompt = useAtomCommand(serverEnvironment.enhancePrompt, { reportFailure: false });
-+  const [enhancing, setEnhancing] = useState(false);
-+  const enhanceSettings = useEnhancePromptSettings();
 +  const omnitrixConfig = useOmnitrixConfig();
-+  const enhanceCreativity = enhanceSettings.creativity;
-+  const enhanceUseContext = enhanceSettings.includeContext;
-+  const updateEnhanceCreativity = (mode: "low" | "medium" | "high") => {
-+    updateEnhancePromptSettings({ creativity: mode });
-+  };
-+  const toggleEnhanceUseContext = () => {
-+    updateEnhancePromptSettings({ includeContext: !enhanceSettings.includeContext });
-+  };
-+  const enhancingRef = useRef(false);
-+  const enhanceRunIdRef = useRef(0);
-+  const cancelEnhance = () => {
-+    enhanceRunIdRef.current += 1;
-+    enhancingRef.current = false;
-+    setEnhancing(false);
-+  };
-+  const openEnhanceModeMenu = (event: ReactMouseEvent<HTMLButtonElement>) => {
-+    const api = readLocalApi();
-+    if (!api) return;
-+    event.preventDefault();
-+    event.stopPropagation();
-+    const position = { x: event.clientX, y: event.clientY };
-+    const mark = (mode: "low" | "medium" | "high") => (enhanceCreativity === mode ? "✓ " : "   ");
-+    const styleMark = (style: "default" | "concise" | "technical" | "design") =>
-+      enhanceSettings.style === style ? "✓ " : "   ";
-+    const contextMark = enhanceUseContext ? "✓ " : "   ";
-+    void (async () => {
-+      const clicked = await settlePromise(() =>
-+        api.contextMenu.show(
-+          [
-+            { id: "low", label: `${mark("low")}${gt("Low · Strict polish only")}` },
-+            { id: "medium", label: `${mark("medium")}${gt("Medium · Normal enhancement")}` },
-+            { id: "high", label: `${mark("high")}${gt("High · Creative freedom")}` },
-+            { id: "style-default", label: `${styleMark("default")}${gt("Style: Adaptive")}` },
-+            { id: "style-concise", label: `${styleMark("concise")}${gt("Style: Concise")}` },
-+            {
-+              id: "style-technical",
-+              label: `${styleMark("technical")}${gt("Style: Technical spec")}`,
-+            },
-+            { id: "style-design", label: `${styleMark("design")}${gt("Style: Design brief")}` },
-+            { id: "toggle-context", label: `${contextMark}${gt("Use chat context")}` },
-+            { id: "open-settings", label: gt("Prompt Enhancer settings…") },
-+          ],
-+          position,
-+          "mouse",
-+        ),
-+      );
-+      if (clicked._tag !== "Success") return;
-+      if (clicked.value === "low" || clicked.value === "medium" || clicked.value === "high") {
-+        updateEnhanceCreativity(clicked.value);
-+      } else if (clicked.value === "style-default") {
-+        updateEnhancePromptSettings({ style: "default" });
-+      } else if (clicked.value === "style-concise") {
-+        updateEnhancePromptSettings({ style: "concise" });
-+      } else if (clicked.value === "style-technical") {
-+        updateEnhancePromptSettings({ style: "technical" });
-+      } else if (clicked.value === "style-design") {
-+        updateEnhancePromptSettings({ style: "design" });
-+      } else if (clicked.value === "toggle-context") {
-+        toggleEnhanceUseContext();
-+      } else if (clicked.value === "open-settings") {
-+        void navigate({ to: "/settings/chat" });
-+      }
-+    })();
-+  };
-+  const enhanceDraft = async () => {
-+    if (enhancingRef.current) {
-+      cancelEnhance();
-+      return;
-+    }
-+    const original = promptRef.current;
-+    const target = composerDraftTargetKey;
-+    const plainPrompt = stripInlineContextReferences(original).trim();
-+    if (!plainPrompt || original.length > 32000) return;
-+    const inlineTokens = collectComposerContextReferences(original).map((ref) =>
-+      original.slice(ref.start, ref.end),
-+    );
-+    const runId = enhanceRunIdRef.current + 1;
-+    enhanceRunIdRef.current = runId;
-+    enhancingRef.current = true;
-+    setEnhancing(true);
-+
-+    const recentMessages: Array<{ readonly role: "user" | "assistant"; readonly text: string }> =
-+      [];
-+    if (enhanceUseContext) {
-+      for (const entry of promptHistoryEntries) {
-+        if (entry.kind === "message") {
-+          const role = entry.message.role;
-+          if (role !== "user" && role !== "assistant") continue;
-+          const cleaned = entry.message.text.trim();
-+          if (!cleaned) continue;
-+          recentMessages.push({
-+            role,
-+            text: cleaned.length > 1800 ? `${cleaned.slice(0, 1799)}…` : cleaned,
-+          });
-+        } else if (entry.kind === "proposed-plan") {
-+          const planText = entry.proposedPlan.planMarkdown.trim();
-+          if (!planText) continue;
-+          recentMessages.push({
-+            role: "assistant",
-+            text: planText.length > 1200 ? `${planText.slice(0, 1199)}…` : planText,
-+          });
-+        }
-+      }
-+    }
-+    const recentSlice = recentMessages.slice(-8);
-+    const activeOptions = enhanceUseContext
-+      ? (selectedModelOptionsForDispatch ?? [])
-+          .filter(
-+            (opt) =>
-+              opt.value !== undefined &&
-+              opt.value !== null &&
-+              opt.value !== "" &&
-+              opt.value !== "default" &&
-+              opt.value !== false,
-+          )
-+          .map((opt) => `${opt.id}: ${String(opt.value)}`)
-+          .slice(0, 8)
-+      : [];
-+    const attachedFiles = enhanceUseContext
-+      ? [
-+          ...composerFilesRef.current.map((f) => f.name),
-+          ...composerImagesRef.current.map((img) => img.name),
-+          ...inlineTokens,
-+        ]
-+          .filter(Boolean)
-+          .slice(0, 12)
-+      : [];
-+    const hasChatContext =
-+      enhanceUseContext &&
-+      (recentSlice.length > 0 ||
-+        activeOptions.length > 0 ||
-+        attachedFiles.length > 0 ||
-+        Boolean(projectName) ||
-+        Boolean(activeThread?.title));
-+
-+    try {
-+      const result = await enhancePrompt({
-+        environmentId,
-+        input: {
-+          prompt: plainPrompt,
-+          creativity: enhanceCreativity,
-+          style: enhanceSettings.style,
-+          allowFallback: enhanceSettings.allowFallback,
-+          ...(enhanceSettings.customInstructions.trim()
-+            ? { customInstructions: enhanceSettings.customInstructions.trim() }
-+            : {}),
-+          ...(enhanceSettings.preferredInstanceId
-+            ? {
-+                preferredInstanceId: ProviderInstanceId.make(enhanceSettings.preferredInstanceId),
-+              }
-+            : {}),
-+          ...(enhanceSettings.preferredModel
-+            ? { preferredModel: enhanceSettings.preferredModel }
-+            : {}),
-+          ...(activeProjectId ? { projectId: activeProjectId } : {}),
-+          ...(hasChatContext
-+            ? {
-+                context: {
-+                  ...(activeThread?.title ? { threadTitle: activeThread.title } : {}),
-+                  ...(projectName ? { projectName } : {}),
-+                  ...(selectedProvider ? { provider: selectedProvider } : {}),
-+                  ...(activeOptions.length > 0 ? { activeOptions } : {}),
-+                  ...(attachedFiles.length > 0 ? { attachedFiles } : {}),
-+                  ...(recentSlice.length > 0 ? { recentMessages: recentSlice } : {}),
-+                },
-+              }
-+            : {}),
-+        },
-+      });
-+      if (
-+        enhanceRunIdRef.current !== runId ||
-+        !composerMountedRef.current ||
-+        composerDraftTargetKeyRef.current !== target
-+      )
-+        return;
-+      if (result._tag !== "Success") throw squashAtomCommandFailure(result);
-+      const enhancedText =
-+        inlineTokens.length > 0
-+          ? `${result.value.text} ${inlineTokens.join(" ")}`
-+          : result.value.text;
-+      if (promptRef.current === original) {
-+        applyPromptReplacementStable(0, original.length, enhancedText, {
-+          expectedText: original,
-+        });
-+        const modeLabel =
-+          enhanceCreativity === "low"
-+            ? gt("Low")
-+            : enhanceCreativity === "high"
-+              ? gt("High")
-+              : gt("Medium");
-+        toastManager.add({
-+          type: "success",
-+          title: gt("Prompt enhanced"),
-+          description:
-+            recentSlice.length > 0
-+              ? gt("Refined with {model} ({mode} · chat context)", {
-+                  model: result.value.model,
-+                  mode: modeLabel,
-+                })
-+              : gt("Refined with {model} ({mode})", {
-+                  model: result.value.model,
-+                  mode: modeLabel,
-+                }),
-+          actionProps: {
-+            children: gt("Undo"),
-+            onClick: () => {
-+              if (promptRef.current === enhancedText) {
-+                applyPromptReplacementStable(0, enhancedText.length, original, {
-+                  expectedText: enhancedText,
-+                });
-+              }
-+            },
-+          },
-+        });
-+      }
-+    } catch (error) {
-+      if (
-+        enhanceRunIdRef.current === runId &&
-+        composerMountedRef.current &&
-+        composerDraftTargetKeyRef.current === target
-+      )
-+        toastManager.add({
-+          type: "error",
-+          title: gt("Could not enhance prompt"),
-+          description:
-+            errorDisplayMessage(error, m) ??
-+            thrownErrorMessage(error, m) ??
-+            gt("Check your connected provider."),
-+          actionProps: {
-+            children: gt("Settings"),
-+            onClick: () => {
-+              void navigate({ to: "/settings/chat" });
-+            },
-+          },
-+        });
-+    } finally {
-+      if (enhanceRunIdRef.current === runId) {
-+        enhancingRef.current = false;
-+        if (composerMountedRef.current) setEnhancing(false);
-+      }
-+    }
-+  };
-+  const enhanceDraftStable = useStableCallback(enhanceDraft);
-+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- binds the Cmd/Ctrl+Shift+E window keydown listener while the composer is mounted
-+  useEffect(() => {
-+    const onKeyDown = (event: KeyboardEvent) => {
-+      if (
-+        (event.metaKey || event.ctrlKey) &&
-+        event.shiftKey &&
-+        !event.altKey &&
-+        event.key.toLowerCase() === "e"
-+      ) {
-+        if (!canOperateThread && !enhancingRef.current) return;
-+        event.preventDefault();
-+        void enhanceDraftStable();
-+      }
-+    };
-+    window.addEventListener("keydown", onKeyDown);
-+    return () => window.removeEventListener("keydown", onKeyDown);
-+  }, [canOperateThread, enhanceDraftStable]);
++  const openEnhanceSettings = useStableCallback(() => {
++    void navigate({ to: "/settings/chat", hash: "prompt-enhancer" });
++  });
++  const promptEnhancer = usePromptEnhancer({
++    enabled: omnitrixConfig.modules.promptEnhancer.enabled,
++    backgroundThread,
++    environmentId,
++    composerDraftTarget,
++    composerDraftTargetKey,
++    canOperateThread,
++    activeProjectId,
++    projectName: projectName ?? null,
++    threadTitle: activeThread?.title,
++    selectedProvider,
++    selectedModel,
++    runtimeMode,
++    selectedModelOptionsForDispatch,
++    availableSkills: selectedProviderSkills,
++    promptHistoryEntries,
++    promptRef,
++    composerEditorRef,
++    composerFilesRef,
++    composerImagesRef,
++    composerTerminalContexts,
++    composerReviewComments,
++    composerPreviewAnnotations,
++    replyToExcerpt: composerDraft?.replyTo?.citation.text,
++    applyPromptReplacement: applyPromptReplacementStable,
++    getShortcutContext: (target) => getShortcutContext(target ?? null),
++    keybindings,
++    onOpenSettings: openEnhanceSettings,
++  });
  
    const readComposerSnapshot = (): {
      value: string;
-@@ -3105,10 +3385,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2247,6 +2291,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+     });
+     setComposerSubmissionError(submission.validationMessage);
+     if (!submission.didDispatch) return false;
++    promptEnhancer.accept();
+     onTypingGuardSend();
+     if (shouldBlurMobileComposerOnSubmit()) {
+       blurMobileComposerAfterSend();
+@@ -3105,10 +3150,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
        focusAt: (cursor: number) => {
          composerEditorRef.current?.focusAt(cursor);
        },
@@ -1393,7 +1138,31 @@ index 603edc067dba8f61aa0ebcd98fef5328c754b474..a8d1569e8552dfdbc2b5ef67724d2e83
        },
        addDroppedFolders: addComposerFoldersStable,
        hasPendingAttachments: () =>
-@@ -3688,6 +3974,51 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -3479,6 +3530,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+       <ComposerBanner.Dock>
+         <ComposerBanner.Column>
+           <ComposerBannerStack items={shelfItems} />
++          {omnitrixConfig.modules.promptEnhancer.enabled &&
++          !isComposerApprovalState &&
++          !pendingUserInputs.length ? (
++            <PromptEnhancerReviewBanner
++              entry={promptEnhancer.entry}
++              onCancel={promptEnhancer.cancel}
++              onAccept={promptEnhancer.accept}
++              onRevert={promptEnhancer.revert}
++              onStepHistory={promptEnhancer.stepHistory}
++              onRefine={(refinement) => void promptEnhancer.enhanceDraft({ refinement })}
++              onApplyClarification={(item) => void promptEnhancer.applyClarification(item)}
++              onApplyConflict={promptEnhancer.applyConflict}
++              onDismissConflict={promptEnhancer.dismissConflict}
++              onRetry={() => void promptEnhancer.enhanceDraft()}
++              onOpenSettings={openEnhanceSettings}
++            />
++          ) : null}
+           {showComposerTopDrawer ? (
+             <ComposerBanner.Attachment>
+               <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">
+@@ -3688,6 +3756,51 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                      onPreviewFileIdChange={setPreviewFileId}
                    />
                  ) : null}
@@ -1445,7 +1214,7 @@ index 603edc067dba8f61aa0ebcd98fef5328c754b474..a8d1569e8552dfdbc2b5ef67724d2e83
                  <ComposerContextActionsContext value={composerContextActions}>
                    <ComposerPromptEditor
                      draftKey={composerDraftTargetKey}
-@@ -3812,6 +4143,86 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -3812,6 +3925,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                      "hidden sm:flex",
                  )}
                >
@@ -1453,81 +1222,15 @@ index 603edc067dba8f61aa0ebcd98fef5328c754b474..a8d1569e8552dfdbc2b5ef67724d2e83
 +                  !dictationTakesFooter &&
 +                  !isComposerApprovalState &&
 +                  !pendingUserInputs.length && (
-+                    <Tooltip>
-+                      <TooltipTrigger
-+                        render={
-+                          <button
-+                            type="button"
-+                            aria-label={
-+                              enhancing
-+                                ? gt("Stop enhancing prompt")
-+                                : gt("Enhance prompt with Flash")
-+                            }
-+                            aria-busy={enhancing}
-+                            aria-disabled={
-+                              !enhancing &&
-+                              (!canOperateThread ||
-+                                !stripInlineContextReferences(prompt).trim() ||
-+                                prompt.length > 32000)
-+                            }
-+                            onClick={() => {
-+                              if (
-+                                !enhancing &&
-+                                (!canOperateThread ||
-+                                  !stripInlineContextReferences(prompt).trim() ||
-+                                  prompt.length > 32000)
-+                              )
-+                                return;
-+                              void enhanceDraft();
-+                            }}
-+                            onContextMenu={openEnhanceModeMenu}
-+                            className={cn(
-+                              "me-1 inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-all hover:bg-muted hover:text-foreground",
-+                              !enhancing &&
-+                                (!canOperateThread ||
-+                                  !stripInlineContextReferences(prompt).trim() ||
-+                                  prompt.length > 32000) &&
-+                                "opacity-40",
-+                              !enhancing &&
-+                                enhanceCreativity === "high" &&
-+                                "text-primary/80 hover:text-primary",
-+                              enhancing &&
-+                                "bg-primary/12 text-primary ring-1 ring-primary/35 hover:bg-destructive/15 hover:text-destructive hover:ring-destructive/40",
-+                            )}
-+                          />
-+                        }
-+                      >
-+                        {enhancing ? (
-+                          <span className="relative flex size-4 items-center justify-center">
-+                            <span className="absolute inset-0 rounded-full bg-current opacity-20 motion-safe:animate-ping" />
-+                            <span className="size-2 rounded-xs bg-current" />
-+                          </span>
-+                        ) : (
-+                          <Wand2Icon className="size-4" />
-+                        )}
-+                      </TooltipTrigger>
-+                      <TooltipPopup side="top">
-+                        {enhancing
-+                          ? gt("Enhancing prompt… Click or press ⌘⇧E to stop")
-+                          : !stripInlineContextReferences(prompt).trim()
-+                            ? gt("Type a prompt to enhance ({mode}) · Right-click for mode", {
-+                                mode:
-+                                  enhanceCreativity === "low"
-+                                    ? gt("Low")
-+                                    : enhanceCreativity === "high"
-+                                      ? gt("High")
-+                                      : gt("Medium"),
-+                              })
-+                            : gt("Enhance prompt ({mode}) · ⌘⇧E · Right-click for mode", {
-+                                mode:
-+                                  enhanceCreativity === "low"
-+                                    ? gt("Low")
-+                                    : enhanceCreativity === "high"
-+                                      ? gt("High")
-+                                      : gt("Medium"),
-+                              })}
-+                      </TooltipPopup>
-+                    </Tooltip>
++                    <PromptEnhancerTrigger
++                      entry={promptEnhancer.entry}
++                      enhancing={promptEnhancer.enhancing}
++                      canEnhance={promptEnhancer.canEnhance}
++                      keybindings={keybindings}
++                      shortcutContext={getShortcutContext(null)}
++                      onEnhance={(override) => void promptEnhancer.enhanceDraft(override)}
++                      onOpenSettings={openEnhanceSettings}
++                    />
 +                  )}
                  {composerAttachButton && !dictationTakesFooter ? (
                    <div className="me-2">{composerAttachButton}</div>
@@ -5627,6 +5330,18 @@ index cd2edf604458a00e6efddf89f944c272df5205bb..2259e01e686cb0e86d90483f79a2bc90
      if (isAcpRegistry && !isLocalAcp) {
        setCreatedInstanceId(brandedId);
        setIsSaving(false);
+diff --git a/apps/web/src/components/settings/KeybindingsSettings.logic.ts b/apps/web/src/components/settings/KeybindingsSettings.logic.ts
+index e90f58d7566beb358a6befbfe08984f91067fb4d..c54400fc453e3b3fcd11dea38345ab9339ee5eab 100644
+--- a/apps/web/src/components/settings/KeybindingsSettings.logic.ts
++++ b/apps/web/src/components/settings/KeybindingsSettings.logic.ts
+@@ -442,6 +442,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
+   "appearance.cycle": msg("Appearance: Cycle"),
+   "themeEditor.toggle": msg("Theme Editor: Toggle"),
+   "composer.stash": msg("Composer: Stash"),
++  "composer.enhance": msg("Composer: Enhance Prompt"),
+   "composer.host": msg("Composer: Host"),
+   "composer.cycleHost": msg("Composer: Cycle Host"),
+   "composer.effort": msg("Composer: Effort"),
 diff --git a/apps/web/src/components/settings/ProjectIconPickerDialog.tsx b/apps/web/src/components/settings/ProjectIconPickerDialog.tsx
 index 44942c2ce0c47d843f2c27fdb8bdc2033d5622e7..f41365e488c4cdfb4c2d19bab1f53b8a26f67577 100644
 --- a/apps/web/src/components/settings/ProjectIconPickerDialog.tsx

@@ -5,6 +5,8 @@ import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/threa
 import {
   CommandId,
   MessageId,
+  ProjectId,
+  ProviderInstanceId,
   type DesktopOmnitrixAction,
   type DesktopOmnitrixActiveThread,
   type DesktopOmnitrixFavoriteModel,
@@ -39,6 +41,13 @@ import {
   setOmnitrixConfigSnapshot,
   useOmnitrixConfig,
 } from "../../omnitrixConfig";
+import {
+  readEnhancePromptSettings,
+  registerEnhancePromptServerSync,
+  resolveEffectiveEnhanceConfig,
+} from "../../enhancePromptSettings";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   useProjects,
   useServerConfigs,
@@ -219,6 +228,40 @@ export function OmnitrixDesktopBridge() {
       active = false;
     };
   }, [localEnvironmentId, getOmnitrix, updateOmnitrix]);
+
+  // Persist Prompt Enhancer preference changes (provider, model, presets, context toggles) to the server config.
+  useEffect(() => {
+    if (!localEnvironmentId) {
+      registerEnhancePromptServerSync(null);
+      return;
+    }
+    registerEnhancePromptServerSync((nextPrefs) => {
+      void updateOmnitrix({
+        environmentId: localEnvironmentId,
+        input: {
+          patch: {
+            promptEnhancer: {
+              ...nextPrefs,
+              presets: nextPrefs.presets.map((p) => ({
+                id: p.id,
+                name: p.name,
+                creativity: p.creativity,
+                style: p.style,
+                instructions: p.instructions,
+              })),
+            },
+          },
+        },
+      }).then((saved) => {
+        if (saved._tag === "Success") {
+          setOmnitrixConfigSnapshot(saved.value.config);
+        }
+      });
+    });
+    return () => {
+      registerEnhancePromptServerSync(null);
+    };
+  }, [localEnvironmentId, updateOmnitrix]);
 
   // Sync overlay configuration directly to Electron's native Notch, System Dial & Quick-Chat manager.
   useEffect(() => {
@@ -881,6 +924,61 @@ export function OmnitrixDesktopBridge() {
           environmentId: action.environmentId as EnvironmentId,
           threadId: action.threadId as ThreadId,
         });
+        return;
+      }
+      if (action.type === "enhance-prompt" && action.requestId) {
+        const requestId = action.requestId;
+        void (async () => {
+          try {
+            const prefs = readEnhancePromptSettings();
+            const effective = resolveEffectiveEnhanceConfig(prefs);
+            const result = await runAtomCommand(
+              appAtomRegistry,
+              serverEnvironment.enhancePrompt,
+              {
+                environmentId: action.environmentId as EnvironmentId,
+                input: {
+                  prompt: action.prompt,
+                  creativity: effective.creativity,
+                  style: effective.style,
+                  allowFallback: prefs.allowFallback,
+                  includeWorkspaceContext: prefs.includeWorkspaceContext,
+                  includeClarifications: false,
+                  ...(effective.customInstructions
+                    ? { customInstructions: effective.customInstructions }
+                    : {}),
+                  ...(prefs.preferredInstanceId
+                    ? { preferredInstanceId: ProviderInstanceId.make(prefs.preferredInstanceId) }
+                    : {}),
+                  ...(prefs.preferredModel ? { preferredModel: prefs.preferredModel } : {}),
+                  ...(action.projectId ? { projectId: ProjectId.make(action.projectId) } : {}),
+                  ...(action.threadTitle
+                    ? { context: { threadTitle: action.threadTitle } }
+                    : {}),
+                },
+              },
+              { reportFailure: false },
+            );
+            if (result._tag !== "Success") {
+              const err = squashAtomCommandFailure(result);
+              bridge.completePromptEnhance?.(requestId, {
+                ok: false,
+                error: err instanceof Error ? err.message : "Could not enhance prompt.",
+              });
+              return;
+            }
+            bridge.completePromptEnhance?.(requestId, {
+              ok: true,
+              text: result.value.text,
+              model: result.value.model,
+            });
+          } catch (error) {
+            bridge.completePromptEnhance?.(requestId, {
+              ok: false,
+              error: error instanceof Error ? error.message : "Could not enhance prompt.",
+            });
+          }
+        })();
         return;
       }
       if (action.type === "approve-request") {

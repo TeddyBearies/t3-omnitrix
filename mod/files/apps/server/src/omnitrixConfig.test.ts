@@ -68,4 +68,42 @@ describe("omnitrixConfig (server)", () => {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  it("persists promptEnhancer preferences and custom presets atomically", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "t3-omni-srv-pe-"));
+    try {
+      const updated = updateOmnitrixServerConfig(
+        {
+          promptEnhancer: {
+            preferredInstanceId: "openrouter",
+            preferredModel: "openai/gpt-4o-mini",
+            creativity: "high",
+            style: "technical",
+            activePresetId: "custom:api",
+            presets: [
+              {
+                id: "custom:api",
+                name: "API Spec",
+                creativity: "medium",
+                style: "technical",
+                instructions: "Include error codes.",
+              },
+            ],
+            includeSnippets: true,
+            includeWorkspaceContext: true,
+            includeClarifications: false,
+          },
+        },
+        tmp,
+      );
+      expect(updated.promptEnhancer?.preferredInstanceId).toBe("openrouter");
+      expect(updated.promptEnhancer?.presets).toHaveLength(1);
+      expect(updated.promptEnhancer?.includeClarifications).toBe(false);
+
+      const reloaded = readOmnitrixServerConfig(tmp);
+      expect(reloaded.promptEnhancer).toEqual(updated.promptEnhancer);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });
