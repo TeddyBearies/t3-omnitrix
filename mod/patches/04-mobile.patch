@@ -1,0 +1,423 @@
+diff --git a/apps/mobile/src/features/threads/ThreadComposer.tsx b/apps/mobile/src/features/threads/ThreadComposer.tsx
+index 50e67bcbedac81b135ec251b03741a76359ee7ac..c23eafb3bcaf5dea84c190087b2ba0c899758db4 100644
+--- a/apps/mobile/src/features/threads/ThreadComposer.tsx
++++ b/apps/mobile/src/features/threads/ThreadComposer.tsx
+@@ -1,3 +1,6 @@
++import { useAtomCommand } from "../../state/use-atom-command";
++import { serverEnvironment } from "../../state/server";
++import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+ import { Button } from "../../components/ui/Button";
+ import * as Dialog from "../../components/ui/Dialog";
+ import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
+@@ -297,6 +300,47 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
+   const [previewVideo, setPreviewVideo] = useState<VideoPreviewSource | null>(null);
+   const composerOwnerKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
+   const composerDraftKey = props.draftKey ?? composerOwnerKey;
++  const enhance = useAtomCommand(serverEnvironment.enhancePrompt, { reportFailure: false });
++  const [enhancing, setEnhancing] = useState(false);
++  const activeEnhancement = useRef<AbortController | null>(null);
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight prompt enhancement on unmount
++  useEffect(() => {
++    return () => {
++      activeEnhancement.current?.abort();
++      activeEnhancement.current = null;
++    };
++  }, []);
++  async function enhanceDraft() {
++    const original = getComposerDraftSnapshot(composerDraftKey).text;
++    if (activeEnhancement.current || !original.trim()) return;
++    const request = new AbortController();
++    activeEnhancement.current = request;
++    setEnhancing(true);
++    try {
++      const result = await enhance(
++        {
++          environmentId: props.environmentId,
++          input: { prompt: original, projectId: props.selectedThread.projectId },
++        },
++        { signal: request.signal },
++      );
++      if (request.signal.aborted) return;
++      if (result._tag !== "Success") throw squashAtomCommandFailure(result);
++      if (getComposerDraftSnapshot(composerDraftKey).text === original)
++        props.onChangeDraftMessage(result.value.text);
++    } catch (error) {
++      if (!request.signal.aborted)
++        Dialog.alert(
++          gt("Could not enhance prompt"),
++          error instanceof Error ? error.message : gt("Check the Flash provider connection."),
++        );
++    } finally {
++      if (activeEnhancement.current === request) {
++        activeEnhancement.current = null;
++        setEnhancing(false);
++      }
++    }
++  }
+   const readResetGeneration = useComposerDraftResetGeneration(composerDraftKey);
+   const {
+     text: draftMessage,
+@@ -1029,6 +1073,20 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
+                   {compactControl}
+                   {modelControl}
+                 </Animated.View>
++                {draftMessage.trim().length > 0 && (
++                  <ComposerActionButton
++                    accessibilityLabel={gt("Enhance prompt with Flash")}
++                    icon={{ ios: "wand.and.stars", android: "bolt" }}
++                    disabled={
++                      enhancing ||
++                      isSubmissionLocked ||
++                      operateDenied ||
++                      draftMessage.length > 32000 ||
++                      collectComposerContextReferences(draftMessage).length > 0
++                    }
++                    onPress={() => void enhanceDraft()}
++                  />
++                )}
+                 <ComposerDictationStartAction
+                   size={usesLargeControls ? "large" : "regular"}
+                   state={voiceInput.state}
+diff --git a/apps/mobile/src/features/threads/ThreadDetailScreen.tsx b/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
+index 7df9f595d855340f8d769f7e83937fd06ff398b1..028e457af36c77289f39c1df3ef49b9e41bf551b 100644
+--- a/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
++++ b/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
+@@ -16,6 +16,7 @@ import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entitie
+ import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
+ import { useChildThreadInputs, useThreadReportedModelSelection } from "../../state/entities";
+ import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
++import { openSettings } from "../settings/settings-navigation";
+ import { useFocusEffect, useNavigation } from "@react-navigation/native";
+ import {
+   effectiveSnoozed,
+@@ -1719,6 +1720,7 @@ function ThreadDetailBody(
+                       key={props.selectedThread.latestRun?.runId}
+                       thread={props.selectedThread}
+                       environmentId={props.environmentId}
++                      onManageReserve={() => openSettings(navigation, "SettingsUsage")}
+                     />
+                     <ChildThreadApprovals
+                       threadRef={props.selectedThreadDetailRef}
+diff --git a/apps/mobile/src/features/threads/UsageLimitRecoveryCard.tsx b/apps/mobile/src/features/threads/UsageLimitRecoveryCard.tsx
+index 2231ba5ee70f6ea33a0802f12faec5c09de703ce..bd7dd1afa8cdde23ed0e8dd444043b3c143a62fb 100644
+--- a/apps/mobile/src/features/threads/UsageLimitRecoveryCard.tsx
++++ b/apps/mobile/src/features/threads/UsageLimitRecoveryCard.tsx
+@@ -3,7 +3,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+ import { AsyncResult } from "effect/reactivity";
+ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+ import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
+-import type { EnvironmentId } from "@t3tools/contracts";
++import { USER_USAGE_RESERVE_CODE, type EnvironmentId } from "@t3tools/contracts";
+ import {
+   CHATGPT_USAGE_LIMIT_CODE,
+   CHATGPT_USAGE_URL,
+@@ -24,9 +24,11 @@ import { useAtomCommand } from "../../state/use-atom-command";
+ export function UsageLimitRecoveryCard({
+   thread,
+   environmentId,
++  onManageReserve,
+ }: {
+   thread: EnvironmentThreadShell;
+   environmentId: EnvironmentId;
++  onManageReserve?: () => void;
+ }) {
+   const gt = useGT();
+   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata);
+@@ -56,6 +58,7 @@ export function UsageLimitRecoveryCard({
+   // OpenAI's partner guidelines specify the ChatGPT notice and its action.
+   const workspaceLimit = code === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
+   const chatGptLimit = workspaceLimit || code === CHATGPT_USAGE_LIMIT_CODE;
++  const usageReserve = code === USER_USAGE_RESERVE_CODE;
+   if (
+     thread.runtime?.status !== "failed" ||
+     // Older servers report ChatGPT sharing limits as provider errors.
+@@ -160,25 +163,36 @@ export function UsageLimitRecoveryCard({
+             chatGptLimit ? "text-sm text-foreground-muted" : "text-sm text-warning-foreground"
+           }
+         >
+-          {workspaceLimit
+-            ? copied
+-              ? gt("Request copied. Send it to your workspace admin.")
+-              : gt(
+-                  "You've reached your workspace's limit for using your ChatGPT plan in other apps. Copy a request to ask your workspace admin for increased usage limits.",
+-                )
+-            : chatGptLimit
+-              ? (resetText ?? gt("Review your usage settings in ChatGPT."))
+-              : resetDate !== null
+-                ? resumes
+-                  ? gt("Usage limit reached. Resumes {date}.", { date: resetDate })
+-                  : gt("Usage limit reached. Resets {date}.", { date: resetDate })
++          {usageReserve
++            ? gt(
++                "Usage reserve held this turn. Check your reserve and the latest quota reading, then retry.",
++              )
++            : workspaceLimit
++              ? copied
++                ? gt("Request copied. Send it to your workspace admin.")
+                 : gt(
+-                    "Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.",
+-                  )}
++                    "You've reached your workspace's limit for using your ChatGPT plan in other apps. Copy a request to ask your workspace admin for increased usage limits.",
++                  )
++              : chatGptLimit
++                ? (resetText ?? gt("Review your usage settings in ChatGPT."))
++                : resetDate !== null
++                  ? resumes
++                    ? gt("Usage limit reached. Resumes {date}.", { date: resetDate })
++                    : gt("Usage limit reached. Resets {date}.", { date: resetDate })
++                  : gt(
++                      "Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.",
++                    )}
+         </Text>
+-        {chatGptLimit || canSchedule ? (
++        {chatGptLimit || canSchedule || (usageReserve && onManageReserve) ? (
+           // The margins cancel the 44pt touch height so the links sit 8pt under the text.
+           <View className="-mb-3 -mt-2 flex-row flex-wrap gap-x-4">
++            {usageReserve && onManageReserve ? (
++              <RecoveryAction
++                label={gt("Manage usage limits")}
++                disabled={false}
++                onPress={onManageReserve}
++              />
++            ) : null}
+             {chatGptLimit ? (
+               <RecoveryAction
+                 label={action.label}
+diff --git a/apps/mobile/src/features/usage/UsageLimitsPooled.tsx b/apps/mobile/src/features/usage/UsageLimitsPooled.tsx
+index 41f350a11cb612c5dde3452ac0b1d3618d97fb95..b198a1c813f25c9c2a9b3a8bf4e6054c5924aaef 100644
+--- a/apps/mobile/src/features/usage/UsageLimitsPooled.tsx
++++ b/apps/mobile/src/features/usage/UsageLimitsPooled.tsx
+@@ -32,6 +32,7 @@ import { SettingsScreen } from "../settings/components/SettingsScreen";
+ import { environmentPresentations } from "../../state/presentation";
+ import { refillLabel, ResetCredits, resetLabels } from "./UsageLimitsSection";
+ import { usageProviderKind, useProviderColors } from "./usageProviders";
++import { AccountUsageReserves, MobileUsageReserves } from "./UsageReserveControls";
+ 
+ const PACE_LABEL = {
+   ahead: msg("Ahead of pace"),
+@@ -488,6 +489,7 @@ export function UsageLimitsSection({
+   const gt = useGT();
+   return (
+     <View className="gap-6">
++      <MobileUsageReserves now={now} />
+       {pools.length === 0 &&
+       notices.length === 0 &&
+       failedLabels.length === 0 &&
+@@ -707,6 +709,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
+                 <Text className="text-sm text-foreground-muted">{account.sourceLabel}</Text>
+               )}
+             </View>
++            <AccountUsageReserves account={account} window={window} now={now} />
+             {account.redeem && account.limits.resetCredits ? (
+               <View className="gap-3 rounded-[24px] border-continuous bg-grouped-card p-4">
+                 <Text className="text-sm font-t3-medium text-foreground">
+diff --git a/apps/mobile/src/i18n/translations/de.json b/apps/mobile/src/i18n/translations/de.json
+index 76f4b5e7fcf4eff20879d3af880b9a56ec9296b1..cd1fe77de9d7c9eed23c14df56a52b0c33abfe4b 100644
+--- a/apps/mobile/src/i18n/translations/de.json
++++ b/apps/mobile/src/i18n/translations/de.json
+@@ -4381,6 +4381,8 @@
+   "a2698956314aba13": "Unterbrechen, was der Agent gerade tut",
+   "edaec78745ee0de4": "Die Runde mit dieser Nachricht neu beginnen",
+   "069e8b1c3ad7b75e": "Wähle, wie diese Nachricht gesendet wird",
++  "a7b64a12ce1d08d4": "Could not enhance prompt",
++  "386d3579f9d79019": "Check the Flash provider connection.",
+   "548123cb74c4abcf": "Nutzungslimits nicht verfügbar",
+   "b0eadfef07c14ecb": "Dieser Anbieter meldet derzeit keine Limits.",
+   "da39f97188187260": "Eingefügter Text wird angehängt",
+@@ -4391,6 +4393,7 @@
+   "e8a736bcf9d2b2b8": "Modell nicht verfügbar. Modelleinstellungen öffnen.",
+   "f70c49e9f30807a3": "Der eingefügte Text ist zu groß für diese Nachricht",
+   "a70abf17e99c2d6d": "Entferne etwas Text oder einen Anhang und füge dann erneut ein.",
++  "9ecd03c2c2b73452": "Enhance prompt with Flash",
+   "94f312446d9f210d": "Agent stoppen",
+   "fbafbe78b5e37966": "Thread fortsetzen",
+   "c19358bac32e58e8": "Diese Verbindung kann diese Aufgabe nicht steuern. Du kannst deinen Entwurf weiterhin bearbeiten.",
+diff --git a/apps/mobile/src/i18n/translations/en.json b/apps/mobile/src/i18n/translations/en.json
+index 3cd28a93b09c241c9e5d0ae00cb09359e25a7051..8f60309d9c6b3ae46cb5f4d8a38ec167acd4438c 100644
+--- a/apps/mobile/src/i18n/translations/en.json
++++ b/apps/mobile/src/i18n/translations/en.json
+@@ -4382,6 +4382,8 @@
+   "a2698956314aba13": "Interrupt what the agent is doing",
+   "edaec78745ee0de4": "Start the turn over with this message",
+   "069e8b1c3ad7b75e": "Choose how to send this message",
++  "a7b64a12ce1d08d4": "Could not enhance prompt",
++  "386d3579f9d79019": "Check the Flash provider connection.",
+   "548123cb74c4abcf": "Usage limits unavailable",
+   "b0eadfef07c14ecb": "This provider does not currently report limits.",
+   "da39f97188187260": "Attaching pasted text",
+@@ -4392,6 +4394,7 @@
+   "e8a736bcf9d2b2b8": "Model unavailable. Open model settings.",
+   "f70c49e9f30807a3": "Pasted text is too large for this message",
+   "a70abf17e99c2d6d": "Remove some text or an attachment, then paste again.",
++  "9ecd03c2c2b73452": "Enhance prompt with Flash",
+   "94f312446d9f210d": "Stop agent",
+   "fbafbe78b5e37966": "Resume thread",
+   "c19358bac32e58e8": "This connection cannot control this task. You can still edit your draft.",
+diff --git a/apps/mobile/src/i18n/translations/es.json b/apps/mobile/src/i18n/translations/es.json
+index c7f35fe0526c05eae00892e351f27fa48a2450b7..bd76eb621704f1fb53666fd99394718db25f38b7 100644
+--- a/apps/mobile/src/i18n/translations/es.json
++++ b/apps/mobile/src/i18n/translations/es.json
+@@ -4374,6 +4374,8 @@
+   "a2698956314aba13": "Interrumpe lo que está haciendo el agente",
+   "edaec78745ee0de4": "Empieza el turno de nuevo con este mensaje",
+   "069e8b1c3ad7b75e": "Elige cómo enviar este mensaje",
++  "a7b64a12ce1d08d4": "Could not enhance prompt",
++  "386d3579f9d79019": "Check the Flash provider connection.",
+   "548123cb74c4abcf": "Límites de uso no disponibles",
+   "b0eadfef07c14ecb": "Este proveedor no informa de límites actualmente.",
+   "da39f97188187260": "Adjuntando texto pegado",
+@@ -4384,6 +4386,7 @@
+   "e8a736bcf9d2b2b8": "Modelo no disponible. Abre los ajustes del modelo.",
+   "f70c49e9f30807a3": "El texto pegado es demasiado grande para este mensaje",
+   "a70abf17e99c2d6d": "Quita algo de texto o un adjunto y vuelve a pegar.",
++  "9ecd03c2c2b73452": "Enhance prompt with Flash",
+   "94f312446d9f210d": "Detener agente",
+   "fbafbe78b5e37966": "Reanudar hilo",
+   "c19358bac32e58e8": "Esta conexión no puede controlar esta tarea. Aún puedes editar tu borrador.",
+diff --git a/apps/mobile/src/i18n/translations/fr.json b/apps/mobile/src/i18n/translations/fr.json
+index 1865c4ad6ebc68a8fc6f0f6629aba07a84d73ce2..9f0e13dde18e8af4674522745993d48242d0a898 100644
+--- a/apps/mobile/src/i18n/translations/fr.json
++++ b/apps/mobile/src/i18n/translations/fr.json
+@@ -4375,6 +4375,8 @@
+   "a2698956314aba13": "Interrompre ce que fait l’agent",
+   "edaec78745ee0de4": "Recommencer le tour avec ce message",
+   "069e8b1c3ad7b75e": "Choisissez comment envoyer ce message",
++  "a7b64a12ce1d08d4": "Could not enhance prompt",
++  "386d3579f9d79019": "Check the Flash provider connection.",
+   "548123cb74c4abcf": "Limites d’utilisation indisponibles",
+   "b0eadfef07c14ecb": "Ce fournisseur ne signale pas de limites actuellement.",
+   "da39f97188187260": "Ajout du texte collé",
+@@ -4385,6 +4387,7 @@
+   "e8a736bcf9d2b2b8": "Modèle indisponible. Ouvrez les paramètres du modèle.",
+   "f70c49e9f30807a3": "Le texte collé est trop long pour ce message",
+   "a70abf17e99c2d6d": "Retirez du texte ou une pièce jointe, puis collez à nouveau.",
++  "9ecd03c2c2b73452": "Enhance prompt with Flash",
+   "94f312446d9f210d": "Arrêter l’agent",
+   "fbafbe78b5e37966": "Reprendre le fil",
+   "c19358bac32e58e8": "Cette connexion ne peut pas contrôler cette tâche. Vous pouvez toujours modifier votre brouillon.",
+diff --git a/apps/mobile/src/i18n/translations/ja.json b/apps/mobile/src/i18n/translations/ja.json
+index 945269c32666bd69852d68518632f070927223bd..ff04687043d2adf5e2514dda7b3c1ac2e55fd7ba 100644
+--- a/apps/mobile/src/i18n/translations/ja.json
++++ b/apps/mobile/src/i18n/translations/ja.json
+@@ -4356,6 +4356,8 @@
+   "a2698956314aba13": "エージェントの作業を中断",
+   "edaec78745ee0de4": "このメッセージでターンを最初からやり直す",
+   "069e8b1c3ad7b75e": "このメッセージの送信方法を選択",
++  "a7b64a12ce1d08d4": "Could not enhance prompt",
++  "386d3579f9d79019": "Check the Flash provider connection.",
+   "548123cb74c4abcf": "使用量の上限を利用できません",
+   "b0eadfef07c14ecb": "このプロバイダーは現在、上限を報告していません。",
+   "da39f97188187260": "貼り付けたテキストを添付しています",
+@@ -4366,6 +4368,7 @@
+   "e8a736bcf9d2b2b8": "モデルを利用できません。モデルの設定を開いてください。",
+   "f70c49e9f30807a3": "貼り付けたテキストがこのメッセージには大きすぎます",
+   "a70abf17e99c2d6d": "テキストまたは添付ファイルを一部削除してから、もう一度貼り付けてください。",
++  "9ecd03c2c2b73452": "Enhance prompt with Flash",
+   "94f312446d9f210d": "エージェントを停止",
+   "fbafbe78b5e37966": "スレッドを再開",
+   "c19358bac32e58e8": "この接続ではこのタスクを操作できません。下書きの編集は引き続きできます。",
+diff --git a/apps/mobile/src/i18n/translations/ko.json b/apps/mobile/src/i18n/translations/ko.json
+index 8153a7115d9919138003e269480e4542d64c723d..3d4dc21e46e49b4e0d3779bb71efa49467e9954b 100644
+--- a/apps/mobile/src/i18n/translations/ko.json
++++ b/apps/mobile/src/i18n/translations/ko.json
+@@ -4361,6 +4361,8 @@
+   "a2698956314aba13": "에이전트가 하고 있는 작업 중단",
+   "edaec78745ee0de4": "이 메시지로 턴을 처음부터 다시 시작",
+   "069e8b1c3ad7b75e": "이 메시지를 보낼 방법 선택",
++  "a7b64a12ce1d08d4": "Could not enhance prompt",
++  "386d3579f9d79019": "Check the Flash provider connection.",
+   "548123cb74c4abcf": "사용량 한도를 사용할 수 없음",
+   "b0eadfef07c14ecb": "이 제공자는 현재 한도를 보고하지 않습니다.",
+   "da39f97188187260": "붙여 넣은 텍스트 첨부 중",
+@@ -4371,6 +4373,7 @@
+   "e8a736bcf9d2b2b8": "모델을 사용할 수 없습니다. 모델 설정을 여세요.",
+   "f70c49e9f30807a3": "붙여 넣은 텍스트가 이 메시지에 비해 너무 큽니다",
+   "a70abf17e99c2d6d": "텍스트나 첨부 파일 일부를 제거한 다음 다시 붙여 넣으세요.",
++  "9ecd03c2c2b73452": "Enhance prompt with Flash",
+   "94f312446d9f210d": "에이전트 중지",
+   "fbafbe78b5e37966": "스레드 재개",
+   "c19358bac32e58e8": "이 연결로는 이 작업을 제어할 수 없습니다. 초안은 계속 편집할 수 있습니다.",
+diff --git a/apps/mobile/src/i18n/translations/pt-BR.json b/apps/mobile/src/i18n/translations/pt-BR.json
+index 403c870d902b80622e736eca61720a3caae57ce5..af241bd3cd2d57e5e43068b6c04b444ae62fcb0d 100644
+--- a/apps/mobile/src/i18n/translations/pt-BR.json
++++ b/apps/mobile/src/i18n/translations/pt-BR.json
+@@ -4375,6 +4375,8 @@
+   "a2698956314aba13": "Interromper o que o agente está fazendo",
+   "edaec78745ee0de4": "Recomeçar o turno com esta mensagem",
+   "069e8b1c3ad7b75e": "Escolha como enviar esta mensagem",
++  "a7b64a12ce1d08d4": "Could not enhance prompt",
++  "386d3579f9d79019": "Check the Flash provider connection.",
+   "548123cb74c4abcf": "Limites de uso indisponíveis",
+   "b0eadfef07c14ecb": "Este provedor não informa limites no momento.",
+   "da39f97188187260": "Anexando texto colado",
+@@ -4385,6 +4387,7 @@
+   "e8a736bcf9d2b2b8": "Modelo indisponível. Abra as configurações de modelo.",
+   "f70c49e9f30807a3": "O texto colado é grande demais para esta mensagem",
+   "a70abf17e99c2d6d": "Remova parte do texto ou um anexo e cole novamente.",
++  "9ecd03c2c2b73452": "Enhance prompt with Flash",
+   "94f312446d9f210d": "Parar agente",
+   "fbafbe78b5e37966": "Retomar thread",
+   "c19358bac32e58e8": "Esta conexão não pode controlar esta tarefa. Você ainda pode editar seu rascunho.",
+diff --git a/apps/mobile/src/i18n/translations/ru.json b/apps/mobile/src/i18n/translations/ru.json
+index 9082ff4a4ace7ce80dfdfa48a6b7cea3b6aa32e9..17b196fdad7644c702a8fccfb5d1fa154d57fcd5 100644
+--- a/apps/mobile/src/i18n/translations/ru.json
++++ b/apps/mobile/src/i18n/translations/ru.json
+@@ -4453,6 +4453,8 @@
+   "a2698956314aba13": "Прервать то, что делает агент",
+   "edaec78745ee0de4": "Начать ход заново с этим сообщением",
+   "069e8b1c3ad7b75e": "Выберите, как отправить это сообщение",
++  "a7b64a12ce1d08d4": "Could not enhance prompt",
++  "386d3579f9d79019": "Check the Flash provider connection.",
+   "548123cb74c4abcf": "Лимиты использования недоступны",
+   "b0eadfef07c14ecb": "Этот провайдер сейчас не сообщает лимиты.",
+   "da39f97188187260": "Прикрепление вставленного текста",
+@@ -4463,6 +4465,7 @@
+   "e8a736bcf9d2b2b8": "Модель недоступна. Откройте настройки модели.",
+   "f70c49e9f30807a3": "Вставленный текст слишком велик для этого сообщения",
+   "a70abf17e99c2d6d": "Удалите часть текста или вложение и вставьте снова.",
++  "9ecd03c2c2b73452": "Enhance prompt with Flash",
+   "94f312446d9f210d": "Остановить агента",
+   "fbafbe78b5e37966": "Возобновить тред",
+   "c19358bac32e58e8": "Это подключение не может управлять этой задачей. Черновик по-прежнему можно редактировать.",
+diff --git a/apps/mobile/src/i18n/translations/sv.json b/apps/mobile/src/i18n/translations/sv.json
+index 4134d30285ad7beb4368372fa8f5b7eee180a716..a87aebdf00b344ee0bd41f92b73d0814757c411c 100644
+--- a/apps/mobile/src/i18n/translations/sv.json
++++ b/apps/mobile/src/i18n/translations/sv.json
+@@ -4381,6 +4381,8 @@
+   "a2698956314aba13": "Avbryt det agenten gör",
+   "edaec78745ee0de4": "Börja om omgången med det här meddelandet",
+   "069e8b1c3ad7b75e": "Välj hur meddelandet ska skickas",
++  "a7b64a12ce1d08d4": "Could not enhance prompt",
++  "386d3579f9d79019": "Check the Flash provider connection.",
+   "548123cb74c4abcf": "Användningsgränser är inte tillgängliga",
+   "b0eadfef07c14ecb": "Leverantören rapporterar för närvarande inga gränser.",
+   "da39f97188187260": "Bifogar inklistrad text",
+@@ -4391,6 +4393,7 @@
+   "e8a736bcf9d2b2b8": "Modellen är inte tillgänglig. Öppna modellinställningarna.",
+   "f70c49e9f30807a3": "Den inklistrade texten är för stor för det här meddelandet",
+   "a70abf17e99c2d6d": "Ta bort lite text eller en bilaga och klistra sedan in igen.",
++  "9ecd03c2c2b73452": "Enhance prompt with Flash",
+   "94f312446d9f210d": "Stoppa agenten",
+   "fbafbe78b5e37966": "Återuppta tråd",
+   "c19358bac32e58e8": "Den här anslutningen kan inte styra uppgiften. Du kan fortfarande redigera ditt utkast.",
+diff --git a/apps/mobile/src/i18n/translations/zh.json b/apps/mobile/src/i18n/translations/zh.json
+index aa33f5a3bdbdddcd8bbd524b90c35628e19fde3d..bd823f91d6fd469d9b65cc03fdf8876cdcb3e607 100644
+--- a/apps/mobile/src/i18n/translations/zh.json
++++ b/apps/mobile/src/i18n/translations/zh.json
+@@ -4364,6 +4364,8 @@
+   "a2698956314aba13": "中断智能体正在进行的操作",
+   "edaec78745ee0de4": "用此消息重新开始轮次",
+   "069e8b1c3ad7b75e": "选择此消息的发送方式",
++  "a7b64a12ce1d08d4": "Could not enhance prompt",
++  "386d3579f9d79019": "Check the Flash provider connection.",
+   "548123cb74c4abcf": "用量限制不可用",
+   "b0eadfef07c14ecb": "此提供方目前不报告限制。",
+   "da39f97188187260": "正在附加粘贴的文本",
+@@ -4374,6 +4376,7 @@
+   "e8a736bcf9d2b2b8": "模型不可用。打开模型设置。",
+   "f70c49e9f30807a3": "粘贴的文字对这条消息来说太长了",
+   "a70abf17e99c2d6d": "请删除部分文字或附件后再粘贴。",
++  "9ecd03c2c2b73452": "Enhance prompt with Flash",
+   "94f312446d9f210d": "停止智能体",
+   "fbafbe78b5e37966": "继续会话",
+   "c19358bac32e58e8": "此连接无法控制此任务。你仍可编辑草稿。",

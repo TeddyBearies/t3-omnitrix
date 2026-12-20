@@ -1,0 +1,2724 @@
+diff --git a/.gitignore b/.gitignore
+index 1637f475fbbd0718954fe0f6981e71bb616b6bbd..b25149eedb2f347a0c9fe1888d82d8e1ef4694b6 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -50,4 +50,7 @@ node_modules/
+ # pnpm content-addressable store; never belongs in the repo.
+ .pnpm-store/
+ 
++# Embedded headless Open Design build output (staged into T3 Code Projects.app/Contents/Resources).
++.open-design-headless/
++
+ /packages/ssh/.ssh-launcher-test-*/
+diff --git a/docs/internals/adding-a-provider.md b/docs/internals/adding-a-provider.md
+index 14ac6db1eb68cebc2e77ece20a40040aee0366db..6915686d5f9147368994a16363f62d9112a85605 100644
+--- a/docs/internals/adding-a-provider.md
++++ b/docs/internals/adding-a-provider.md
+@@ -47,6 +47,12 @@ capabilities, never the driver kind.
+   survive when that server is unreachable.
+ - **Updates.** Run an update only through the installer that provably owns the binary; otherwise
+   leave it manual. See [`providerMaintenanceRunner.ts`](../../apps/server/src/provider/providerMaintenanceRunner.ts).
++- **Provider import.** Attach an optional `importer: ProviderImporter<Config>` on `ProviderDriver`
++  ([`importer.ts`](../../packages/provider-core/src/server/importer.ts)) when the harness has
++  verified read-only on-disk history, skills/agents inventory, or opt-in ACP session listing.
++  Keep passive discovery strictly read-only without spawning the agent binary, never read or write
++  secrets, and mark `chatResumability` honestly (`native`, `portable_handoff`, or `probed`). Omit
++  `importer` when a harness has nothing safe to import.
+ 
+ ## Tests
+ 
+diff --git a/docs/user/usage.md b/docs/user/usage.md
+index 5160becc21567016fa0770d658113c405185eace..207625b6f5020e062de4190890acb4252fffb05d 100644
+--- a/docs/user/usage.md
++++ b/docs/user/usage.md
+@@ -145,6 +145,14 @@ Opening Limits checks the selected connected environments automatically. Each cl
+ least five minutes between automatic checks of an environment, including after a failed check.
+ If a window still looks stale, refresh Limits to re-check every provider and hub.
+ 
++In Omnitrix, select a supported account segment on **Usage → Limits** and choose **Set or edit
++limit**. Enter the minimum quota you want to keep in reserve. At or below that percentage, the
++environment holds new work for the selected account and window. Running turns finish and may
++spend more quota. When a reading is stale, matching new work waits for a fresh reading. The limit
++survives app restarts and refills. Edit or remove it under **Active usage limits**, then retry any
++work you want to resume. Direct Codex and Claude accounts with identifiable quota readings
++support reserves. Each environment enforces the limits saved on it.
++
+ Pick `/usage-limits` from the composer's command menu, or send it as a message, to check the
+ current model's limits without leaving the conversation. The result opens above the composer and
+ closes when you dismiss it or send your next message. It uses the same snapshot as **Usage → Limits**, so it does not run the agent or refresh
+diff --git a/docs/user/welcome-page.md b/docs/user/welcome-page.md
+index ed8e75c28c74c7446e95dd28da434b1fc12ad1b6..776fce5c650352ad70fb42879f9248213479ebeb 100644
+--- a/docs/user/welcome-page.md
++++ b/docs/user/welcome-page.md
+@@ -2,8 +2,9 @@
+ 
+ T3 Code shows a Welcome page when you open a new installation. Existing
+ workspaces skip it. It shows what T3 Code found on the computer you are using,
+-on one page: your agents, projects from your Claude Code, Codex, and Pi history,
+-and the phone app. Only an agent is needed to start chatting.
++on one page: a **Starting point** choice when existing harness history is detected
++(**Migrate existing harnesses** or **Start fresh**), your agents, the unified
++provider import section, and the phone app. Only an agent is needed to start chatting.
+ 
+ To see the page again, go to **Settings → About → Welcome page** and select
+ **Open**. Direct links, such as Settings, open normally before setup is done.
+@@ -112,6 +113,11 @@ continue a large batch, open the Welcome page again and pick the project in
+ **Review all**. Completed conversations are not imported again. You can continue
+ without the remaining history.
+ 
+-You can start without importing. While an import runs, T3 Code stays on the
+-Welcome page. If you quit, open the Welcome page again from **Settings → About**; the
+-projects you started stay checked.
++You can start without importing by choosing **Start fresh** or clearing selections.
++While an import runs, you can stay on the page to watch progress, cancel it, or select
++**Continue in background** to open the workspace while a toast tracks completion and
++offers **Open project** and **Undo**. After setup, the same import flow is available in
++**Settings → Providers** (**Import…**), on each supported provider card (**Import…** and
++**Sync new chats**), and from the command palette (**Import from coding agent…**).
++Imported conversations never modify or delete the original harness files, and **Undo import**
++removes only threads and projects created by that import that have not received new turns.
+diff --git a/package.json b/package.json
+index 0cec864785150b7759912d50c5d3e43f3340bea0..ac604894b76b0036588322de6c4ec8c7ebc9012c 100644
+--- a/package.json
++++ b/package.json
+@@ -26,6 +26,7 @@
+     "build:marketing": "vp run --filter @t3tools/marketing build",
+     "build:desktop": "vp run --filter @t3tools/desktop --filter t3 build",
+     "build:desktop:bundle": "vp run --filter @t3tools/desktop build:bundle",
++    "build:open-design-headless": "node scripts/build-open-design-headless.mjs",
+     "build:resource-monitor": "cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml",
+     "typecheck": "vp run -r --cache --concurrency-limit 4 typecheck",
+     "tc": "vp run -r --cache --concurrency-limit 4 typecheck",
+diff --git a/packages/client-runtime/package.json b/packages/client-runtime/package.json
+index 182c28a319120644f4fc6dfacf6f6ee93b2ea89a..29b1bf71efaab0428135f64acb6ec3c299d35669 100644
+--- a/packages/client-runtime/package.json
++++ b/packages/client-runtime/package.json
+@@ -638,6 +638,14 @@
+     "./provider-instance-ids": {
+       "types": "./src/providerInstanceIds.ts",
+       "default": "./src/providerInstanceIds.ts"
++    },
++    "./provider-import": {
++      "types": "./src/providerImport/providerImport.logic.ts",
++      "default": "./src/providerImport/providerImport.logic.ts"
++    },
++    "./state/provider-import": {
++      "types": "./src/state/providerImport.ts",
++      "default": "./src/state/providerImport.ts"
+     }
+   },
+   "scripts": {
+@@ -655,6 +663,7 @@
+     "@t3tools/provider-grok": "workspace:*",
+     "@t3tools/provider-kiro": "workspace:*",
+     "@t3tools/provider-muse": "workspace:*",
++    "@t3tools/provider-open-design": "workspace:*",
+     "@t3tools/provider-opencode": "workspace:*",
+     "@t3tools/provider-pi": "workspace:*",
+     "@t3tools/secret-provider-definitions": "workspace:*",
+diff --git a/packages/client-runtime/src/providerClients.ts b/packages/client-runtime/src/providerClients.ts
+index 3759cecbc7c7d1b495d215101412a4ba1e1db4ef..397cb925aec7371ff153f8993904dcbb92a1d0c4 100644
+--- a/packages/client-runtime/src/providerClients.ts
++++ b/packages/client-runtime/src/providerClients.ts
+@@ -13,6 +13,7 @@ import { fxClient } from "@t3tools/provider-fx/client";
+ import { grokClient } from "@t3tools/provider-grok/client";
+ import { kiroClient } from "@t3tools/provider-kiro/client";
+ import { museClient } from "@t3tools/provider-muse/client";
++import { openDesignClient } from "@t3tools/provider-open-design/client";
+ import { openCodeClient } from "@t3tools/provider-opencode/client";
+ import { piClient } from "@t3tools/provider-pi/client";
+ 
+@@ -55,6 +56,7 @@ export const providerClients = makeProviderClientRegistry([
+   },
+   kiroClient,
+   museClient,
++  openDesignClient,
+   piClient,
+   acpRegistryClient,
+ ]);
+diff --git a/packages/client-runtime/src/rpc/client.ts b/packages/client-runtime/src/rpc/client.ts
+index 7c8f06cb1f08346d2429497a9f9ac996b0ff4555..106dc9c64b901bf29fad293233ea2ff41e220d53 100644
+--- a/packages/client-runtime/src/rpc/client.ts
++++ b/packages/client-runtime/src/rpc/client.ts
+@@ -83,6 +83,7 @@ export type EnvironmentSubscriptionRpcTag =
+   | typeof WS_METHODS.subscribeVcsBranch
+   | typeof WS_METHODS.subscribeWorktreeSetup
+   | typeof WS_METHODS.subscribeProjectClones
++  | typeof WS_METHODS.subscribeProviderImports
+   | typeof WS_METHODS.terminalAttach
+   | typeof WS_METHODS.terminalObserve;
+ 
+diff --git a/packages/client-runtime/src/state/projectCommands.ts b/packages/client-runtime/src/state/projectCommands.ts
+index b2930759d5cb8c78f42515d89050d6cca77c6a06..0a8b52ade915f07b24f1b0a2afc7f17360b81648 100644
+--- a/packages/client-runtime/src/state/projectCommands.ts
++++ b/packages/client-runtime/src/state/projectCommands.ts
+@@ -165,6 +165,11 @@ export function createProjectEnvironmentAtoms<R, E>(
+           (result, isCurrent) => fileMetadata.rememberEntries(input.cwd, result.entries, isCurrent),
+         ),
+     }),
++    listArtifacts: createEnvironmentRpcQueryAtomFamily(runtime, {
++      label: "environment-data:projects:list-artifacts",
++      tag: WS_METHODS.projectsListArtifacts,
++      staleTimeMs: 5_000,
++    }),
+     listIgnoredFiles: createEnvironmentRpcQueryAtomFamily(runtime, {
+       label: "environment-data:projects:list-ignored-files",
+       tag: WS_METHODS.projectsListIgnoredFiles,
+diff --git a/packages/client-runtime/src/state/server.ts b/packages/client-runtime/src/state/server.ts
+index 8cf0be6f31705ecf14b11f4d1f87fc46b5f23297..ac14b60d15ae1cce9f72f4ba95930f8e85f40b62 100644
+--- a/packages/client-runtime/src/state/server.ts
++++ b/packages/client-runtime/src/state/server.ts
+@@ -1900,6 +1900,26 @@ export function createServerEnvironmentAtoms<R, E>(
+       label: "environment-data:server:check-secret-source",
+       tag: WS_METHODS.serverCheckSecretSource,
+     }),
++    enhancePrompt: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:enhance-prompt",
++      tag: WS_METHODS.serverEnhancePrompt,
++    }),
++    customUpdate: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:custom-update",
++      tag: WS_METHODS.serverCustomUpdate,
++    }),
++    openDesignStudio: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:open-design-studio",
++      tag: WS_METHODS.serverOpenDesignStudio,
++    }),
++    omnitrixConfigGet: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:omnitrix-config-get",
++      tag: WS_METHODS.serverOmnitrixConfigGet,
++    }),
++    omnitrixConfigUpdate: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:omnitrix-config-update",
++      tag: WS_METHODS.serverOmnitrixConfigUpdate,
++    }),
+     listTextGeneratorModels: createEnvironmentRpcCommand(runtime, {
+       label: "environment-data:server:list-text-generator-models",
+       tag: WS_METHODS.serverListTextGeneratorModels,
+diff --git a/packages/contracts/src/agentSessions.ts b/packages/contracts/src/agentSessions.ts
+index 93e0e36e4fbd44accb21563995304a7490bcd59b..f1da927c9c3effdc159d0e9dbc03cd5e70501648 100644
+--- a/packages/contracts/src/agentSessions.ts
++++ b/packages/contracts/src/agentSessions.ts
+@@ -1,12 +1,12 @@
+ import * as Schema from "effect/Schema";
+ import { IsoDateTime, NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+-import { ProviderInstanceId } from "./providerInstance.ts";
++import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
+ 
+ export const AgentSessionSource = Schema.Literals(["claudeAgent", "codex", "pi"]);
+ export type AgentSessionSource = typeof AgentSessionSource.Type;
+ 
+ export const AgentSessionImportSource = Schema.Struct({
+-  provider: AgentSessionSource,
++  provider: Schema.Union([AgentSessionSource, ProviderDriverKind]),
+   providerInstanceId: ProviderInstanceId,
+   providerSessionId: TrimmedNonEmptyString,
+   filePath: TrimmedNonEmptyString,
+@@ -17,6 +17,8 @@ export const AgentSessionImportSource = Schema.Struct({
+   // records stored a number.
+   inode: Schema.NullOr(Schema.Union([Schema.String, Schema.Number])),
+   birthtimeMs: Schema.NullOr(Schema.Number),
++  canonicalHome: Schema.optionalKey(TrimmedNonEmptyString),
++  sourceFingerprint: Schema.optionalKey(TrimmedNonEmptyString),
+ });
+ export type AgentSessionImportSource = typeof AgentSessionImportSource.Type;
+ 
+diff --git a/packages/contracts/src/clientRpcPermissions.ts b/packages/contracts/src/clientRpcPermissions.ts
+index 0b6164871a0ad22f652cb7524d031e913782e2ec..02f31455b57674dbb574b2402662ea153a6dc553 100644
+--- a/packages/contracts/src/clientRpcPermissions.ts
++++ b/packages/contracts/src/clientRpcPermissions.ts
+@@ -1,5 +1,6 @@
+ import * as Schema from "effect/Schema";
+ import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./git.ts";
++import { ProviderImportStartInput } from "./providerImport.ts";
+ import {
+   AuthAccessWriteScope,
+   AuthEnvironmentMaintainScope,
+@@ -61,6 +62,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
+   [WS_METHODS.projectCloneStart]: AuthSourceControlWriteScope,
+   [WS_METHODS.projectCloneCancel]: AuthSourceControlWriteScope,
+   [WS_METHODS.projectCloneRetry]: AuthSourceControlWriteScope,
++  [WS_METHODS.providerImportStart]: AuthOrchestrationOperateScope,
++  [WS_METHODS.providerImportCancel]: AuthOrchestrationOperateScope,
++  [WS_METHODS.providerImportUndo]: AuthOrchestrationOperateScope,
+   [WS_METHODS.vcsPull]: AuthSourceControlWriteScope,
+   [WS_METHODS.gitRunStackedAction]: AuthSourceControlWriteScope,
+   [WS_METHODS.gitPreparePullRequestThread]: AuthSourceControlWriteScope,
+@@ -71,6 +75,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
+   [WS_METHODS.vcsInit]: AuthSourceControlWriteScope,
+ 
+   // Starts an agent session on this environment that can read its logs and database.
++  [WS_METHODS.serverEnhancePrompt]: AuthOrchestrationOperateScope,
++  [WS_METHODS.serverCustomUpdate]: AuthOrchestrationOperateScope,
++  [WS_METHODS.serverOpenDesignStudio]: AuthOrchestrationOperateScope,
++  [WS_METHODS.serverOmnitrixConfigGet]: AuthOrchestrationOperateScope,
++  [WS_METHODS.serverOmnitrixConfigUpdate]: AuthOrchestrationOperateScope,
+   [WS_METHODS.serverPrepareTriage]: AuthOrchestrationOperateScope,
+   [WS_METHODS.scheduledTasksUpsert]: AuthOrchestrationOperateScope,
+   [WS_METHODS.scheduledTasksSetEnabled]: AuthOrchestrationOperateScope,
+@@ -91,11 +100,29 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
+ 
+ const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
+ const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
++const decodeProviderImportStart = Schema.decodeUnknownOption(
++  Schema.toType(ProviderImportStartInput),
++);
+ 
+ export function clientRpcRequiredScopes(
+   method: string,
+   input: unknown,
+ ): readonly AuthEnvironmentScope[] {
++  if (method === WS_METHODS.providerImportStart && input !== undefined) {
++    const parsed = decodeProviderImportStart(input);
++    const hasSuggestions =
++      parsed._tag === "Some"
++        ? parsed.value.applyModelSuggestionIds !== undefined &&
++          parsed.value.applyModelSuggestionIds.length > 0
++        : typeof input === "object" &&
++          input !== null &&
++          "applyModelSuggestionIds" in input &&
++          (!Array.isArray(input.applyModelSuggestionIds) ||
++            input.applyModelSuggestionIds.length > 0);
++    if (hasSuggestions) {
++      return [AuthOrchestrationOperateScope, AuthSettingsWriteScope];
++    }
++  }
+   if (method === WS_METHODS.gitPreparePullRequestThread && input !== undefined) {
+     const payload = decodePrepareThread(input);
+     if (payload.mode === "worktree" && payload.threadId !== undefined)
+diff --git a/packages/contracts/src/environment.ts b/packages/contracts/src/environment.ts
+index a7316a9f0482d9ca4bee71beac166341a2e416dd..a1c69c3e8d384553272b0250acc4702ed23c51ec 100644
+--- a/packages/contracts/src/environment.ts
++++ b/packages/contracts/src/environment.ts
+@@ -134,6 +134,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
+   modelCatalogRefresh: Schema.optionalKey(Schema.Boolean),
+   usagePriceOverrides: Schema.optionalKey(Schema.Boolean),
+   usageModelAliases: Schema.optionalKey(Schema.Boolean),
++  usageReserves: Schema.optionalKey(Schema.Boolean),
+   threadPinning: Schema.optionalKey(Schema.Boolean),
+   threadPinReorder: Schema.optionalKey(Schema.Boolean),
+   threadActiveReorder: Schema.optionalKey(Schema.Boolean),
+@@ -164,12 +165,16 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
+   projectCloneTracking: Schema.optionalKey(Schema.Boolean),
+   /** Server keeps `pinned` and `archived` from project.update. Older servers drop them. */
+   projectOrganization: Schema.optionalKey(Schema.Boolean),
++  /** Server answers projects.listArtifacts and takes binary, non-replacing writes. */
++  artifactLibrary: Schema.optionalKey(Schema.Boolean),
+   /** Server answers projects.listIgnoredFiles. */
+   ignoredFileListing: Schema.optionalKey(Schema.Boolean),
+   /** projects.listIgnoredFiles honors `query`. Older servers ignore it. */
+   ignoredFileSearch: Schema.optionalKey(Schema.Boolean),
+   environmentIcon: Schema.optionalKey(Schema.Boolean),
+   desktopAppUpdate: Schema.optionalKey(Schema.Boolean),
++  /** Server serves `providerImport.*` and `subscribeProviderImports`; older servers fall back to `agentSessions.*`. */
++  providerImport: Schema.optionalKey(Schema.Boolean),
+   /** The desktop app switches update tracks when a server update request names one. */
+   desktopAppChannelSwitch: Schema.optionalKey(Schema.Boolean),
+   /** Subscribe to command output only when advertised; older servers never send it. */
+diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
+index c005fdd03900df4ef6ee9537ef7f4419209d5b12..24690f7a13905de6c8c52d0b691ca44d3abe8890 100644
+--- a/packages/contracts/src/index.ts
++++ b/packages/contracts/src/index.ts
+@@ -55,6 +55,7 @@ export * from "./editor.ts";
+ export * from "./project.ts";
+ export * from "./filesystem.ts";
+ export * from "./agentSessions.ts";
++export * from "./providerImport.ts";
+ export * from "./assets.ts";
+ export * from "./review.ts";
+ export * from "./mcpApps.ts";
+diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
+index 77a523c03608f6de2b0b87afbcb5230e53eec38e..96fa1357d6ed653101bc64ca0ad5de108ff2700d 100644
+--- a/packages/contracts/src/ipc.ts
++++ b/packages/contracts/src/ipc.ts
+@@ -1,5 +1,6 @@
+ import * as Schema from "effect/Schema";
+ import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
++import type { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
+ 
+ import { SnapShotSource } from "./chatAttachment.ts";
+ import { EnvironmentId, PortSchema, TrimmedNonEmptyString } from "./baseSchemas.ts";
+@@ -1222,6 +1223,520 @@ export interface DesktopBridge {
+     onRequest: (listener: (request: DesktopAppActivationRequest) => void) => () => void;
+   };
+   preview: DesktopPreviewBridge;
++  omnitrix?: DesktopOmnitrixBridge;
++}
++
++export type DesktopOmnitrixMotionStyle = "fluid" | "snappy" | "minimal";
++export type DesktopOmnitrixDialVisibility = "t3-only" | "always" | "when-needed" | "hotkey-only";
++
++export type DesktopOmnitrixProjectIcon =
++  | { readonly kind: "image"; readonly dataUrl: string }
++  | { readonly kind: "emoji"; readonly emoji: string }
++  | { readonly kind: "monogram"; readonly text: string; readonly color: string };
++
++export interface DesktopOmnitrixOverlayConfig {
++  readonly notchEnabled: boolean;
++  readonly hideNotchInFullscreen: boolean;
++  readonly notchUrgentPeekInFullscreen?: boolean;
++  readonly notchAutoPeekOnWaiting?: boolean;
++  readonly notchAutoPeekOnFinished?: boolean;
++  readonly notchScreenShareStealth: boolean;
++  readonly quickChatEnabled: boolean;
++  readonly quickChatHotkey: string;
++  readonly quickChatScreenShareStealth: boolean;
++  readonly motionStyle?: DesktopOmnitrixMotionStyle;
++  readonly dialEnabled?: boolean;
++  readonly dialPinned?: boolean;
++  readonly dialVisibility?: DesktopOmnitrixDialVisibility;
++  readonly dialHotkey?: string;
++  readonly dialSize?: number;
++  readonly dialOpacity?: number;
++  /** Opt-in clipboard history (kept in memory by the desktop main process only). */
++  readonly notchClipboard?: boolean;
++  readonly dialClipboard?: boolean;
++  /**
++   * Master switch for every global shortcut (Quick Chat, notch drawer, watch summon). `false` means
++   * register none. The desktop boots with `false`, so nothing is taken before settings sync.
++   */
++  readonly globalHotkeysEnabled?: boolean;
++  /** Show the notch as a top-centre pill on displays without a camera notch (default off). */
++  readonly notchPillOnNonNotch?: boolean;
++  /** Accept files dragged onto the notch (default on). */
++  readonly notchFileDrop?: boolean;
++  /** Clamp cursor below the menu bar over the notch during file drags so Mission Control doesn't open (default on). */
++  readonly notchPreventMissionControl?: boolean;
++  /** Optional notch tabs (default on). Threads is always shown. */
++  readonly notchShowPrs?: boolean;
++  readonly notchShowUsage?: boolean;
++  readonly notchShowClips?: boolean;
++  /** Peek the notch when a usage window drops under 10% left (default on). */
++  readonly notchAutoPeekOnLowUsage?: boolean;
++  /** Global shortcut that toggles the notch drawer; empty string turns it off. */
++  readonly notchDrawerHotkey?: string;
++  readonly notchDefaultView?: "overview" | "waiting" | "running" | "results" | "recent";
++  readonly notchDefaultProject?: string;
++  readonly notchPinnedThreads?: ReadonlyArray<string>;
++  readonly notchOverviewRunning?: boolean;
++  readonly notchOverviewResults?: boolean;
++  readonly notchOverviewRecent?: boolean;
++  /** Height in px of the notch chat's reading area, set by dragging its resize grip. */
++  readonly notchChatHeight?: number;
++  readonly dialFileDrop?: boolean;
++}
++
++export interface DesktopOmnitrixClip {
++  readonly id: string;
++  readonly kind: "text" | "image" | "file" | "link";
++  readonly source?: "clipboard" | "drop" | "screenshot";
++  readonly name?: string;
++  readonly size?: number;
++  /** Preview text, or the pixel dimensions for images/screenshots. */
++  readonly preview: string;
++  /** Image thumbnail data URL. */
++  readonly thumb?: string;
++  /** Full text, for text clips. */
++  readonly text?: string;
++  /** Absolute disk path when backed by a saved file (e.g. Omnitrix screenshots folder). */
++  readonly filePath?: string;
++  readonly copiedAt: string;
++  /** Pinned clips survive "Clear history" and stay at the top. */
++  readonly pinned?: boolean;
++}
++
++export const OMNITRIX_MAX_DROP_FILES = 8;
++export const OMNITRIX_MAX_DROP_FILE_BYTES = 25 * 1024 * 1024;
++export const OMNITRIX_MAX_CLIP_BYTES = 64 * 1024 * 1024;
++
++export interface DesktopOmnitrixFile {
++  readonly name: string;
++  readonly mimeType: string;
++  readonly data: Uint8Array;
++}
++
++export type DesktopOmnitrixCaptureItem =
++  | { readonly kind: "file"; readonly file: DesktopOmnitrixFile }
++  | { readonly kind: "text" | "link"; readonly text: string };
++
++export interface DesktopOmnitrixCaptureResult {
++  readonly ids: ReadonlyArray<string>;
++  readonly addedIds: ReadonlyArray<string>;
++  readonly skipped: number;
++  readonly capacityLimited?: true;
++}
++
++export interface DesktopOmnitrixClipContents {
++  readonly texts: ReadonlyArray<string>;
++  readonly files: ReadonlyArray<DesktopOmnitrixFile>;
++}
++
++export interface DesktopOmnitrixThreadSummary {
++  readonly id: string;
++  readonly environmentId: string;
++  readonly projectId: string;
++  readonly projectName: string;
++  readonly projectIcon?: DesktopOmnitrixProjectIcon | null;
++  readonly providerLogo?: string | null;
++  readonly title: string;
++  readonly status: "running" | "waiting" | "idle" | "error";
++  readonly updatedAt: string;
++  readonly branch?: string | null;
++  readonly currentActivity?: string | null;
++  readonly pendingRequestId?: string | null;
++  readonly pendingRequestKind?: "approval" | "user_input" | null;
++  readonly pendingRequestSummary?: string | null;
++  /** One-line, human status for the notch row ("Finished 2m ago · …"). */
++  readonly statusLine?: string | null;
++  /** ISO time the row's current state began (run start, completion), for its relative time. */
++  readonly statusSince?: string | null;
++  /** Finished or failed since the user last opened it. */
++  readonly unseen?: boolean;
++  /** Distinct changed files reported for this thread. */
++  readonly changedFileCount?: number;
++  readonly snoozed?: boolean;
++  readonly snoozedUntil?: string | null;
++}
++
++export interface DesktopOmnitrixPrSummary {
++  readonly number: number;
++  readonly title: string;
++  readonly repository: string;
++  readonly url: string;
++  readonly checksState: "passing" | "failing" | "pending" | "none";
++  readonly threadEnvironmentId?: string;
++  readonly threadId?: string;
++}
++
++export interface DesktopOmnitrixFavoriteModel {
++  readonly id: string;
++  readonly label: string;
++  readonly providerLabel: string;
++  /** Provider logo data URL (e.g. Claude, OpenAI, Gemini) rendered on Watch model pods. */
++  readonly providerLogo?: string | null;
++  readonly selection: {
++    readonly instanceId: string;
++    readonly model: string;
++  };
++}
++
++export interface DesktopOmnitrixPendingApproval {
++  readonly environmentId: string;
++  readonly threadId: string;
++  readonly threadTitle: string;
++  readonly requestId: string;
++  readonly summary: string;
++  readonly requestKind?: string;
++  readonly detail?: string | null;
++  readonly reason?: string | null;
++  readonly canAllowForSession?: boolean;
++  readonly responseCapability?: "live" | "not_resumable";
++}
++
++export interface DesktopOmnitrixPendingQuestionOption {
++  readonly label: string;
++  readonly description: string;
++  readonly value?: string;
++}
++
++export interface DesktopOmnitrixPendingQuestionItem {
++  readonly id: string;
++  readonly header: string;
++  readonly question?: string;
++  readonly options: ReadonlyArray<DesktopOmnitrixPendingQuestionOption>;
++  readonly multiSelect?: boolean;
++  readonly allowCustomAnswer?: boolean;
++  readonly required?: boolean;
++  readonly initialAnswer?: string;
++}
++
++export interface DesktopOmnitrixPendingQuestion {
++  readonly environmentId: string;
++  readonly threadId: string;
++  readonly threadTitle: string;
++  readonly requestId: string;
++  readonly answerableFromDial: boolean;
++  readonly responseCapability?: "live" | "not_resumable";
++  readonly dismissible?: boolean;
++  readonly questions: ReadonlyArray<DesktopOmnitrixPendingQuestionItem>;
++}
++
++export interface DesktopOmnitrixActiveThread {
++  readonly environmentId: string;
++  readonly threadId: string;
++  readonly title: string;
++  readonly isRunning: boolean;
++  readonly modelSelection?: {
++    readonly instanceId: string;
++    readonly model: string;
++  } | null;
++  readonly runtimeMode?: RuntimeMode | null;
++  readonly interactionMode?: ProviderInteractionMode | null;
++}
++
++export interface DesktopOmnitrixWheelLoadoutSnapshot {
++  readonly activeIds: ReadonlyArray<string>;
++  readonly customSlashActions: ReadonlyArray<{
++    readonly id: string;
++    readonly label: string;
++    readonly command: string;
++    readonly description: string;
++    readonly acceptsArgs?: boolean;
++  }>;
++  readonly customBranches: ReadonlyArray<{
++    readonly id: string;
++    readonly label: string;
++    readonly description: string;
++    readonly glyphId: string;
++    readonly childIds: ReadonlyArray<string>;
++  }>;
++  readonly contextOverrides: Readonly<
++    Partial<Record<"idle" | "running" | "waiting", ReadonlyArray<string>>>
++  >;
++}
++
++export interface DesktopOmnitrixQuotaSummary {
++  readonly label: string;
++  /** Provider this window belongs to, with its logo as an image data URL. */
++  readonly provider?: string;
++  readonly logo?: string | null;
++  readonly remainingPercent: number;
++  readonly resetsAt?: string | null;
++  readonly reserveCount?: number;
++  readonly reservePercent?: number;
++  readonly reserveStatus?: "active" | "blocked" | "waiting" | "accountChanged" | "orphaned";
++}
++
++export interface DesktopOmnitrixWheelActionSummary {
++  readonly id: string;
++  readonly label: string;
++  readonly category: string;
++  readonly kind?: "leaf" | "branch";
++  readonly description?: string;
++  readonly glyphId?: string;
++  readonly slashCommand?: string;
++  readonly children?: ReadonlyArray<DesktopOmnitrixWheelActionSummary>;
++}
++
++export interface DesktopOmnitrixUsageReserveSummary {
++  readonly id: string;
++  readonly label: string;
++  readonly status: "active" | "blocked" | "waiting" | "accountChanged" | "orphaned";
++  readonly minimumRemaining?: number;
++}
++
++export interface DesktopOmnitrixMessageSummary {
++  readonly id: string;
++  readonly role: "user" | "assistant" | "system";
++  readonly text: string;
++}
++
++export interface DesktopOmnitrixProjectSummary {
++  readonly id: string;
++  readonly environmentId: string;
++  readonly name: string;
++  readonly cwd: string;
++  readonly icon?: DesktopOmnitrixProjectIcon | null;
++}
++
++export interface DesktopOmnitrixOverlayState {
++  readonly activeCount: number;
++  readonly waitingCount: number;
++  readonly questionCount?: number;
++  readonly activityStale?: boolean;
++  readonly activityConnectionLabel?: string | null;
++  readonly unseenResultCount?: number;
++  readonly threads: ReadonlyArray<DesktopOmnitrixThreadSummary>;
++  readonly projects: ReadonlyArray<DesktopOmnitrixProjectSummary>;
++  readonly pullRequests?: ReadonlyArray<DesktopOmnitrixPrSummary>;
++  readonly usageQuotas?: ReadonlyArray<DesktopOmnitrixQuotaSummary>;
++  readonly usageReserves?: ReadonlyArray<DesktopOmnitrixUsageReserveSummary>;
++  /** True while a usage refresh is in flight. */
++  readonly usageRefreshing?: boolean;
++  /** When usage was last refreshed (ISO), for "Updated 10:42". */
++  readonly usageRefreshedAt?: string | null;
++  readonly wheelActions?: ReadonlyArray<DesktopOmnitrixWheelActionSummary>;
++  readonly wheelLoadout?: DesktopOmnitrixWheelLoadoutSnapshot;
++  readonly activeThread?: DesktopOmnitrixActiveThread | null;
++  readonly favoriteModels?: ReadonlyArray<DesktopOmnitrixFavoriteModel>;
++  readonly topPendingApproval?: DesktopOmnitrixPendingApproval | null;
++  readonly topPendingQuestion?: DesktopOmnitrixPendingQuestion | null;
++  readonly quotaBadge?: string | null;
++  readonly manageReserves?: boolean;
++  readonly hasArtifactsProject?: boolean;
++  readonly dropTarget?: {
++    readonly environmentId: string;
++    readonly threadId: string;
++    readonly title: string;
++  } | null;
++  /** Threads picked for the notch list (what matters now); falls back to `threads` when absent. */
++  readonly notchThreads?: ReadonlyArray<DesktopOmnitrixThreadSummary>;
++  /** Listed threads the notch leaves out, for its "N more in T3" row. */
++  readonly notchHiddenCount?: number;
++  readonly selectedThread: {
++    readonly environmentId: string;
++    readonly threadId: string;
++    readonly title: string;
++    readonly status: "running" | "waiting" | "idle" | "error";
++    readonly messages: ReadonlyArray<DesktopOmnitrixMessageSummary>;
++    readonly pendingApproval?: DesktopOmnitrixPendingApproval | null;
++    readonly pendingUserInput?: DesktopOmnitrixPendingQuestion | null;
++  } | null;
++}
++
++export interface DesktopOmnitrixOverlayStatus {
++  readonly platform: string;
++  readonly installedBuildAt?: string;
++  readonly notchSupported: boolean;
++  readonly notchVisible: boolean;
++  readonly quickChatVisible: boolean;
++  readonly dialVisible?: boolean;
++  readonly dialPinned?: boolean;
++  readonly hotkeyRegistered: string | null;
++  readonly notchDrawerHotkey?: string | null;
++  readonly dialHotkeyRegistered?: string | null;
++  readonly protocolRegistered?: boolean;
++  readonly jetrayLinked?: boolean;
++  readonly jetrayLinkPath?: string;
++}
++
++export interface DesktopOmnitrixJetrayLinkResult {
++  readonly ok: boolean;
++  readonly path: string;
++  readonly error?: string;
++}
++
++export type DesktopOmnitrixAction =
++  | { readonly type: "focus-thread"; readonly environmentId: string; readonly threadId: string }
++  | { readonly type: "select-thread"; readonly environmentId: string; readonly threadId: string }
++  | {
++      readonly type: "send-message";
++      readonly environmentId: string;
++      readonly threadId: string;
++      readonly replyId: string;
++      readonly text: string;
++      /** Clips to send with the message (files upload first; text clips join the message). */
++      readonly clipIds?: ReadonlyArray<string>;
++      /** Set by the desktop when the notch waits for the result (see completeClipAttachment). */
++      readonly requestId?: string;
++    }
++  | {
++      readonly type: "create-thread";
++      readonly environmentId: string;
++      readonly projectId: string;
++      readonly text: string;
++      readonly clipIds?: ReadonlyArray<string>;
++      readonly requestId?: string;
++    }
++  | {
++      readonly type: "approve-request";
++      readonly environmentId: string;
++      readonly threadId: string;
++      readonly requestId: string;
++      readonly decision: "accept" | "acceptForSession" | "decline";
++    }
++  | {
++      readonly type: "respond-user-input";
++      readonly environmentId: string;
++      readonly threadId: string;
++      readonly requestId: string;
++      readonly answers: Readonly<Record<string, string | ReadonlyArray<string>>>;
++    }
++  | {
++      readonly type: "dismiss-user-input";
++      readonly environmentId: string;
++      readonly threadId: string;
++      readonly requestId: string;
++    }
++  | {
++      readonly type: "stop-thread";
++      readonly environmentId: string;
++      readonly threadId: string;
++    }
++  | {
++      readonly type: "archive-thread";
++      readonly environmentId: string;
++      readonly threadId: string;
++    }
++  | {
++      readonly type: "set-model-selection";
++      readonly environmentId: string;
++      readonly threadId: string;
++      readonly modelSelection: {
++        readonly instanceId: string;
++        readonly model: string;
++      };
++    }
++  | {
++      readonly type: "set-runtime-mode";
++      readonly environmentId: string;
++      readonly threadId: string;
++      readonly runtimeMode: RuntimeMode;
++    }
++  | {
++      readonly type: "set-interaction-mode";
++      readonly environmentId: string;
++      readonly threadId: string;
++      readonly interactionMode: ProviderInteractionMode;
++    }
++  | {
++      readonly type: "new-thread-in-project";
++      readonly environmentId: string;
++      readonly projectId: string;
++      readonly modelSelection?: {
++        readonly instanceId: string;
++        readonly model: string;
++      };
++    }
++  | {
++      readonly type: "snooze-thread";
++      readonly environmentId: string;
++      readonly threadId: string;
++      readonly minutes: number;
++    }
++  | {
++      readonly type: "settle-thread";
++      readonly environmentId: string;
++      readonly threadId: string;
++    }
++  | {
++      readonly type: "drop-files";
++      /** File bytes read by the overlay (the web app cannot read arbitrary paths). */
++      readonly files: ReadonlyArray<DesktopOmnitrixFile>;
++      readonly text?: string;
++      readonly targetEnvironmentId: string;
++      readonly targetThreadId: string;
++    }
++  | { readonly type: "toggle-dial-pin"; readonly pinned: boolean }
++  | {
++      readonly type: "set-clipboard";
++      readonly surface: "notch" | "dial";
++      readonly enabled: boolean;
++    }
++  | { readonly type: "clipboard-history"; readonly clips: ReadonlyArray<DesktopOmnitrixClip> }
++  | { readonly type: "copy-clip"; readonly id: string }
++  | { readonly type: "clear-clips" }
++  | { readonly type: "pin-clip"; readonly id: string; readonly pinned: boolean }
++  | {
++      readonly type: "attach-clips";
++      readonly ids: ReadonlyArray<string>;
++      readonly targetEnvironmentId: string;
++      readonly targetThreadId: string;
++      readonly targetProjectId?: string;
++      readonly draftText?: string;
++      readonly requestId?: string;
++    }
++  | { readonly type: "mark-thread-seen"; readonly environmentId: string; readonly threadId: string }
++  | { readonly type: "pin-notch-thread"; readonly key: string; readonly pinned: boolean }
++  | { readonly type: "set-notch-chat-height"; readonly height: number }
++  | { readonly type: "open-settings" }
++  | { readonly type: "open-model-settings" }
++  | { readonly type: "open-new-thread-page" }
++  | { readonly type: "open-artifacts" }
++  | { readonly type: "open-screenshots-folder" }
++  | { readonly type: "disable-watch" }
++  | { readonly type: "open-external-url"; readonly url: string }
++  /** Reveals a file a chat reply links to in Finder (never opens or runs it). */
++  | { readonly type: "reveal-file"; readonly path: string }
++  | { readonly type: "add-project" }
++  | { readonly type: "open-pull-requests" }
++  | { readonly type: "open-usage"; readonly manage?: boolean }
++  | { readonly type: "refresh-usage"; readonly manual?: boolean }
++  | { readonly type: "fire-wheel-action"; readonly actionId: string }
++  | {
++      readonly type: "deep-link";
++      readonly route: "thread" | "new" | "hub" | "quickchat" | "capture";
++      readonly threadId?: string;
++      readonly prompt?: string;
++    }
++  | { readonly type: "toggle-notch"; readonly enabled: boolean };
++
++export interface DesktopOmnitrixBridge {
++  syncConfig: (config: DesktopOmnitrixOverlayConfig) => Promise<DesktopOmnitrixOverlayStatus>;
++  syncState: (state: DesktopOmnitrixOverlayState) => Promise<void>;
++  toggleQuickChat: (
++    open?: boolean,
++    meta?: { readonly threadId?: string; readonly environmentId?: string },
++  ) => Promise<boolean>;
++  previewNotchPeek: () => Promise<void>;
++  toggleNotchDrawer?: () => Promise<void>;
++  setDialPinned?: (pinned: boolean) => Promise<DesktopOmnitrixOverlayStatus>;
++  summonDial?: (atCursor?: boolean) => Promise<boolean>;
++  resetDialPosition?: () => Promise<void>;
++  linkJetray?: () => Promise<DesktopOmnitrixJetrayLinkResult>;
++  unlinkJetray?: () => Promise<boolean>;
++  testJetrayLink?: () => Promise<boolean>;
++  chooseOpenDesignApp?: () => Promise<string | null>;
++  getStatus: () => Promise<DesktopOmnitrixOverlayStatus>;
++  captureClips?: (
++    items: ReadonlyArray<DesktopOmnitrixCaptureItem>,
++  ) => Promise<DesktopOmnitrixCaptureResult>;
++  readClips?: (ids: ReadonlyArray<string>) => Promise<DesktopOmnitrixClipContents>;
++  listClips?: () => Promise<ReadonlyArray<DesktopOmnitrixClip>>;
++  updateClip?: (action: "copy" | "remove" | "pin" | "unpin", id: string) => Promise<boolean>;
++  attachClips?: (
++    action: Extract<DesktopOmnitrixAction, { type: "attach-clips" }>,
++  ) => Promise<boolean>;
++  completeClipAttachment?: (requestId: string, ok: boolean) => void;
++  onAction: (listener: (action: DesktopOmnitrixAction) => void) => () => void;
+ }
+ 
+ /** Renderer callback invoked by Electron with a fresh user gesture before display-media capture. */
+diff --git a/packages/contracts/src/model.ts b/packages/contracts/src/model.ts
+index 1a2a519e1abc714aed1498e7e1e3f7492f964371..88dc4258bd46f4265b113beafd57cd5ceb8a7bdb 100644
+--- a/packages/contracts/src/model.ts
++++ b/packages/contracts/src/model.ts
+@@ -124,6 +124,7 @@ const MUSE_DRIVER_KIND = ProviderDriverKind.make("muse");
+ const PI_DRIVER_KIND = ProviderDriverKind.make("pi");
+ const ACP_REGISTRY_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
+ const OPENCODE_DRIVER_KIND = ProviderDriverKind.make("opencode");
++const OPEN_DESIGN_DRIVER_KIND = ProviderDriverKind.make("openDesign");
+ 
+ export const DEFAULT_MODEL = "gpt-6-astra";
+ 
+@@ -155,6 +156,7 @@ export const DEFAULT_MODEL_BY_PROVIDER: Partial<Record<ProviderDriverKind, strin
+   // "default" defers to the user's own Pi settings.json model selection.
+   [PI_DRIVER_KIND]: "default",
+   [OPENCODE_DRIVER_KIND]: "openai/gpt-5",
++  [OPEN_DESIGN_DRIVER_KIND]: "amr:deepseek-v4.1-flash",
+   [ProviderDriverKind.make("antigravity")]: ANTIGRAVITY_DEFAULT_MODEL,
+ };
+ 
+@@ -206,4 +208,5 @@ export const PROVIDER_DISPLAY_NAMES: Partial<Record<ProviderDriverKind, string>>
+   [ACP_REGISTRY_DRIVER_KIND]: "ACP Registry",
+   [PI_DRIVER_KIND]: "Pi",
+   [OPENCODE_DRIVER_KIND]: "OpenCode",
++  [OPEN_DESIGN_DRIVER_KIND]: "Open Design",
+ };
+diff --git a/packages/contracts/src/orchestrationV2.ts b/packages/contracts/src/orchestrationV2.ts
+index 573607abc7e97450425bae03401b3030516b33c1..7b4d49abee2278e0464bd25eea7f09120511a8d1 100644
+--- a/packages/contracts/src/orchestrationV2.ts
++++ b/packages/contracts/src/orchestrationV2.ts
+@@ -2295,6 +2295,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
+   goal: Schema.optional(Schema.NullOr(OrchestrationV2ProviderGoal)),
+   itemCount: NonNegativeInt,
+   visibleItemCount: NonNegativeInt,
++  /** Distinct file paths touched by file_change turn items on this thread. */
++  changedFileCount: Schema.optional(NonNegativeInt),
+   createdAt: Schema.DateTimeUtc,
+   updatedAt: Schema.DateTimeUtc,
+   archivedAt: Schema.NullOr(Schema.DateTimeUtc),
+diff --git a/packages/contracts/src/project.ts b/packages/contracts/src/project.ts
+index 80848ba81f55784bce94210b40d475ce60b80f21..90b33684c315ced1275a1ba9e883f66c7dbd0f72 100644
+--- a/packages/contracts/src/project.ts
++++ b/packages/contracts/src/project.ts
+@@ -517,9 +517,32 @@ export const ProjectWriteFileInput = Schema.Struct({
+   cwd: TrimmedNonEmptyString,
+   relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_WRITE_FILE_PATH_MAX_LENGTH)),
+   contents: Schema.String,
++  /** How `contents` is encoded; text when absent. */
++  encoding: Schema.optionalKey(Schema.Literals(["base64"])),
++  /** Never replace a file: pick `name-2.ext` and so on when the name is taken. */
++  keepExisting: Schema.optionalKey(Schema.Boolean),
+ });
+ export type ProjectWriteFileInput = typeof ProjectWriteFileInput.Type;
+ 
++export const ProjectListArtifactsInput = Schema.Struct({
++  cwd: TrimmedNonEmptyString,
++});
++export type ProjectListArtifactsInput = typeof ProjectListArtifactsInput.Type;
++
++export const ProjectListArtifactsResult = Schema.Struct({
++  /** Newest first. */
++  files: Schema.Array(
++    Schema.Struct({
++      path: Schema.NonEmptyString,
++      byteLength: Schema.Number,
++      /** Epoch milliseconds. */
++      modifiedAt: Schema.Number,
++    }),
++  ),
++  truncated: Schema.Boolean,
++});
++export type ProjectListArtifactsResult = typeof ProjectListArtifactsResult.Type;
++
+ export const ProjectWriteFileResult = Schema.Struct({
+   relativePath: Schema.NonEmptyString,
+ });
+diff --git a/packages/contracts/src/providerUsageLimits.ts b/packages/contracts/src/providerUsageLimits.ts
+index 446d4f1f318496b5ec0747b1eac33875d557122e..df9669bdcca448de48f451d25620ccadc5af6822 100644
+--- a/packages/contracts/src/providerUsageLimits.ts
++++ b/packages/contracts/src/providerUsageLimits.ts
+@@ -14,6 +14,7 @@ export const ServerProviderUsageWindow = Schema.Struct({
+   id: TrimmedNonEmptyString,
+   kind: Schema.Literals(["session", "weekly", "monthly", "other"]),
+   label: TrimmedNonEmptyString,
++  checkedAt: Schema.optional(IsoDateTime),
+   /** When present, this limit applies only to these provider model IDs. */
+   modelIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+   providerIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+@@ -23,6 +24,26 @@ export const ServerProviderUsageWindow = Schema.Struct({
+ });
+ export type ServerProviderUsageWindow = typeof ServerProviderUsageWindow.Type;
+ 
++export const USER_USAGE_RESERVE_CODE = "t3_usage_reserve";
++
++export const UsageReserve = Schema.Struct({
++  instanceId: ProviderInstanceId,
++  accountIdentity: TrimmedNonEmptyString,
++  windowId: TrimmedNonEmptyString,
++  windowKind: ServerProviderUsageWindow.fields.kind,
++  label: TrimmedNonEmptyString,
++  minimumRemaining: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 })),
++  modelIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
++  providerIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
++  revision: TrimmedNonEmptyString,
++});
++export type UsageReserve = typeof UsageReserve.Type;
++
++export const UsageReserveEdit = Schema.Struct({
++  expectedRevision: Schema.NullOr(TrimmedNonEmptyString),
++  value: Schema.NullOr(UsageReserve),
++});
++
+ /** One kind of banked reset, such as Claude's weekly reset or its Fable-only reset. */
+ export const ServerProviderResetCreditOption = Schema.Struct({
+   creditId: TrimmedNonEmptyString,
+diff --git a/packages/contracts/src/rpc.ts b/packages/contracts/src/rpc.ts
+index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c211f15689 100644
+--- a/packages/contracts/src/rpc.ts
++++ b/packages/contracts/src/rpc.ts
+@@ -37,7 +37,7 @@ import * as Schema from "effect/Schema";
+ import * as Rpc from "effect/rpc/Rpc";
+ import * as RpcGroup from "effect/rpc/RpcGroup";
+ import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
+-import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
++import { ProjectId, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+ import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
+ import { SecretReference } from "./secretReference.ts";
+ import {
+@@ -101,6 +101,21 @@ import {
+   AgentSessionScanResult,
+   AgentSessionScanError,
+ } from "./agentSessions.ts";
++import {
++  ProviderImportCancelInput,
++  ProviderImportCancelResult,
++  ProviderImportJobListEvent,
++  ProviderImportListProjectChatsInput,
++  ProviderImportListProjectChatsResult,
++  ProviderImportOperationError,
++  ProviderImportScanInput,
++  ProviderImportScanResult,
++  ProviderImportStartInput,
++  ProviderImportStartResult,
++  ProviderImportSubscribeInput,
++  ProviderImportUndoInput,
++  ProviderImportUndoResult,
++} from "./providerImport.ts";
+ import {
+   AssetAccessError,
+   AssetCreateUrlInput,
+@@ -271,6 +286,8 @@ import {
+   ProjectListEntriesError,
+   ProjectListEntriesInput,
+   ProjectListEntriesResult,
++  ProjectListArtifactsInput,
++  ProjectListArtifactsResult,
+   ProjectListIgnoredFilesInput,
+   ProjectListIgnoredFilesResult,
+   ProjectReadFileError,
+@@ -443,6 +460,7 @@ import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
+ export const WS_METHODS = {
+   projectsListEntries: "projects.listEntries",
+   projectsListIgnoredFiles: "projects.listIgnoredFiles",
++  projectsListArtifacts: "projects.listArtifacts",
+   projectsReadFile: "projects.readFile",
+   projectsSearchContents: "projects.searchContents",
+   projectsSearchEntries: "projects.searchEntries",
+@@ -458,6 +476,12 @@ export const WS_METHODS = {
+   filesystemGetMetadata: "filesystem.getMetadata",
+   agentSessionsScan: "agentSessions.scan",
+   agentSessionsImport: "agentSessions.import",
++  providerImportScan: "providerImport.scan",
++  providerImportListProjectChats: "providerImport.listProjectChats",
++  providerImportStart: "providerImport.start",
++  providerImportCancel: "providerImport.cancel",
++  providerImportUndo: "providerImport.undo",
++  subscribeProviderImports: "subscribeProviderImports",
+   assetsCreateUrl: "assets.createUrl",
+   assetsPersistChatAttachments: "assets.persistChatAttachments",
+   attachmentsCreateUploadUrl: "attachments.createUploadUrl",
+@@ -572,6 +596,11 @@ export const WS_METHODS = {
+   serverRetryResourceTelemetry: "server.retryResourceTelemetry",
+   serverCheckOtlpEndpoint: "server.checkOtlpEndpoint",
+   serverListTextGeneratorModels: "server.listTextGeneratorModels",
++  serverEnhancePrompt: "server.enhancePrompt",
++  serverCustomUpdate: "server.customUpdate",
++  serverOpenDesignStudio: "server.openDesignStudio",
++  serverOmnitrixConfigGet: "server.omnitrixConfigGet",
++  serverOmnitrixConfigUpdate: "server.omnitrixConfigUpdate",
+   serverPrepareTriage: "server.prepareTriage",
+   serverSignalProcess: "server.signalProcess",
+   serverReportClientActivity: "server.reportClientActivity",
+@@ -1058,6 +1087,510 @@ const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGen
+   error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
+ });
+ 
++const WsServerEnhancePromptRpc = Rpc.make(WS_METHODS.serverEnhancePrompt, {
++  payload: Schema.Struct({
++    prompt: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(32000)),
++    projectId: Schema.optional(ProjectId),
++    creativity: Schema.optional(Schema.Literals(["low", "medium", "high"])),
++    style: Schema.optional(Schema.Literals(["default", "concise", "technical", "design"])),
++    customInstructions: Schema.optional(Schema.String.check(Schema.isMaxLength(1500))),
++    preferredInstanceId: Schema.optional(ProviderInstanceId),
++    preferredModel: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
++    allowFallback: Schema.optional(Schema.Boolean),
++    context: Schema.optional(
++      Schema.Struct({
++        threadTitle: Schema.optional(Schema.String),
++        projectName: Schema.optional(Schema.String),
++        provider: Schema.optional(Schema.String),
++        activeOptions: Schema.optional(Schema.Array(Schema.String)),
++        attachedFiles: Schema.optional(Schema.Array(Schema.String)),
++        recentMessages: Schema.optional(
++          Schema.Array(
++            Schema.Struct({
++              role: Schema.Literals(["user", "assistant"]),
++              text: Schema.String.check(Schema.isMaxLength(2000)),
++            }),
++          ),
++        ),
++      }),
++    ),
++  }),
++  success: Schema.Struct({ text: TrimmedNonEmptyString, model: Schema.String }),
++  error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
++});
++
++const OmnitrixDialPrefsSchema = Schema.Struct({
++  motionStyle: Schema.Literals(["fluid", "snappy", "minimal"]),
++  reduceMotion: Schema.Boolean,
++  dialPinned: Schema.Boolean,
++  dialVisibility: Schema.Literals(["t3-only", "always", "when-needed", "hotkey-only"]),
++  dialHotkey: Schema.String,
++  dialSize: Schema.Number,
++  dialOpacity: Schema.Number,
++  notchAutoPeekOnWaiting: Schema.Boolean,
++  notchAutoPeekOnFinished: Schema.Boolean,
++  notchUrgentPeekInFullscreen: Schema.Boolean,
++  notchClipboard: Schema.Boolean,
++  dialClipboard: Schema.Boolean,
++  dialFileDrop: Schema.Boolean,
++  globalHotkeysEnabled: Schema.Boolean,
++});
++
++const OmnitrixNotchPrefsSchema = Schema.Struct({
++  pillOnNonNotch: Schema.Boolean,
++  fileDrop: Schema.Boolean,
++  showPrs: Schema.Boolean,
++  showUsage: Schema.Boolean,
++  showClips: Schema.Boolean,
++  autoPeekOnLowUsage: Schema.Boolean,
++  drawerHotkey: Schema.String,
++  defaultView: Schema.Literals(["overview", "waiting", "running", "results", "recent"]),
++  defaultProject: Schema.String,
++  pinnedThreads: Schema.Array(Schema.String),
++  overviewRunning: Schema.Boolean,
++  overviewResults: Schema.Boolean,
++  overviewRecent: Schema.Boolean,
++  chatHeight: Schema.Number,
++  preventMissionControl: Schema.Boolean,
++});
++
++const OmnitrixServerConfigSchema = Schema.Struct({
++  schemaVersion: Schema.Literal(1),
++  preset: Schema.Literals(["full", "essentials", "vanilla", "custom"]),
++  modules: Schema.Struct({
++    flyingWatch: Schema.Struct({ enabled: Schema.Boolean }),
++    notchHud: Schema.Struct({
++      enabled: Schema.Boolean,
++      hideInFullscreen: Schema.Boolean,
++      screenShareStealth: Schema.Boolean,
++    }),
++    quickChat: Schema.Struct({
++      enabled: Schema.Boolean,
++      hotkey: Schema.String,
++      screenShareStealth: Schema.Boolean,
++    }),
++    openDesignStudio: Schema.Struct({
++      enabled: Schema.Boolean,
++      autoStartHeadlessDaemon: Schema.Boolean,
++    }),
++    promptEnhancer: Schema.Struct({ enabled: Schema.Boolean }),
++    previewStudio: Schema.Struct({
++      enabled: Schema.Boolean,
++      autoApplyLiveCode: Schema.Boolean,
++    }),
++    inlineMediaAndReasoning: Schema.Struct({ enabled: Schema.Boolean }),
++    projectsRail: Schema.Struct({
++      enabled: Schema.Boolean,
++      collapsibleIconRail: Schema.Boolean,
++      smartIconGenerator: Schema.Boolean,
++    }),
++    artifactsExplorer: Schema.Struct({ enabled: Schema.Boolean }),
++    pooledUsage: Schema.Struct({ enabled: Schema.Boolean }),
++    enhancedModelPicker: Schema.Struct({
++      enabled: Schema.Boolean,
++      showCreditTiers: Schema.Boolean,
++    }),
++    omnitrixControlCenter: Schema.Struct({ enabled: Schema.Boolean }),
++  }),
++  dial: Schema.optional(OmnitrixDialPrefsSchema),
++  notch: Schema.optional(OmnitrixNotchPrefsSchema),
++  updatedAt: Schema.String,
++});
++
++const OmnitrixHelperStatusSchema = Schema.Struct({
++  running: Schema.Boolean,
++  version: Schema.NullOr(Schema.String),
++  platform: Schema.NullOr(Schema.String),
++  notchSupported: Schema.Boolean,
++  raycastInstalled: Schema.Boolean,
++});
++
++const WsServerOmnitrixConfigGetRpc = Rpc.make(WS_METHODS.serverOmnitrixConfigGet, {
++  payload: Schema.Struct({}),
++  success: Schema.Struct({
++    config: OmnitrixServerConfigSchema,
++    helper: OmnitrixHelperStatusSchema,
++  }),
++  error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
++});
++
++const WsServerOmnitrixConfigUpdateRpc = Rpc.make(WS_METHODS.serverOmnitrixConfigUpdate, {
++  payload: Schema.Struct({
++    patch: Schema.Struct({
++      preset: Schema.optional(Schema.Literals(["full", "essentials", "vanilla", "custom"])),
++      modules: Schema.optional(
++        Schema.Struct({
++          flyingWatch: Schema.optional(Schema.Struct({ enabled: Schema.optional(Schema.Boolean) })),
++          notchHud: Schema.optional(
++            Schema.Struct({
++              enabled: Schema.optional(Schema.Boolean),
++              hideInFullscreen: Schema.optional(Schema.Boolean),
++              screenShareStealth: Schema.optional(Schema.Boolean),
++            }),
++          ),
++          quickChat: Schema.optional(
++            Schema.Struct({
++              enabled: Schema.optional(Schema.Boolean),
++              hotkey: Schema.optional(Schema.String),
++              screenShareStealth: Schema.optional(Schema.Boolean),
++            }),
++          ),
++          openDesignStudio: Schema.optional(
++            Schema.Struct({
++              enabled: Schema.optional(Schema.Boolean),
++              autoStartHeadlessDaemon: Schema.optional(Schema.Boolean),
++            }),
++          ),
++          promptEnhancer: Schema.optional(
++            Schema.Struct({ enabled: Schema.optional(Schema.Boolean) }),
++          ),
++          previewStudio: Schema.optional(
++            Schema.Struct({
++              enabled: Schema.optional(Schema.Boolean),
++              autoApplyLiveCode: Schema.optional(Schema.Boolean),
++            }),
++          ),
++          inlineMediaAndReasoning: Schema.optional(
++            Schema.Struct({ enabled: Schema.optional(Schema.Boolean) }),
++          ),
++          projectsRail: Schema.optional(
++            Schema.Struct({
++              enabled: Schema.optional(Schema.Boolean),
++              collapsibleIconRail: Schema.optional(Schema.Boolean),
++              smartIconGenerator: Schema.optional(Schema.Boolean),
++            }),
++          ),
++          artifactsExplorer: Schema.optional(
++            Schema.Struct({ enabled: Schema.optional(Schema.Boolean) }),
++          ),
++          pooledUsage: Schema.optional(Schema.Struct({ enabled: Schema.optional(Schema.Boolean) })),
++          enhancedModelPicker: Schema.optional(
++            Schema.Struct({
++              enabled: Schema.optional(Schema.Boolean),
++              showCreditTiers: Schema.optional(Schema.Boolean),
++            }),
++          ),
++        }),
++      ),
++      dial: Schema.optional(
++        Schema.Struct({
++          motionStyle: Schema.optional(Schema.Literals(["fluid", "snappy", "minimal"])),
++          reduceMotion: Schema.optional(Schema.Boolean),
++          dialPinned: Schema.optional(Schema.Boolean),
++          dialVisibility: Schema.optional(
++            Schema.Literals(["t3-only", "always", "when-needed", "hotkey-only"]),
++          ),
++          dialHotkey: Schema.optional(Schema.String),
++          dialSize: Schema.optional(Schema.Number),
++          dialOpacity: Schema.optional(Schema.Number),
++          notchAutoPeekOnWaiting: Schema.optional(Schema.Boolean),
++          notchAutoPeekOnFinished: Schema.optional(Schema.Boolean),
++          notchUrgentPeekInFullscreen: Schema.optional(Schema.Boolean),
++          notchClipboard: Schema.optional(Schema.Boolean),
++          dialClipboard: Schema.optional(Schema.Boolean),
++          dialFileDrop: Schema.optional(Schema.Boolean),
++          globalHotkeysEnabled: Schema.optional(Schema.Boolean),
++        }),
++      ),
++      notch: Schema.optional(
++        Schema.Struct({
++          pillOnNonNotch: Schema.optional(Schema.Boolean),
++          fileDrop: Schema.optional(Schema.Boolean),
++          showPrs: Schema.optional(Schema.Boolean),
++          showUsage: Schema.optional(Schema.Boolean),
++          showClips: Schema.optional(Schema.Boolean),
++          autoPeekOnLowUsage: Schema.optional(Schema.Boolean),
++          drawerHotkey: Schema.optional(Schema.String),
++          defaultView: Schema.optional(
++            Schema.Literals(["overview", "waiting", "running", "results", "recent"]),
++          ),
++          defaultProject: Schema.optional(Schema.String),
++          pinnedThreads: Schema.optional(Schema.Array(Schema.String)),
++          overviewRunning: Schema.optional(Schema.Boolean),
++          overviewResults: Schema.optional(Schema.Boolean),
++          overviewRecent: Schema.optional(Schema.Boolean),
++          chatHeight: Schema.optional(Schema.Number),
++          preventMissionControl: Schema.optional(Schema.Boolean),
++        }),
++      ),
++    }),
++  }),
++  success: Schema.Struct({
++    config: OmnitrixServerConfigSchema,
++    helper: OmnitrixHelperStatusSchema,
++  }),
++  error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
++});
++
++const WsServerCustomUpdateRpc = Rpc.make(WS_METHODS.serverCustomUpdate, {
++  payload: Schema.Struct({
++    /** "check" compares versions; "update" updates official T3 Code and installs the latest Omnitrix release. */
++    action: Schema.Literals(["check", "update", "update-omnitrix"]),
++  }),
++  success: Schema.Struct({
++    officialInstalled: Schema.NullOr(Schema.String),
++    officialLatest: Schema.NullOr(Schema.String),
++    omnitrixInstalledTag: Schema.NullOr(Schema.String),
++    omnitrixInstalledBase: Schema.NullOr(Schema.String),
++    omnitrixLatestTag: Schema.NullOr(Schema.String),
++    omnitrixBuiltFor: Schema.NullOr(Schema.String),
++    releaseRepo: Schema.String,
++    officialRunning: Schema.Boolean,
++    isolatedIdentity: Schema.optional(Schema.Boolean),
++    updateRunning: Schema.Boolean,
++    started: Schema.Boolean,
++    lastUpdate: Schema.NullOr(
++      Schema.Struct({
++        state: Schema.String,
++        finishedAt: Schema.NullOr(Schema.String),
++        summary: Schema.NullOr(Schema.String),
++        error: Schema.NullOr(Schema.String),
++        steps: Schema.Array(Schema.String),
++      }),
++    ),
++    summary: Schema.String,
++  }),
++  error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
++});
++
++const WsServerOpenDesignStudioRpc = Rpc.make(WS_METHODS.serverOpenDesignStudio, {
++  payload: Schema.Struct({
++    action: Schema.optional(
++      Schema.Literals([
++        "inspect",
++        "reconnect",
++        "prewarm",
++        "create",
++        "lint",
++        "catalog",
++        "saveMemory",
++        "export",
++        "handoff",
++        "scanRepoTokens",
++        "inspectSpec",
++      ]),
++    ),
++    cwd: Schema.optional(Schema.NullOr(Schema.String)),
++    lintTarget: Schema.optional(
++      Schema.Struct({
++        previewUrl: Schema.optional(Schema.NullOr(Schema.String)),
++        filePath: Schema.optional(Schema.NullOr(Schema.String)),
++        title: Schema.optional(Schema.NullOr(Schema.String)),
++      }),
++    ),
++    specTarget: Schema.optional(
++      Schema.Struct({
++        previewUrl: Schema.optional(Schema.NullOr(Schema.String)),
++        filePath: Schema.optional(Schema.NullOr(Schema.String)),
++        title: Schema.optional(Schema.NullOr(Schema.String)),
++      }),
++    ),
++    memoryUpdate: Schema.optional(
++      Schema.Struct({
++        index: Schema.optional(Schema.String),
++        enabled: Schema.optional(Schema.Boolean),
++      }),
++    ),
++    exportTarget: Schema.optional(
++      Schema.Struct({
++        projectId: Schema.optional(Schema.NullOr(Schema.String)),
++        filePath: Schema.String,
++        absolutePath: Schema.optional(Schema.NullOr(Schema.String)),
++        title: Schema.optional(Schema.NullOr(Schema.String)),
++        format: Schema.Literals(["pdf", "png", "pptx", "html"]),
++        deck: Schema.optional(Schema.Boolean),
++      }),
++    ),
++    handoffTarget: Schema.optional(
++      Schema.Struct({
++        sourcePath: Schema.String,
++        targetCwd: Schema.String,
++        subdir: Schema.optional(Schema.String),
++      }),
++    ),
++    create: Schema.optional(
++      Schema.Struct({
++        title: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(120)),
++        category: Schema.optional(Schema.String),
++        summary: Schema.optional(Schema.String),
++        swatches: Schema.optional(Schema.Array(Schema.String)),
++        fontDisplay: Schema.optional(Schema.NullOr(Schema.String)),
++        fontBody: Schema.optional(Schema.NullOr(Schema.String)),
++        fontMono: Schema.optional(Schema.NullOr(Schema.String)),
++        radius: Schema.optional(Schema.Literals(["sharp", "subtle", "rounded", "pill"])),
++        sourceNotes: Schema.optional(Schema.String),
++        body: Schema.optional(Schema.String),
++        files: Schema.optional(
++          Schema.Array(
++            Schema.Struct({
++              name: Schema.String,
++              mimeType: Schema.String,
++              textContent: Schema.optional(Schema.NullOr(Schema.String)),
++            }),
++          ),
++        ),
++      }),
++    ),
++  }),
++  success: Schema.Struct({
++    connected: Schema.Boolean,
++    version: Schema.NullOr(Schema.String),
++    daemonUrl: Schema.NullOr(Schema.String),
++    webUrl: Schema.NullOr(Schema.String),
++    error: Schema.NullOr(Schema.String),
++    createdDesignSystemId: Schema.NullOr(Schema.String),
++    lintResult: Schema.NullOr(
++      Schema.Struct({
++        checkedTitle: Schema.NullOr(Schema.String),
++        agentMessage: Schema.String,
++        findings: Schema.Array(
++          Schema.Struct({
++            severity: Schema.String,
++            id: Schema.String,
++            message: Schema.String,
++            fix: Schema.NullOr(Schema.String),
++            snippet: Schema.NullOr(Schema.String),
++          }),
++        ),
++      }),
++    ),
++    previews: Schema.Array(
++      Schema.Struct({
++        id: Schema.String,
++        title: Schema.String,
++        filePath: Schema.String,
++        absolutePath: Schema.NullOr(Schema.String),
++        previewUrl: Schema.NullOr(Schema.String),
++        studioUrl: Schema.NullOr(Schema.String),
++        kind: Schema.Literals(["html", "image", "video", "audio", "pdf", "other"]),
++        projectId: Schema.NullOr(Schema.String),
++        projectName: Schema.NullOr(Schema.String),
++        updatedAt: Schema.NullOr(Schema.String),
++      }),
++    ),
++    designSystems: Schema.Array(
++      Schema.Struct({
++        id: Schema.String,
++        title: Schema.String,
++        category: Schema.String,
++        summary: Schema.NullOr(Schema.String),
++        swatches: Schema.Array(Schema.String),
++        fontDisplay: Schema.NullOr(Schema.String),
++        fontBody: Schema.NullOr(Schema.String),
++        fontMono: Schema.NullOr(Schema.String),
++        showcaseUrl: Schema.String,
++      }),
++    ),
++    skills: Schema.optional(
++      Schema.Array(
++        Schema.Struct({
++          id: Schema.String,
++          name: Schema.String,
++          description: Schema.NullOr(Schema.String),
++          category: Schema.String,
++        }),
++      ),
++    ),
++    templates: Schema.optional(
++      Schema.Array(
++        Schema.Struct({
++          id: Schema.String,
++          name: Schema.String,
++          description: Schema.NullOr(Schema.String),
++          category: Schema.String,
++        }),
++      ),
++    ),
++    memory: Schema.optional(
++      Schema.NullOr(
++        Schema.Struct({
++          enabled: Schema.Boolean,
++          index: Schema.String,
++          entryCount: Schema.Number,
++        }),
++      ),
++    ),
++    cloudAccount: Schema.optional(
++      Schema.NullOr(
++        Schema.Struct({
++          authenticated: Schema.Boolean,
++          plan: Schema.NullOr(Schema.String),
++          balanceUsd: Schema.NullOr(Schema.String),
++          modelCount: Schema.Number,
++        }),
++      ),
++    ),
++    exportResult: Schema.optional(
++      Schema.NullOr(
++        Schema.Struct({
++          ok: Schema.Boolean,
++          format: Schema.String,
++          outputPath: Schema.NullOr(Schema.String),
++          bytes: Schema.Number,
++          error: Schema.NullOr(Schema.String),
++        }),
++      ),
++    ),
++    handoffResult: Schema.optional(
++      Schema.NullOr(
++        Schema.Struct({
++          ok: Schema.Boolean,
++          outputPath: Schema.NullOr(Schema.String),
++          copiedFiles: Schema.Array(Schema.String),
++          error: Schema.NullOr(Schema.String),
++        }),
++      ),
++    ),
++    repoTokens: Schema.optional(
++      Schema.NullOr(
++        Schema.Struct({
++          workspaceName: Schema.String,
++          colors: Schema.Array(
++            Schema.Struct({
++              name: Schema.String,
++              value: Schema.String,
++            }),
++          ),
++          fonts: Schema.Array(Schema.String),
++          radii: Schema.Array(
++            Schema.Struct({
++              name: Schema.String,
++              value: Schema.String,
++            }),
++          ),
++          stack: Schema.Array(Schema.String),
++          sourceFiles: Schema.Array(Schema.String),
++        }),
++      ),
++    ),
++    artifactSpec: Schema.optional(
++      Schema.NullOr(
++        Schema.Struct({
++          title: Schema.NullOr(Schema.String),
++          colors: Schema.Array(
++            Schema.Struct({
++              value: Schema.String,
++              count: Schema.Number,
++              varName: Schema.NullOr(Schema.String),
++            }),
++          ),
++          fonts: Schema.Array(Schema.String),
++          cssVariables: Schema.Array(
++            Schema.Struct({
++              name: Schema.String,
++              value: Schema.String,
++            }),
++          ),
++          sections: Schema.Array(Schema.String),
++          tailwindThemeCss: Schema.String,
++          cssTokens: Schema.String,
++        }),
++      ),
++    ),
++  }),
++  error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
++});
++
+ const WsServerPrepareTriageRpc = Rpc.make(WS_METHODS.serverPrepareTriage, {
+   payload: ServerPrepareTriageInput,
+   success: ServerPrepareTriageResult,
+@@ -1540,6 +2073,12 @@ const WsProjectsListIgnoredFilesRpc = Rpc.make(WS_METHODS.projectsListIgnoredFil
+   error: Schema.Union([ProjectListEntriesError, EnvironmentAuthorizationError]),
+ });
+ 
++const WsProjectsListArtifactsRpc = Rpc.make(WS_METHODS.projectsListArtifacts, {
++  payload: ProjectListArtifactsInput,
++  success: ProjectListArtifactsResult,
++  error: Schema.Union([ProjectListEntriesError, EnvironmentAuthorizationError]),
++});
++
+ const WsProjectsReadFileRpc = Rpc.make(WS_METHODS.projectsReadFile, {
+   payload: ProjectReadFileInput,
+   success: ProjectReadFileResult,
+@@ -1610,6 +2149,43 @@ const WsAgentSessionsImportRpc = Rpc.make(WS_METHODS.agentSessionsImport, {
+   ]),
+ });
+ 
++const WsProviderImportScanRpc = Rpc.make(WS_METHODS.providerImportScan, {
++  payload: ProviderImportScanInput,
++  success: ProviderImportScanResult,
++  error: Schema.Union([ProviderImportOperationError, EnvironmentAuthorizationError]),
++});
++
++const WsProviderImportListProjectChatsRpc = Rpc.make(WS_METHODS.providerImportListProjectChats, {
++  payload: ProviderImportListProjectChatsInput,
++  success: ProviderImportListProjectChatsResult,
++  error: Schema.Union([ProviderImportOperationError, EnvironmentAuthorizationError]),
++});
++
++const WsProviderImportStartRpc = Rpc.make(WS_METHODS.providerImportStart, {
++  payload: ProviderImportStartInput,
++  success: ProviderImportStartResult,
++  error: Schema.Union([ProviderImportOperationError, EnvironmentAuthorizationError]),
++});
++
++const WsProviderImportCancelRpc = Rpc.make(WS_METHODS.providerImportCancel, {
++  payload: ProviderImportCancelInput,
++  success: ProviderImportCancelResult,
++  error: Schema.Union([ProviderImportOperationError, EnvironmentAuthorizationError]),
++});
++
++const WsProviderImportUndoRpc = Rpc.make(WS_METHODS.providerImportUndo, {
++  payload: ProviderImportUndoInput,
++  success: ProviderImportUndoResult,
++  error: Schema.Union([ProviderImportOperationError, EnvironmentAuthorizationError]),
++});
++
++const WsSubscribeProviderImportsRpc = Rpc.make(WS_METHODS.subscribeProviderImports, {
++  payload: ProviderImportSubscribeInput,
++  success: ProviderImportJobListEvent,
++  error: EnvironmentAuthorizationError,
++  stream: true,
++});
++
+ const WsAssetsCreateUrlRpc = Rpc.make(WS_METHODS.assetsCreateUrl, {
+   payload: AssetCreateUrlInput,
+   success: AssetCreateUrlResult,
+@@ -2326,6 +2902,11 @@ export const WsRpcGroup = RpcGroup.make(
+   WsServerRetryResourceTelemetryRpc,
+   WsServerCheckOtlpEndpointRpc,
+   WsServerListTextGeneratorModelsRpc,
++  WsServerEnhancePromptRpc,
++  WsServerCustomUpdateRpc,
++  WsServerOpenDesignStudioRpc,
++  WsServerOmnitrixConfigGetRpc,
++  WsServerOmnitrixConfigUpdateRpc,
+   WsServerPrepareTriageRpc,
+   WsServerGetUsageSummaryRpc,
+   WsServerRefreshUsageRatesRpc,
+@@ -2392,6 +2973,7 @@ export const WsRpcGroup = RpcGroup.make(
+   WsSubscribeProjectClonesRpc,
+   WsProjectsListEntriesRpc,
+   WsProjectsListIgnoredFilesRpc,
++  WsProjectsListArtifactsRpc,
+   WsProjectsReadFileRpc,
+   WsProjectsSearchContentsRpc,
+   WsProjectsSearchEntriesRpc,
+@@ -2405,6 +2987,12 @@ export const WsRpcGroup = RpcGroup.make(
+   WsFilesystemGetMetadataRpc,
+   WsAgentSessionsScanRpc,
+   WsAgentSessionsImportRpc,
++  WsProviderImportScanRpc,
++  WsProviderImportListProjectChatsRpc,
++  WsProviderImportStartRpc,
++  WsProviderImportCancelRpc,
++  WsProviderImportUndoRpc,
++  WsSubscribeProviderImportsRpc,
+   WsAssetsCreateUrlRpc,
+   WsAssetsPersistChatAttachmentsRpc,
+   WsAttachmentsCreateUploadUrlRpc,
+diff --git a/packages/contracts/src/server.ts b/packages/contracts/src/server.ts
+index f074b8f6a3e4611ba19dd7339ab7e7438a6c1e85..fa76e27ef7e50d24f70b07dad9147e626b60fc93 100644
+--- a/packages/contracts/src/server.ts
++++ b/packages/contracts/src/server.ts
+@@ -27,6 +27,7 @@ import { ManagedPolicySummary } from "./managedPolicy.ts";
+ import { ModelCapabilities, ProviderOptionDescriptor } from "./model.ts";
+ import { RuntimeMode } from "./providerPolicy.ts";
+ import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
++import { ProviderImportCapabilities } from "./providerImport.ts";
+ import { ServerProviderUsageLimits, UsageLimitSourceSnapshots } from "./providerUsageLimits.ts";
+ import { ServerSettings } from "./settings.ts";
+ import { DesktopUpdateChannelSchema } from "./ipc.ts";
+@@ -257,6 +258,7 @@ export const ServerProvider = Schema.Struct({
+       canDelete: Schema.optional(Schema.Boolean),
+     }),
+   ),
++  importCapabilities: Schema.optionalKey(ProviderImportCapabilities),
+   configurableProviders: Schema.optional(Schema.Boolean),
+   runtimePaths: Schema.optionalKey(
+     Schema.Struct({
+diff --git a/packages/contracts/src/settings.ts b/packages/contracts/src/settings.ts
+index 378b8af0e466f81d71e1c4efc130b41641edebf0..c74d0f09bf4427f2c31ed53dccee66bfcb863d48 100644
+--- a/packages/contracts/src/settings.ts
++++ b/packages/contracts/src/settings.ts
+@@ -23,6 +23,7 @@ import {
+   TrimmedString,
+ } from "./baseSchemas.ts";
+ import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
++import { UsageReserve, UsageReserveEdit } from "./providerUsageLimits.ts";
+ import { UsageModelFilter } from "./usage.ts";
+ import { SecretProviderId, SecretProviderSlug } from "./secretReference.ts";
+ import { containsSecretReference, SettingsSecretValue } from "./settingsSecretValue.ts";
+@@ -1584,6 +1585,9 @@ export const ServerSettings = Schema.Struct({
+   usageLimitSources: Schema.Record(UsageLimitSourceId, UsageLimitSourceConfig).pipe(
+     Schema.withDecodingDefault(Effect.succeed({})),
+   ),
++  usageReserves: Schema.Record(TrimmedNonEmptyString, UsageReserve).pipe(
++    Schema.withDecodingDefault(Effect.succeed({})),
++  ),
+   textGenerators: Schema.Record(ProviderInstanceId, TextGeneratorConfig).pipe(
+     Schema.withDecodingDefault(Effect.succeed({})),
+   ),
+@@ -1748,6 +1752,7 @@ export const ServerSettingsOperation = Schema.Literals([
+   "write-file",
+   "prepare-directory",
+   "write-managed-setting",
++  "usage-reserve-conflict",
+   "use-disallowed-provider",
+ ]);
+ export type ServerSettingsOperation = typeof ServerSettingsOperation.Type;
+@@ -1772,6 +1777,9 @@ export class ServerSettingsError extends Schema.TaggedError<ServerSettingsError>
+   },
+ ) {
+   override get message(): string {
++    if (this.operation === "usage-reserve-conflict") {
++      return "This usage limit changed elsewhere. Review the current limit and try again.";
++    }
+     if (this.operation === "write-managed-setting") {
+       return `${this.managedSetting ?? "This setting"} is managed by ${this.managedBy ?? "your organization"} and cannot be changed.`;
+     }
+@@ -1976,6 +1984,7 @@ export const ServerSettingsPatch = Schema.Struct({
+   usageLimitSources: Schema.optionalKey(
+     Schema.Record(UsageLimitSourceId, Schema.NullOr(UsageLimitSourceConfig)),
+   ),
++  usageReserveEdits: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, UsageReserveEdit)),
+   // Merge per entry like usageLimitSources; null removes an entry.
+   textGenerators: Schema.optionalKey(
+     Schema.Record(ProviderInstanceId, Schema.NullOr(TextGeneratorConfig)),
+diff --git a/packages/provider-acp-registry/src/server/driver.ts b/packages/provider-acp-registry/src/server/driver.ts
+index 2346a9c782c766135e188c5a150134fbed45a5a8..9ccc3af5a914fbfdb7e4948530152d95d34f6938 100644
+--- a/packages/provider-acp-registry/src/server/driver.ts
++++ b/packages/provider-acp-registry/src/server/driver.ts
+@@ -63,6 +63,7 @@ import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
+ import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
+ import * as AcpRegistryAuth from "./auth.ts";
+ import * as AcpRegistryAuthenticationState from "./authenticationState.ts";
++import { acpRegistryImporter } from "./importer.ts";
+ 
+ const DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
+ const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
+@@ -612,6 +613,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
+   },
+   configSchema: AcpRegistrySettings,
+   defaultConfig: () => decodeSettings({}),
++  importer: acpRegistryImporter,
+   create: Effect.fn("AcpRegistryDriver.create")(function* ({
+     instanceId,
+     displayName,
+diff --git a/packages/provider-core/package.json b/packages/provider-core/package.json
+index 66942a0c95824d6fe48d6c1650d4b60e8374966c..9b4f5c31dbbf235b49f6490617461e8fbe0d5f56 100644
+--- a/packages/provider-core/package.json
++++ b/packages/provider-core/package.json
+@@ -51,6 +51,14 @@
+       "types": "./src/server/IdAllocator.ts",
+       "import": "./src/server/IdAllocator.ts"
+     },
++    "./server/importer": {
++      "types": "./src/server/importer.ts",
++      "import": "./src/server/importer.ts"
++    },
++    "./server/importer-utils": {
++      "types": "./src/server/importerUtils.ts",
++      "import": "./src/server/importerUtils.ts"
++    },
+     "./server/instanceEnvironment": {
+       "types": "./src/server/instanceEnvironment.ts",
+       "import": "./src/server/instanceEnvironment.ts"
+diff --git a/packages/provider-core/src/server/driver.ts b/packages/provider-core/src/server/driver.ts
+index c0474da3b55d96d66956ea574d71a231b8f346fd..a600551a81f9a8a02cf55df5d8ad1cc6fb7bee87 100644
+--- a/packages/provider-core/src/server/driver.ts
++++ b/packages/provider-core/src/server/driver.ts
+@@ -22,6 +22,7 @@ import type { ProviderDriverError } from "./errors.ts";
+ import type { ManagedServerProvider } from "./snapshot.ts";
+ import type { ProviderTextGeneration } from "./textGeneration.ts";
+ import type { ProviderUsageReader } from "./usage.ts";
++import type { ProviderImporter } from "./importer.ts";
+ 
+ export interface ProviderDriverMetadata {
+   readonly displayName: string;
+@@ -125,6 +126,7 @@ export interface ProviderDriver<Config, R = never, UsageR = never> {
+     input: ProviderDriverCreateInput<Config>,
+   ) => Effect.Effect<ProviderInstance, ProviderDriverError, R | Scope.Scope>;
+   readonly usage?: ProviderUsageReader<Config, UsageR>;
++  readonly importer?: ProviderImporter<Config>;
+ }
+ 
+ export type AnyProviderDriver<R = never, UsageR = unknown> = ProviderDriver<any, R, UsageR>;
+diff --git a/packages/provider-core/src/server/failure.test.ts b/packages/provider-core/src/server/failure.test.ts
+index a29b60d4d25ae7a5fc9967afc58dbd0ff289c1cb..e586e6ddceb02f0d78ce67c16f75167283b26403 100644
+--- a/packages/provider-core/src/server/failure.test.ts
++++ b/packages/provider-core/src/server/failure.test.ts
+@@ -175,6 +175,29 @@ it("names how the provider process exited and the stage it failed in, without it
+   assert.notInclude(denied, "/Users/private");
+ });
+ 
++it("names the HTTP status a provider server answered with, without the undecodable body", () => {
++  const response = {
++    status: 500,
++    request: { method: "POST", url: "http://127.0.0.1:64838/api/session/private" },
++  };
++  const cause = new ProviderAdapter.ProviderAdapterTurnStartError({
++    driver: ProviderDriverKind.make("opencode"),
++    threadId: ThreadId.make("thread:http-status"),
++    providerThreadId: ProviderThreadId.make("provider-thread:http-status"),
++    runId: RunId.make("run:http-status"),
++    cause: {
++      _tag: "ClientError",
++      message: "Client error (POST http://127.0.0.1:64838/api/session/private)",
++      cause: { _tag: "HttpClientError", reason: { _tag: "DecodeError", response } },
++    },
++  });
++
++  assert.equal(
++    makeProviderFailure({ cause: Cause.fail(cause) }).message,
++    "The provider could not start this turn: the provider server answered HTTP 500. Retry the turn; if it keeps failing, check the provider setup and server logs.",
++  );
++});
++
+ it("tells the user to sign in only when an ACP agent answers auth_required", () => {
+   const providerSessionId = ProviderSessionId.make("provider-session:private-id");
+   const sessionOpenFailure = (code: number) => ({
+diff --git a/packages/provider-core/src/server/failure.ts b/packages/provider-core/src/server/failure.ts
+index cfdb0eb3df9a6a682ba5bf1e9cb86558d9e3fc1d..6199275fee0cf609db98c811048bc632eb436a09 100644
+--- a/packages/provider-core/src/server/failure.ts
++++ b/packages/provider-core/src/server/failure.ts
+@@ -120,6 +120,11 @@ function curatedCauseMessages(cause: unknown): {
+       }
+       if (typeof cause !== "object") break;
+       const tag = (cause as Record<string, unknown>)._tag;
++      // The status is structured and safe; the body that failed to decode is not.
++      const httpStatus = responseStatus(cause);
++      if (httpStatus !== undefined && category !== undefined) {
++        reason ??= `the provider server answered HTTP ${httpStatus}`;
++      }
+       switch (tag) {
+         case "ContextHandoffBudgetError":
+           return { known: new ContextHandoffBudgetError().message, category: categoryMessage() };
+@@ -221,6 +226,25 @@ function processExitStatus(exited: object): string {
+   return typeof code === "number" && Number.isSafeInteger(code) ? ` with code ${code}` : "";
+ }
+ 
++/**
++ * The HTTP status on an `HttpClientError` reason, which both bare and `ClientError`-wrapped
++ * failures carry as `reason.response.status`. A 500 from the provider's own server is the one
++ * detail worth surfacing; the undecodable body that came with it stays hidden.
++ */
++function responseStatus(value: unknown): number | undefined {
++  if (typeof value !== "object" || value === null) return undefined;
++  try {
++    const reason = (value as Record<string, unknown>).reason;
++    if (typeof reason !== "object" || reason === null) return undefined;
++    const response = (reason as Record<string, unknown>).response;
++    if (typeof response !== "object" || response === null) return undefined;
++    const status = (response as Record<string, unknown>).status;
++    return typeof status === "number" && Number.isSafeInteger(status) ? status : undefined;
++  } catch {
++    return undefined;
++  }
++}
++
+ /**
+  * The curated message of a domain error in a failure's cause chain, if any.
+  * Callers that pass their own `message` to `makeProviderFailure` check it
+diff --git a/packages/provider-core/src/server/usageLimits.test.ts b/packages/provider-core/src/server/usageLimits.test.ts
+index 2acdb0ba15d797790caf77add90bc5540ab67272..3f151ee3b18a454c40d9300ff84fdd8f3ea69226 100644
+--- a/packages/provider-core/src/server/usageLimits.test.ts
++++ b/packages/provider-core/src/server/usageLimits.test.ts
+@@ -69,7 +69,10 @@ describe("applyUsageLimitsUpdate", () => {
+     expect(next).not.toBe(published);
+     expect(next).toEqual({
+       checkedAt: "2026-09-03T12:00:05.000Z",
+-      windows: [{ ...session, usedPercent: 55 }, weekly],
++      windows: [
++        { ...session, usedPercent: 55, checkedAt: "2026-09-03T12:00:05.000Z" },
++        { ...weekly, checkedAt },
++      ],
+     });
+   });
+ 
+@@ -86,7 +89,11 @@ describe("applyUsageLimitsUpdate", () => {
+   it("marks a first sparse update as unavailable", () => {
+     expect(
+       applyUsageLimitsUpdate({ previous: undefined, checkedAt, update: { windows: [weekly] } }),
+-    ).toEqual({ checkedAt, windows: [weekly], unavailable: { reason: "probeFailed" } });
++    ).toEqual({
++      checkedAt,
++      windows: [{ ...weekly, checkedAt }],
++      unavailable: { reason: "probeFailed" },
++    });
+   });
+ 
+   it("preserves reset credits and a $0 cap when a streamed window update changes usage", () => {
+@@ -99,7 +106,10 @@ describe("applyUsageLimitsUpdate", () => {
+ 
+     expect(next).toEqual({
+       checkedAt: "2026-09-03T12:00:05.000Z",
+-      windows: [{ ...session, usedPercent: 55 }, weekly],
++      windows: [
++        { ...session, usedPercent: 55, checkedAt: "2026-09-03T12:00:05.000Z" },
++        { ...weekly, checkedAt },
++      ],
+       resetCredits,
+       zeroSpendCap: true,
+     });
+@@ -127,8 +137,27 @@ describe("resolveUsageLimitsAfterProbe", () => {
+     expect(resolveUsageLimitsAfterProbe({ published: live, probed })).toEqual({
+       ...probed,
+       checkedAt: live.checkedAt,
+-      windows: live.windows,
++      windows: live.windows.map((window) => ({ ...window, checkedAt: live.checkedAt })),
+     });
++    const partial = {
++      ...live,
++      windows: [
++        { ...session, usedPercent: 95, checkedAt: live.checkedAt },
++        { ...weekly, usedPercent: 70, checkedAt: "2026-09-03T11:59:00.000Z" },
++      ],
++    };
++    expect(
++      resolveUsageLimitsAfterProbe({
++        published: partial,
++        probed: {
++          ...probed,
++          windows: [...probed.windows, weekly],
++        },
++      })?.windows,
++    ).toEqual([
++      { ...session, usedPercent: 95, checkedAt: live.checkedAt },
++      { ...weekly, checkedAt },
++    ]);
+ 
+     const sameTime = { ...probed, checkedAt: live.checkedAt };
+     const newer = { ...probed, checkedAt: "2026-09-03T12:00:06.000Z" };
+diff --git a/packages/provider-core/src/server/usageLimits.ts b/packages/provider-core/src/server/usageLimits.ts
+index 7d1f6e6a910e9afa15e52ecdf5c3de9f861cc678..9c360efd23496e88b8e3da781c4a623067189b9a 100644
+--- a/packages/provider-core/src/server/usageLimits.ts
++++ b/packages/provider-core/src/server/usageLimits.ts
+@@ -56,13 +56,22 @@ export function applyUsageLimitsUpdate(input: {
+   if (update.windows.length === 0 || previous?.unavailable?.reason === "unsupported") {
+     return previous;
+   }
+-  const merged = new Map(previous?.windows.map((window) => [window.id, window] as const));
++  const merged = new Map(
++    previous?.windows.map(
++      (window) =>
++        [
++          window.id,
++          window.checkedAt === undefined ? { ...window, checkedAt: previous.checkedAt } : window,
++        ] as const,
++    ),
++  );
+   // Codex repeats unchanged limits on token ticks; avoid allocating snapshots for no-ops.
+   let changed = false;
+   for (const window of update.windows) {
+     const existing = merged.get(window.id);
+     const next: ServerProviderUsageWindow = {
+       ...window,
++      checkedAt: input.checkedAt,
+       usedPercent: clampPercent(window.usedPercent),
+       ...(window.resetsAt === undefined && existing?.resetsAt !== undefined
+         ? { resetsAt: existing.resetsAt }
+@@ -71,7 +80,12 @@ export function applyUsageLimitsUpdate(input: {
+         ? { windowDurationMins: existing.windowDurationMins }
+         : {}),
+     };
+-    if (existing === undefined || !usageWindowEquals(existing, next)) {
++    if (
++      existing === undefined ||
++      !usageWindowEquals(existing, next) ||
++      Date.parse(input.checkedAt) - Date.parse(existing.checkedAt ?? previous?.checkedAt ?? "") >=
++        60_000
++    ) {
+       merged.set(window.id, next);
+       changed = true;
+     }
+@@ -85,6 +99,9 @@ export function applyUsageLimitsUpdate(input: {
+     ...makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() }),
+     ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
+     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
++    ...(previous?.credentialFingerprint === undefined
++      ? {}
++      : { credentialFingerprint: previous.credentialFingerprint }),
+     ...(unavailable !== undefined ? { unavailable } : {}),
+   };
+ }
+@@ -125,7 +142,26 @@ export function resolveUsageLimitsAfterProbe(input: {
+     !probed.unavailable &&
+     Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
+   ) {
+-    return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
++    if (
++      published.credentialFingerprint !== undefined &&
++      probed.credentialFingerprint !== undefined &&
++      published.credentialFingerprint !== probed.credentialFingerprint
++    )
++      return probed;
++    const windows = new Map(
++      probed.windows.map(
++        (window) =>
++          [window.id, { ...window, checkedAt: window.checkedAt ?? probed.checkedAt }] as const,
++      ),
++    );
++    for (const window of published.windows) {
++      const current = windows.get(window.id);
++      const checkedAt = window.checkedAt ?? published.checkedAt;
++      if (current === undefined || Date.parse(checkedAt) > Date.parse(current.checkedAt)) {
++        windows.set(window.id, { ...window, checkedAt });
++      }
++    }
++    return { ...probed, checkedAt: published.checkedAt, windows: sortWindows(windows.values()) };
+   }
+   return probed;
+ }
+diff --git a/packages/provider-cursor/src/server/driver.ts b/packages/provider-cursor/src/server/driver.ts
+index ebd981330bf4ae62e3afa25814fc167d68a27fc9..aafc09f499329faf2addcfcc60f93a4635b7676a 100644
+--- a/packages/provider-cursor/src/server/driver.ts
++++ b/packages/provider-cursor/src/server/driver.ts
+@@ -16,6 +16,7 @@ import { readCursorUsageLimits } from "./usageLimits.ts";
+ 
+ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+ import { makeCursorTextGeneration } from "./textGeneration.ts";
++import { cursorImporter } from "./importer.ts";
+ import { makeCursorAdapterV2, type CursorAdapterV2DriverEnv } from "./adapter.ts";
+ import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
+ import { buildInitialCursorProviderSnapshot, checkCursorProviderStatus } from "./status.ts";
+@@ -71,6 +72,7 @@ export const CursorDriver: ProviderDriver<
+   },
+   configSchema: CursorSettings,
+   defaultConfig: (): CursorSettings => decodeCursorSettings({}),
++  importer: cursorImporter,
+   usage: {
+     kind: "scan",
+     provider: "cursor",
+diff --git a/packages/provider-fx/src/server/driver.ts b/packages/provider-fx/src/server/driver.ts
+index b069b12a4de7d249edd9e46b538651df6e8bae1f..bd77d37b01d215028c12ffeda8a63fe035d13f80 100644
+--- a/packages/provider-fx/src/server/driver.ts
++++ b/packages/provider-fx/src/server/driver.ts
+@@ -41,6 +41,7 @@ import {
+ } from "@t3tools/provider-core/server/snapshotSettings";
+ import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
+ import { FX_DRIVER_KIND } from "./acpSupport.ts";
++import { fxImporter } from "./importer.ts";
+ 
+ const decodeFxSettings = Schema.decodeSync(FxSettings);
+ 
+@@ -81,6 +82,7 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
+   },
+   configSchema: FxSettings,
+   defaultConfig: (): FxSettings => decodeFxSettings({}),
++  importer: fxImporter,
+   create: Effect.fn("FxDriver.create")(function* ({
+     instanceId,
+     displayName,
+diff --git a/packages/provider-grok/src/server/driver.ts b/packages/provider-grok/src/server/driver.ts
+index d23c0a24c67d47a3ee47fe54a02fefc715063b72..bcfdf6970ff10a62073409f8094fd17600f17f21 100644
+--- a/packages/provider-grok/src/server/driver.ts
++++ b/packages/provider-grok/src/server/driver.ts
+@@ -20,6 +20,7 @@ import {
+   enrichGrokSnapshot,
+ } from "./status.ts";
+ import { grokUsageReader } from "./usage.ts";
++import { grokImporter } from "./importer.ts";
+ import { readGrokAccount } from "./usageLimits.ts";
+ import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
+ import {
+@@ -148,6 +149,7 @@ export const GrokDriver: ProviderDriver<GrokSettings, GrokDriverEnv, Path.Path>
+   configSchema: GrokSettings,
+   defaultConfig: (): GrokSettings => decodeGrokSettings({}),
+   usage: grokUsageReader,
++  importer: grokImporter,
+   create: Effect.fn("GrokDriver.create")(function* ({
+     instanceId,
+     displayName,
+diff --git a/packages/provider-kiro/src/server/driver.ts b/packages/provider-kiro/src/server/driver.ts
+index 0a4e9b85fa28757e618fd78a731daa1b506fb981..d5988b0a6ea89d15290d7859664b06af4a423272 100644
+--- a/packages/provider-kiro/src/server/driver.ts
++++ b/packages/provider-kiro/src/server/driver.ts
+@@ -30,6 +30,7 @@ import {
+   checkKiroProviderStatus,
+   kiroDefaultModelId,
+ } from "./status.ts";
++import { kiroImporter } from "./importer.ts";
+ 
+ const DRIVER_KIND = ProviderDriverKind.make("kiro");
+ const decodeKiroSettings = Schema.decodeSync(KiroSettings);
+@@ -72,6 +73,7 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
+   },
+   configSchema: KiroSettings,
+   defaultConfig: (): KiroSettings => decodeKiroSettings({}),
++  importer: kiroImporter,
+   create: Effect.fn("KiroDriver.create")(function* ({
+     instanceId,
+     displayName,
+diff --git a/packages/provider-opencode/src/server/driver.ts b/packages/provider-opencode/src/server/driver.ts
+index 37cedde2e9a183592c07b338e0b1d1f5057b9e0e..5fd682343d14f065e33e7c5c6f497325ccdf8f14 100644
+--- a/packages/provider-opencode/src/server/driver.ts
++++ b/packages/provider-opencode/src/server/driver.ts
+@@ -33,6 +33,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
+ import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
+ import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
+ import { openCodeUsageReader, type OpenCodeUsageReaderEnv } from "./usage.ts";
++import { openCodeImporter } from "./importer.ts";
+ import { readOpenCodeGoUsageLimits } from "./usageLimits.ts";
+ import { loadOpenCode2Catalog, loadOpenCode2DirectoryCatalog } from "./openCode2Catalog.ts";
+ import {
+@@ -259,6 +260,7 @@ export const OpenCodeDriver: ProviderDriver<
+   configSchema: OpenCodeSettings,
+   defaultConfig: (): OpenCodeSettings => decodeOpenCodeSettings({}),
+   usage: openCodeUsageReader,
++  importer: openCodeImporter,
+   create: Effect.fn("OpencodeDriver.create")(function* ({
+     instanceId,
+     displayName,
+diff --git a/packages/provider-opencode/src/server/v2/adapter.ts b/packages/provider-opencode/src/server/v2/adapter.ts
+index 9815a3caa96bf8ef5ac229dd87466d9ca4191a11..dcee90ec05685b4d9fd5491c25fddcba376509ef 100644
+--- a/packages/provider-opencode/src/server/v2/adapter.ts
++++ b/packages/provider-opencode/src/server/v2/adapter.ts
+@@ -41,6 +41,7 @@ import {
+   type PlanId,
+   type ProviderApprovalDecision,
+   type ProviderInstanceId,
++  ProviderSetupError,
+   type RunId,
+   type RuntimeRequestId,
+ } from "@t3tools/contracts";
+@@ -4742,7 +4743,29 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
+             ? {}
+             : { skills: skills.map((id) => ({ id: Skill.ID.make(id) })) }),
+         })
+-        .pipe(Effect.asVoid);
++        .pipe(
++          Effect.catch((cause) =>
++            Effect.gen(function* () {
++              const response = OpenCode2Server.httpFailureOf(cause)?.response;
++              if (response?.status !== 500) return yield* Effect.fail(cause);
++              const body = yield* response.text.pipe(
++                Effect.timeout("2 seconds"),
++                Effect.orElseSucceed(() => ""),
++              );
++              if (!/\bDirectoryAccessDeniedError\b|\bAccess denied to directory:/u.test(body)) {
++                return yield* Effect.fail(cause);
++              }
++              return yield* new ProviderSetupError({
++                instanceId,
++                operation: "prompt",
++                detail:
++                  "OpenCode could not read this thread’s working folder. Check the folder’s permissions on the OpenCode host, then retry.",
++                cause,
++              });
++            }),
++          ),
++          Effect.asVoid,
++        );
+     });
+ 
+     const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+diff --git a/packages/provider-pi/src/server/driver.ts b/packages/provider-pi/src/server/driver.ts
+index 6a9e07bc60fc2b22a8f7070aac3dca7364e1c955..70fcafc3d0bb20e1578d6fd419bd352ebb0bd5b0 100644
+--- a/packages/provider-pi/src/server/driver.ts
++++ b/packages/provider-pi/src/server/driver.ts
+@@ -11,6 +11,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+ import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+ import { piUsageReader } from "./usage.ts";
++import { piImporter } from "./importer.ts";
+ import { makePiTextGeneration } from "./textGeneration.ts";
+ import { PiAdapterV2Driver, type PiAdapterV2DriverEnv } from "./adapter.ts";
+ import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
+@@ -81,6 +82,7 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
+     supportsMultipleInstances: true,
+   },
+   usage: piUsageReader,
++  importer: piImporter,
+   configSchema: PiSettings,
+   defaultConfig: (): PiSettings => decodePiSettings({}),
+   create: Effect.fn("PiDriver.create")(function* ({
+diff --git a/packages/shared/package.json b/packages/shared/package.json
+index 1a32540b920c8b22181ea4b9617fc8c224b567bb..7456d9385c4d08941adc946718ed77040fa2c19a 100644
+--- a/packages/shared/package.json
++++ b/packages/shared/package.json
+@@ -3,6 +3,18 @@
+   "private": true,
+   "type": "module",
+   "exports": {
++    "./openDesignAgents": {
++      "types": "./src/openDesignAgents.ts",
++      "import": "./src/openDesignAgents.ts"
++    },
++    "./omnitrixDrop": {
++      "types": "./src/omnitrixDrop.ts",
++      "import": "./src/omnitrixDrop.ts"
++    },
++    "./omnitrixPaths": {
++      "types": "./src/omnitrixPaths.ts",
++      "import": "./src/omnitrixPaths.ts"
++    },
+     "./png": {
+       "types": "./src/png.ts",
+       "import": "./src/png.ts"
+@@ -339,6 +351,10 @@
+       "types": "./src/mediaPreview.ts",
+       "import": "./src/mediaPreview.ts"
+     },
++    "./artifactFiles": {
++      "types": "./src/artifactFiles.ts",
++      "import": "./src/artifactFiles.ts"
++    },
+     "./filePreview": {
+       "types": "./src/filePreview.ts",
+       "import": "./src/filePreview.ts"
+diff --git a/packages/shared/src/serverSettings.ts b/packages/shared/src/serverSettings.ts
+index 023c6eb74333e5d5b73cf4900b490f81c377615a..10a9a0347bd5f706699a7e4e38b45c54139058b6 100644
+--- a/packages/shared/src/serverSettings.ts
++++ b/packages/shared/src/serverSettings.ts
+@@ -402,6 +402,7 @@ export function applyServerSettingsPatch(
+     worktreeCleanup: worktreeCleanupPatch,
+     // Merged per entry below; its `null` removals must not reach deepMerge.
+     usageLimitSources: usageLimitSourcesPatch,
++    usageReserveEdits,
+     textGenerators: textGeneratorsPatch,
+     secretProviders: secretProvidersPatch,
+     sourceControlHosts: sourceControlHostsPatch,
+@@ -623,6 +624,16 @@ export function applyServerSettingsPatch(
+     ...(textGeneratorsPatch !== undefined
+       ? { textGenerators: mergeSettingsEntries(current.textGenerators, textGeneratorsPatch) }
+       : {}),
++    ...(usageReserveEdits !== undefined
++      ? {
++          usageReserves: mergeSettingsEntries(
++            current.usageReserves,
++            Object.fromEntries(
++              Object.entries(usageReserveEdits).map(([id, edit]) => [id, edit.value]),
++            ),
++          ),
++        }
++      : {}),
+     ...(secretProvidersPatch !== undefined
+       ? { secretProviders: mergeSettingsEntries(current.secretProviders, secretProvidersPatch) }
+       : {}),
+diff --git a/packages/shared/src/usageLimits.test.ts b/packages/shared/src/usageLimits.test.ts
+index 0078c21b566b76555964459604ad321da776d99a..77629c5d1e88904975976cd8684861cacd7d02cb 100644
+--- a/packages/shared/src/usageLimits.test.ts
++++ b/packages/shared/src/usageLimits.test.ts
+@@ -6,6 +6,7 @@ import {
+   type ServerProvider,
+   UsageLimitSourceId,
+ } from "@t3tools/contracts";
++import * as DateTime from "effect/DateTime";
+ import { describe, expect, it } from "vite-plus/test";
+ 
+ import {
+@@ -24,6 +25,11 @@ import {
+   paceRemainingPercent,
+   usesChatGptSharing,
+   resolveNewThreadModelSelection,
++  antigravityWindowApplies,
++  matchingUsageReserve,
++  usageReserveAccount,
++  usageReserveDraft,
++  usageReserveStatus,
+ } from "./usageLimits.ts";
+ import { collectLimitNotices } from "./usageLimitsCopy.ts";
+ 
+@@ -1837,3 +1843,136 @@ describe("ChatGPT sharing presentation", () => {
+     ).toBe(false);
+   });
+ });
++
++describe("Antigravity usage reserves", () => {
++  const checkedAt = DateTime.formatIso(DateTime.makeUnsafe(now));
++  const window = (id: string, kind: "session" | "weekly", usedPercent: number) => ({
++    id,
++    kind,
++    label: id,
++    usedPercent,
++  });
++  const antigravity = (fingerprint?: string): ServerProvider => ({
++    instanceId: ProviderInstanceId.make("antigravity"),
++    driver: ProviderDriverKind.make("antigravity"),
++    enabled: true,
++    installed: true,
++    version: null,
++    status: "ready",
++    // Antigravity leaves its sign-in unchecked until a session starts.
++    auth: { status: "unknown" },
++    checkedAt,
++    models: [],
++    slashCommands: [],
++    skills: [],
++    usageLimits: {
++      checkedAt,
++      ...(fingerprint ? { credentialFingerprint: fingerprint } : {}),
++      windows: [window("gemini-5h", "session", 0), window("gemini-weekly", "weekly", 70)],
++    },
++  });
++
++  it("names the account by the quota read's Google account fingerprint", () => {
++    expect(usageReserveAccount(antigravity("abc"))).toBe(
++      JSON.stringify(["antigravity", "abc", ""]),
++    );
++    expect(usageReserveAccount(antigravity())).toBeUndefined();
++    expect(
++      usageReserveAccount({ ...antigravity("abc"), auth: { status: "unauthenticated" } }),
++    ).toBeUndefined();
++  });
++
++  it("drafts a reserve for every window and reads it against the same account", () => {
++    const provider = antigravity("abc");
++    for (const bar of provider.usageLimits!.windows) {
++      const draft = usageReserveDraft(provider, bar)!;
++      expect(draft.windowId).toBe(bar.id);
++      const rule = { ...draft, minimumRemaining: 20, revision: "r" };
++      expect(usageReserveStatus(rule, provider, now).state).toBe("active");
++    }
++    const weekly = {
++      ...usageReserveDraft(provider, provider.usageLimits!.windows[1]!)!,
++      minimumRemaining: 20,
++      revision: "r",
++    };
++    expect(usageReserveStatus(weekly, provider, now)).toMatchObject({ state: "active" });
++    const drained = {
++      ...provider,
++      usageLimits: {
++        ...provider.usageLimits!,
++        windows: [window("gemini-weekly", "weekly", 80)],
++      },
++    };
++    expect(usageReserveStatus(weekly, drained, now).state).toBe("blocked");
++    expect(usageReserveStatus(weekly, antigravity("other"), now).state).toBe("accountChanged");
++    expect(usageReserveStatus(weekly, antigravity(), now).state).toBe("waiting");
++  });
++
++  it.each([
++    ["gemini-5h", "gemini-3.8-flash-high", true],
++    ["gemini-weekly", "gemini-3.1-pro-low", true],
++    ["gemini-weekly", "claude-opus-5-5", false],
++    ["gemini-weekly", "gpt-oss-120b-medium", false],
++    ["3p-5h", "claude-opus-5-5", true],
++    ["3p-weekly", "gpt-oss-120b-medium", true],
++    ["3p-weekly", "gemini-3.8-flash-high", false],
++    ["gemini-argon-weekly", "gemini-4-argon", true],
++    ["gemini-argon-weekly", "gemini-3.8-flash-high", false],
++    ["gemini-weekly", "gemini-4-argon", false],
++    // Unknown windows and models count against everything, so a reserve never lets them through.
++    ["mystery-weekly", "gemini-3.8-flash-high", true],
++    ["gemini-weekly", "antigravity-default", true],
++  ])("window %s metering model %s: %s", (windowId, model, applies) => {
++    expect(antigravityWindowApplies(windowId, model)).toBe(applies);
++  });
++
++  it("matches a saved reserve only to the models its window meters", () => {
++    const provider = antigravity("abc");
++    const account = usageReserveAccount(provider);
++    const rule = {
++      ...usageReserveDraft(provider, provider.usageLimits!.windows[1]!)!,
++      minimumRemaining: 20,
++      revision: "r",
++    };
++    const id = provider.instanceId;
++    expect(matchingUsageReserve(rule, id, account, "gemini-3.8-flash-high")).toBe(true);
++    expect(matchingUsageReserve(rule, id, account, "claude-opus-5-5")).toBe(false);
++  });
++
++  it("heals Codex primary/secondary positional drift and flags missing windows as orphaned", () => {
++    const codexLive = provider({
++      instanceId: ProviderInstanceId.make("codex"),
++      driver: ProviderDriverKind.make("codex"),
++      auth: { status: "authenticated", email: "user@example.test" },
++      usageLimits: {
++        checkedAt,
++        windows: [
++          { id: "primary", kind: "session", label: "Session", usedPercent: 20 },
++          { id: "secondary", kind: "weekly", label: "Weekly", usedPercent: 85 },
++        ],
++      },
++    });
++    const driftedRule = {
++      instanceId: ProviderInstanceId.make("codex"),
++      accountIdentity: usageReserveAccount(codexLive)!,
++      windowId: "primary",
++      windowKind: "weekly" as const,
++      label: "Weekly",
++      minimumRemaining: 20,
++      revision: "r-drift",
++    };
++    // Resolves weekly across primary/secondary instead of getting stuck waiting forever.
++    expect(usageReserveStatus(driftedRule, codexLive, now)).toMatchObject({
++      state: "blocked",
++      remaining: 15,
++    });
++
++    const missingWindowRule = {
++      ...driftedRule,
++      windowId: "removed_bucket",
++      windowKind: "monthly" as const,
++      label: "Monthly",
++    };
++    expect(usageReserveStatus(missingWindowRule, codexLive, now)).toEqual({ state: "orphaned" });
++  });
++});
+diff --git a/packages/shared/src/usageLimits.ts b/packages/shared/src/usageLimits.ts
+index 693d82b956971d751bb640eda5c821bf53e5ea67..903e3be0e63ebd7daec33e6819e8cc27f7f026d8 100644
+--- a/packages/shared/src/usageLimits.ts
++++ b/packages/shared/src/usageLimits.ts
+@@ -15,6 +15,7 @@ import {
+   type ServerProviderUsageWindow,
+   type UsageLimitSourceSnapshot,
+   type UsageLimitSourceSnapshots,
++  type UsageReserve,
+ } from "@t3tools/contracts";
+ 
+ import * as DateTime from "effect/DateTime";
+@@ -22,6 +23,216 @@ import * as DateTime from "effect/DateTime";
+ import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
+ 
+ const MINUTE = 60_000;
++/** Passive freshness threshold for displaying reserve status without crying wolf between polls. */
++export const USAGE_RESERVE_FRESH_MS = 15 * MINUTE;
++/** Active gate refresh threshold: proactively re-probe readings older than 5 minutes. */
++export const USAGE_RESERVE_REFRESH_MS = 5 * MINUTE;
++/** Grace horizon when a transient refresh times out while last quota was comfortably above reserve. */
++export const USAGE_RESERVE_GRACE_MS = 60 * MINUTE;
++
++export function usageReserveAccount(provider: ServerProvider): string | undefined {
++  if (provider.driver === "antigravity") {
++    // Antigravity marks its sign-in checked only after a session starts, so a quota read made with
++    // the saved sign-in names the account instead: its fingerprint is the hashed Google account ID.
++    const fingerprint = provider.usageLimits?.credentialFingerprint;
++    return provider.auth.status !== "unauthenticated" &&
++      provider.auth.endpoint === undefined &&
++      fingerprint
++      ? JSON.stringify([provider.driver, fingerprint, ""])
++      : undefined;
++  }
++  if (
++    (provider.driver !== "codex" && provider.driver !== "claudeAgent") ||
++    provider.auth.status !== "authenticated" ||
++    provider.auth.endpoint !== undefined
++  )
++    return undefined;
++  const identity =
++    provider.usageLimits?.credentialFingerprint ??
++    provider.auth.email?.trim().toLowerCase() ??
++    provider.auth.profileId;
++  return identity
++    ? JSON.stringify([provider.driver, identity, provider.auth.workspaceId ?? ""])
++    : undefined;
++}
++
++export function usageReserveKey(
++  instanceId: ProviderInstanceId,
++  window: Pick<ServerProviderUsageWindow, "kind" | "id">,
++): string {
++  return JSON.stringify([instanceId, window.kind, window.id]);
++}
++
++const CLAUDE_SCOPED_WINDOW_PREFIX = "seven_day_";
++export const claudeUsageScopeToken = (name: string) =>
++  name.toLowerCase().replace(/[^a-z0-9]+/g, "_");
++
++export function claudeUsageWindowApplies(windowId: string, model: string | null): boolean {
++  return (
++    !windowId.startsWith(CLAUDE_SCOPED_WINDOW_PREFIX) ||
++    (model !== null &&
++      claudeUsageScopeToken(model).includes(windowId.slice(CLAUDE_SCOPED_WINDOW_PREFIX.length)))
++  );
++}
++
++type AntigravityPool = "gemini" | "gemini-argon" | "gemini-carbon" | "claude" | "gpt" | "3p";
++
++/** The quota pool an Antigravity window meters, from its bucket or model-quota ID. */
++function antigravityWindowPool(windowId: string): AntigravityPool | undefined {
++  return (windowId.match(/^(gemini-argon|gemini-carbon)-/)?.[1] ??
++    windowId.match(/^(gemini|claude|gpt|3p)-/)?.[1]) as AntigravityPool | undefined;
++}
++
++/**
++ * Whether an Antigravity window meters `model`. Argon and Carbon models have their own buckets,
++ * other Gemini models use the default Gemini ones, and Claude and GPT share the third-party ones.
++ * An unrecognised window or model counts against every pool, so a reserve never lets it through.
++ */
++export function antigravityWindowApplies(windowId: string, model: string): boolean {
++  const pool = antigravityWindowPool(windowId);
++  const family = model.toLowerCase().match(/^(gemini|claude|gpt)[-_.]/)?.[1];
++  if (pool === undefined || family === undefined) return true;
++  if (family === "gemini") {
++    const variant = model.toLowerCase().match(/(?:^|[-_.])(argon|carbon)(?:$|[-_.])/)?.[1];
++    return variant ? pool === `gemini-${variant}` : pool === "gemini";
++  }
++  return pool === family || pool === "3p";
++}
++
++function usageReserveDriver(rule: Pick<UsageReserve, "accountIdentity">): string | undefined {
++  try {
++    const identity: unknown = JSON.parse(rule.accountIdentity);
++    return Array.isArray(identity) && typeof identity[0] === "string" ? identity[0] : undefined;
++  } catch {
++    return undefined;
++  }
++}
++
++export function usageReserveDraft(
++  provider: ServerProvider,
++  bar: Pick<ServerProviderUsageWindow, "id" | "kind">,
++): Omit<UsageReserve, "minimumRemaining" | "revision"> | undefined {
++  const identity = usageReserveAccount(provider);
++  const window = provider.usageLimits?.windows.find(
++    ({ id, kind }) => id === bar.id && kind === bar.kind,
++  );
++  if (!identity || !window || provider.usageLimits?.unavailable || window.id === "monthly_spend")
++    return undefined;
++  return {
++    instanceId: provider.instanceId,
++    accountIdentity: identity,
++    windowId: window.id,
++    windowKind: window.kind,
++    label: window.label,
++    ...(window.modelIds === undefined ? {} : { modelIds: window.modelIds }),
++    ...(window.providerIds === undefined ? {} : { providerIds: window.providerIds }),
++  };
++}
++
++/**
++ * Finds the live quota window a saved reserve targets. Codex uses positional IDs (`primary` /
++ * `secondary`) whose duration kind can shift between snapshots, so fall back to matching by
++ * `windowKind` across those positional slots to prevent permanently orphaned Codex rules.
++ */
++export function findUsageReserveWindow(
++  rule: Pick<UsageReserve, "accountIdentity" | "windowId" | "windowKind">,
++  limits: ServerProviderUsageLimits | undefined,
++): ServerProviderUsageWindow | undefined {
++  const windows = limits?.windows;
++  if (!windows || windows.length === 0) return undefined;
++  const exact = windows.find(
++    (candidate) => candidate.id === rule.windowId && candidate.kind === rule.windowKind,
++  );
++  if (exact) return exact;
++  if (
++    usageReserveDriver(rule) === "codex" &&
++    (rule.windowId === "primary" || rule.windowId === "secondary")
++  ) {
++    return windows.find(
++      (candidate) =>
++        candidate.kind === rule.windowKind &&
++        (candidate.id === "primary" || candidate.id === "secondary"),
++    );
++  }
++  return undefined;
++}
++
++export type UsageReserveStatus =
++  | { readonly state: "accountChanged" }
++  | { readonly state: "orphaned" }
++  | {
++      readonly state: "waiting";
++      readonly lastRemaining?: number;
++      readonly checkedAt?: number;
++      readonly expiredReset?: boolean;
++    }
++  | {
++      readonly state: "blocked" | "active";
++      readonly remaining: number;
++      readonly checkedAt: number;
++    };
++
++export function usageReserveStatus(
++  rule: UsageReserve,
++  provider: ServerProvider | undefined,
++  now: number,
++  options?: { readonly maxAgeMs?: number },
++): UsageReserveStatus {
++  const identity = provider && usageReserveAccount(provider);
++  if (identity !== undefined && identity !== rule.accountIdentity) {
++    return { state: "accountChanged" as const };
++  }
++  const limits = provider?.usageLimits;
++  if (!identity || !limits || limits.unavailable) return { state: "waiting" as const };
++  const window = findUsageReserveWindow(rule, limits);
++  if (!window) {
++    return limits.windows.length > 0
++      ? { state: "orphaned" as const }
++      : { state: "waiting" as const };
++  }
++  const checkedAt = Date.parse(window.checkedAt ?? limits.checkedAt);
++  const maxAgeMs = options?.maxAgeMs ?? USAGE_RESERVE_FRESH_MS;
++  const expiredReset = window.resetsAt !== undefined && Date.parse(window.resetsAt) <= now;
++  if (
++    !Number.isFinite(checkedAt) ||
++    checkedAt > now + MINUTE ||
++    now - checkedAt >= maxAgeMs ||
++    expiredReset
++  ) {
++    const lastRemaining = Number.isFinite(window.usedPercent)
++      ? 100 - window.usedPercent
++      : undefined;
++    return {
++      state: "waiting" as const,
++      ...(lastRemaining !== undefined ? { lastRemaining } : {}),
++      ...(Number.isFinite(checkedAt) ? { checkedAt } : {}),
++      expiredReset,
++    };
++  }
++  const remaining = 100 - window.usedPercent;
++  return {
++    state: remaining <= rule.minimumRemaining ? ("blocked" as const) : ("active" as const),
++    remaining,
++    checkedAt,
++  };
++}
++
++export function matchingUsageReserve(
++  rule: UsageReserve,
++  instanceId: ProviderInstanceId,
++  accountIdentity: string | undefined,
++  model: string,
++): boolean {
++  return (
++    (rule.instanceId === instanceId ||
++      (accountIdentity !== undefined && rule.accountIdentity === accountIdentity)) &&
++    claudeUsageWindowApplies(rule.windowId, model) &&
++    (usageReserveDriver(rule) !== "antigravity" ||
++      antigravityWindowApplies(rule.windowId, model)) &&
++    (rule.modelIds === undefined || rule.modelIds.includes(model)) &&
++    (rule.providerIds === undefined || rule.providerIds.includes(model.split("/")[0] ?? ""))
++  );
++}
+ 
+ export function exhaustedUsageWindow(
+   provider: ServerProvider | undefined,
+@@ -47,18 +258,8 @@ export function exhaustedUsageWindow(
+       const auto = exhausted.find((window) => window.id === "autoPercentUsed");
+       return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
+     }
+-    case "antigravity": {
+-      const family = model.match(/^(gemini|claude|gpt)-/)?.[1];
+-      return exhausted.find((window) => {
+-        const pool = window.id.match(/^(gemini|claude|gpt|3p)-/)?.[1];
+-        return (
+-          pool === undefined ||
+-          family === undefined ||
+-          pool === family ||
+-          (pool === "3p" && (family === "claude" || family === "gpt"))
+-        );
+-      });
+-    }
++    case "antigravity":
++      return exhausted.find((window) => antigravityWindowApplies(window.id, model));
+     case "codex": {
+       // Seat-based plans spend credits only past their plan windows, so the credit cap blocks only plans without them.
+       const hasPlanWindows = windows.some(
+@@ -291,6 +492,10 @@ export interface LimitAccount {
+     readonly input: ProviderConsumeResetCreditInput;
+   } | null;
+   readonly limits: ServerProviderUsageLimits;
++  readonly nativeTargets?: ReadonlyArray<{
++    readonly environmentId: EnvironmentId;
++    readonly provider: ServerProvider;
++  }>;
+ }
+ 
+ export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
+@@ -354,6 +559,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
+       plan: planSources.get(key)?.plan ?? previous.plan ?? next.plan,
+       accentColor: previous.accentColor ?? next.accentColor,
+       environments,
++      nativeTargets: [...(previous.nativeTargets ?? []), ...(next.nativeTargets ?? [])],
+       sourceLabel: environments.length > 0 ? null : (previous.sourceLabel ?? next.sourceLabel),
+       redeem:
+         hubRedeems.get(key)?.redeem ??
+@@ -388,6 +594,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
+         environments: [{ environmentId, label }],
+         sourceLabel: null,
+         redeem: { environmentId, input: { instanceId: provider.instanceId } },
++        nativeTargets: [{ environmentId, provider }],
+         limits: provider.usageLimits,
+       });
+     }
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index 08a6a213597b0b7b996c2c76277ce05504fdf1ef..5fb01fab41613765a3b855365175221faeb6fd48 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -904,6 +904,9 @@ importers:
+       '@t3tools/provider-muse':
+         specifier: workspace:*
+         version: link:../../packages/provider-muse
++      '@t3tools/provider-open-design':
++        specifier: workspace:*
++        version: link:../../packages/provider-open-design
+       '@t3tools/provider-opencode':
+         specifier: workspace:*
+         version: link:../../packages/provider-opencode
+@@ -1549,6 +1552,9 @@ importers:
+       '@t3tools/provider-muse':
+         specifier: workspace:*
+         version: link:../provider-muse
++      '@t3tools/provider-open-design':
++        specifier: workspace:*
++        version: link:../provider-open-design
+       '@t3tools/provider-opencode':
+         specifier: workspace:*
+         version: link:../provider-opencode
+@@ -1971,6 +1977,28 @@ importers:
+         specifier: 1.4.0
+         version: 1.4.0(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(@volar/typescript@2.4.28(typescript@6.0.3))(bufferutil@4.1.0)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(utf-8-validate@6.0.6)(yaml@2.9.0)
+ 
++  packages/provider-open-design:
++    dependencies:
++      '@t3tools/contracts':
++        specifier: workspace:*
++        version: link:../contracts
++      '@t3tools/provider-core':
++        specifier: workspace:*
++        version: link:../provider-core
++      '@t3tools/shared':
++        specifier: workspace:*
++        version: link:../shared
++      effect:
++        specifier: 4.1.3
++        version: 4.1.3
++    devDependencies:
++      '@types/node':
++        specifier: 24.12.4
++        version: 24.12.4
++      vite-plus:
++        specifier: 1.4.0
++        version: 1.4.0(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(@volar/typescript@2.4.28(typescript@6.0.3))(bufferutil@4.1.0)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(utf-8-validate@6.0.6)(yaml@2.9.0)
++
+   packages/provider-opencode:
+     dependencies:
+       '@opencode-ai/sdk':

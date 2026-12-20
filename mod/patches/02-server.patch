@@ -1,0 +1,4075 @@
+diff --git a/apps/server/package.json b/apps/server/package.json
+index af623377974392e1f9646c0cae7cdc1ea007e390..a3956eab02adbb7144b563438a2f76eeb69e1882 100644
+--- a/apps/server/package.json
++++ b/apps/server/package.json
+@@ -52,6 +52,7 @@
+     "@t3tools/provider-grok": "workspace:*",
+     "@t3tools/provider-kiro": "workspace:*",
+     "@t3tools/provider-muse": "workspace:*",
++    "@t3tools/provider-open-design": "workspace:*",
+     "@t3tools/provider-opencode": "workspace:*",
+     "@t3tools/provider-pi": "workspace:*",
+     "@t3tools/source-control-azure-devops": "workspace:*",
+diff --git a/apps/server/src/auth/RpcAuthorization.test.ts b/apps/server/src/auth/RpcAuthorization.test.ts
+index 1d38610692965241e761b97cd575a2df2a95e514..2a3ea2355d4967a9a7fcee927c26669e38de8e36 100644
+--- a/apps/server/src/auth/RpcAuthorization.test.ts
++++ b/apps/server/src/auth/RpcAuthorization.test.ts
+@@ -684,3 +684,57 @@ it.effect("requires provider management to send /logout through chat", () =>
+     ]);
+   }).pipe(Effect.scoped),
+ );
++
++it.effect(
++  "requires settings write scope for providerImport.start only when applying model suggestions",
++  () =>
++    Effect.gen(function* () {
++      const group = WsRpcGroup.omit(
++        ...[...WsRpcGroup.requests.keys()].filter(
++          (
++            tag,
++          ): tag is Exclude<
++            keyof typeof RPC_REQUIRED_SCOPES,
++            typeof WS_METHODS.providerImportStart
++          > => tag !== WS_METHODS.providerImportStart,
++        ),
++      );
++      let handled = 0;
++      const handler = group.toLayerHandler(WS_METHODS.providerImportStart, () =>
++        Effect.sync(() => {
++          handled += 1;
++          return { jobId: "import-job:1" as never };
++        }),
++      );
++      const operator = yield* RpcTest.makeClient(group).pipe(
++        Effect.provide(
++          Layer.merge(handler, RpcAuthorization.layer([AuthOrchestrationOperateScope])),
++        ),
++      );
++      yield* operator[WS_METHODS.providerImportStart]({ projects: [] });
++      expect(handled).toBe(1);
++      expect(
++        yield* operator[WS_METHODS.providerImportStart]({
++          projects: [],
++          applyModelSuggestionIds: ["suggestion-1"],
++        }).pipe(Effect.flip),
++      ).toMatchObject({
++        requiredPermission: AuthSettingsWriteScope,
++      });
++      expect(handled).toBe(1);
++
++      const settingsWriter = yield* RpcTest.makeClient(group).pipe(
++        Effect.provide(
++          Layer.merge(
++            handler,
++            RpcAuthorization.layer([AuthOrchestrationOperateScope, AuthSettingsWriteScope]),
++          ),
++        ),
++      );
++      yield* settingsWriter[WS_METHODS.providerImportStart]({
++        projects: [],
++        applyModelSuggestionIds: ["suggestion-1"],
++      });
++      expect(handled).toBe(2);
++    }).pipe(Effect.scoped),
++);
+diff --git a/apps/server/src/auth/RpcAuthorization.ts b/apps/server/src/auth/RpcAuthorization.ts
+index 859beb21d354a8e92776d0b94a17a316614c6934..4a1dbb1775c7fdd3b2146d59fc753e7ee72e78df 100644
+--- a/apps/server/src/auth/RpcAuthorization.ts
++++ b/apps/server/src/auth/RpcAuthorization.ts
+@@ -165,6 +165,7 @@ export const RPC_REQUIRED_SCOPES = {
+   [WS_METHODS.subscribeProjectClones]: AuthOrchestrationReadScope,
+   [WS_METHODS.projectsListEntries]: AuthFilesystemReadScope,
+   [WS_METHODS.projectsListIgnoredFiles]: AuthFilesystemReadScope,
++  [WS_METHODS.projectsListArtifacts]: AuthFilesystemReadScope,
+   [WS_METHODS.projectsReadFile]: AuthFilesystemReadScope,
+   [WS_METHODS.projectsSearchContents]: AuthFilesystemReadScope,
+   [WS_METHODS.projectsSearchEntries]: AuthFilesystemReadScope,
+@@ -176,6 +177,12 @@ export const RPC_REQUIRED_SCOPES = {
+   [WS_METHODS.filesystemGetMetadata]: AuthFilesystemReadScope,
+   [WS_METHODS.agentSessionsScan]: AuthOrchestrationReadScope,
+   [WS_METHODS.agentSessionsImport]: AuthOrchestrationOperateScope,
++  [WS_METHODS.providerImportScan]: AuthOrchestrationReadScope,
++  [WS_METHODS.providerImportListProjectChats]: AuthOrchestrationReadScope,
++  [WS_METHODS.providerImportStart]: AuthOrchestrationOperateScope,
++  [WS_METHODS.providerImportCancel]: AuthOrchestrationOperateScope,
++  [WS_METHODS.providerImportUndo]: AuthOrchestrationOperateScope,
++  [WS_METHODS.subscribeProviderImports]: AuthOrchestrationReadScope,
+   [WS_METHODS.assetsCreateUrl]: AuthOrchestrationReadScope,
+   [WS_METHODS.assetsPersistChatAttachments]: AuthOrchestrationOperateScope,
+   [WS_METHODS.attachmentsCreateUploadUrl]: AuthOrchestrationOperateScope,
+diff --git a/apps/server/src/environment/ServerEnvironment.ts b/apps/server/src/environment/ServerEnvironment.ts
+index a9dfdcb6e60486290eee95367d1d56005a4c2443..c4906ccd2629df89d0248f957501a6c45382f46c 100644
+--- a/apps/server/src/environment/ServerEnvironment.ts
++++ b/apps/server/src/environment/ServerEnvironment.ts
+@@ -258,9 +258,11 @@ export const make = Effect.gen(function* () {
+       modelCatalogRefresh: true,
+       usagePriceOverrides: true,
+       usageModelAliases: true,
++      usageReserves: true,
+       threadPinning: true,
+       threadPinReorder: true,
+       threadActiveReorder: true,
++      providerImport: true,
+       threadAutoSettleOptOut: true,
+       threadProjectFromScratch: true,
+       threadTitleRegeneration: true,
+@@ -278,6 +280,7 @@ export const make = Effect.gen(function* () {
+       projectCloneTracking: true,
+       projectOrganization: true,
+       ignoredFileListing: true,
++      artifactLibrary: true,
+       ignoredFileSearch: true,
+       triage: true,
+       oneTimeSchedules: true,
+diff --git a/apps/server/src/http.ts b/apps/server/src/http.ts
+index 44bca4bf208908636d3a471a5485dd6a0470bd25..41626ce3525d98c567a27ca70339900504fb246e 100644
+--- a/apps/server/src/http.ts
++++ b/apps/server/src/http.ts
+@@ -4,6 +4,13 @@ import {
+   AuthOrchestrationReadScope,
+   EnvironmentHttpApi,
+ } from "@t3tools/contracts";
++import {
++  OPEN_DESIGN_ARTIFACT_ROUTE,
++  buildOpenDesignArtifactUrl,
++  parseOpenDesignArtifactUrl,
++  resolveOpenDesignArtifactFilePath,
++  resolveOpenDesignDataDir,
++} from "@t3tools/provider-open-design/server";
+ import { isDevProxiedPath } from "@t3tools/shared/devProxy";
+ import { injectMcpAppCookieBootstrap, injectMcpAppThemeBootstrap } from "@t3tools/shared/mcpApp";
+ import { FILE_PREVIEW_SCROLL_SCRIPT } from "@t3tools/shared/htmlRender";
+@@ -294,9 +301,14 @@ export const layerBrowserApiCors = Layer.unwrap(
+     return HttpRouter.middleware(
+       (httpEffect) => {
+         const withCors = cors(httpEffect);
+-        return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
+-          request.url.split("?", 1)[0] === MCP_HTTP_PATH ? httpEffect : withCors,
+-        );
++        return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
++          const pathname = request.url.split("?", 1)[0];
++          return pathname === MCP_HTTP_PATH ||
++            pathname === OPEN_DESIGN_ARTIFACT_ROUTE ||
++            pathname?.startsWith(`${OPEN_DESIGN_ARTIFACT_ROUTE}/`)
++            ? httpEffect
++            : withCors;
++        });
+       },
+       { global: true },
+     );
+@@ -517,6 +529,85 @@ export const layerAssetRoute = HttpRouter.add(
+   }),
+ );
+ 
++const serveOpenDesignArtifact = Effect.gen(function* () {
++  const request = yield* HttpServerRequest.HttpServerRequest;
++  const url = requestUrl(request);
++  if (Option.isNone(url)) {
++    return HttpServerResponse.text("Bad Request", { status: 400 });
++  }
++  const artifact = parseOpenDesignArtifactUrl(url.value.href);
++  if (!artifact) return HttpServerResponse.text("Bad Request", { status: 400 });
++  const { projectId, file } = artifact;
++  if (url.value.pathname === OPEN_DESIGN_ARTIFACT_ROUTE) {
++    return HttpServerResponse.redirect(buildOpenDesignArtifactUrl(projectId, file), {
++      status: 307,
++    });
++  }
++
++  const dataDir = resolveOpenDesignDataDir(process.env);
++  const resolvedPath = resolveOpenDesignArtifactFilePath(dataDir, projectId, file);
++  if (!resolvedPath) {
++    return HttpServerResponse.text("Bad Request", { status: 400 });
++  }
++  const fileSystem = yield* FileSystem.FileSystem;
++  const path = yield* Path.Path;
++  const [projectsDir, root, realFile] = yield* Effect.all([
++    fileSystem.realPath(path.join(dataDir, "projects")),
++    fileSystem.realPath(path.join(dataDir, "projects", projectId)),
++    fileSystem.realPath(resolvedPath),
++  ]).pipe(Effect.orElseSucceed(() => [null, null, null] as const));
++  const relative = root && realFile ? path.relative(root, realFile) : "";
++  if (
++    !projectsDir ||
++    !root ||
++    path.dirname(root) !== projectsDir ||
++    !realFile ||
++    !relative ||
++    relative === ".." ||
++    relative.startsWith(`..${path.sep}`) ||
++    relative.split(path.sep).some((part) => part.startsWith("."))
++  ) {
++    return HttpServerResponse.text("Not Found", { status: 404 });
++  }
++  const info = yield* fileSystem.stat(realFile).pipe(Effect.orElseSucceed(() => null));
++  if (info?.type !== "File") {
++    return HttpServerResponse.text("Not Found", { status: 404 });
++  }
++  const allowed =
++    /\.(?:html?|css|[cm]?js|json|png|jpe?g|gif|svg|webp|avif|ico|bmp|woff2?|ttf|otf|pdf|mp4|webm|mov|m4v|mp3|wav|m4a|aac|ogg|opus|flac|pptx?|zip)$/i;
++  if (!allowed.test(realFile)) return HttpServerResponse.text("Not Found", { status: 404 });
++  const result = yield* assetFileResponse(
++    { path: realFile, renderIntent: "file-preview" },
++    request.method === "GET" ? request.headers.range : undefined,
++    request.headers["if-range"],
++    request.method === "HEAD" ? "HEAD" : "GET",
++  ).pipe(
++    Effect.orElseSucceed(() => HttpServerResponse.text("Internal Server Error", { status: 500 })),
++  );
++  // Only let an opaque preview document read resources from its own artifact project.
++  const referer = request.headers.referer;
++  if (request.headers.origin === "null" && referer) {
++    const source = URL.canParse(referer) ? new URL(referer) : null;
++    if (
++      source?.origin === url.value.origin &&
++      parseOpenDesignArtifactUrl(referer)?.projectId === projectId
++    ) {
++      return HttpServerResponse.setHeaders(result, {
++        "Access-Control-Allow-Origin": "null",
++        Vary: "Origin, Referer",
++      });
++    }
++  }
++  return HttpServerResponse.setHeader(result, "Referrer-Policy", "no-referrer-when-downgrade");
++});
++
++// Effect also registers the slashless path for routes ending in a wildcard.
++export const layerOpenDesignArtifactRoute = HttpRouter.add(
++  "GET",
++  `${OPEN_DESIGN_ARTIFACT_ROUTE}/*`,
++  serveOpenDesignArtifact,
++);
++
+ export const layerAttachmentUploadRoute = HttpRouter.add(
+   "POST",
+   `${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/*`,
+diff --git a/apps/server/src/observability/RpcInstrumentation.ts b/apps/server/src/observability/RpcInstrumentation.ts
+index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..9bc6ff609ed1021dc32e6b37a3442a41b5916221 100644
+--- a/apps/server/src/observability/RpcInstrumentation.ts
++++ b/apps/server/src/observability/RpcInstrumentation.ts
+@@ -92,6 +92,11 @@ const RPC_AGGREGATES = {
+   [WS_METHODS.serverRetryResourceTelemetry]: "server",
+   [WS_METHODS.serverCheckOtlpEndpoint]: "server",
+   [WS_METHODS.serverListTextGeneratorModels]: "server",
++  [WS_METHODS.serverEnhancePrompt]: "server",
++  [WS_METHODS.serverCustomUpdate]: "server",
++  [WS_METHODS.serverOpenDesignStudio]: "server",
++  [WS_METHODS.serverOmnitrixConfigGet]: "server",
++  [WS_METHODS.serverOmnitrixConfigUpdate]: "server",
+   [WS_METHODS.serverPrepareTriage]: "server",
+   [WS_METHODS.serverGetUsageSummary]: "server",
+   [WS_METHODS.serverRefreshUsageRates]: "server",
+@@ -173,6 +178,7 @@ const RPC_AGGREGATES = {
+   [WS_METHODS.subscribeProjectClones]: "source-control",
+   [WS_METHODS.projectsListEntries]: "workspace",
+   [WS_METHODS.projectsListIgnoredFiles]: "workspace",
++  [WS_METHODS.projectsListArtifacts]: "workspace",
+   [WS_METHODS.projectsReadFile]: "workspace",
+   [WS_METHODS.projectsSearchContents]: "workspace",
+   [WS_METHODS.projectsSearchEntries]: "workspace",
+@@ -185,6 +191,12 @@ const RPC_AGGREGATES = {
+   [WS_METHODS.filesystemGetMetadata]: "workspace",
+   [WS_METHODS.agentSessionsScan]: "workspace",
+   [WS_METHODS.agentSessionsImport]: "workspace",
++  [WS_METHODS.providerImportScan]: "provider",
++  [WS_METHODS.providerImportListProjectChats]: "provider",
++  [WS_METHODS.providerImportStart]: "provider",
++  [WS_METHODS.providerImportCancel]: "provider",
++  [WS_METHODS.providerImportUndo]: "provider",
++  [WS_METHODS.subscribeProviderImports]: "provider",
+   [WS_METHODS.assetsCreateUrl]: "workspace",
+   [WS_METHODS.assetsPersistChatAttachments]: "orchestration",
+   [WS_METHODS.attachmentsCreateUploadUrl]: "workspace",
+diff --git a/apps/server/src/orchestration-v2/EventSink.ts b/apps/server/src/orchestration-v2/EventSink.ts
+index 3f6744e576edd2060e7ab2e7562a8081719a8eaa..60406e073fa85fd8428de9e37353288c44067f8b 100644
+--- a/apps/server/src/orchestration-v2/EventSink.ts
++++ b/apps/server/src/orchestration-v2/EventSink.ts
+@@ -503,12 +503,14 @@ const layerBase: Layer.Layer<
+           const imported = input.unlessNativeThreadOwned;
+           if (imported?.nativeThreadRef != null) {
+             const owners = yield* sql`
+-              SELECT provider_thread_id
+-              FROM orchestration_v2_projection_provider_threads
+-              WHERE driver = ${imported.driver}
+-                AND provider_instance_id = ${imported.providerInstanceId}
+-                AND thread_id IS NOT ${imported.appThreadId}
+-                AND json_extract(payload_json, '$.nativeThreadRef.nativeId') = ${imported.nativeThreadRef.nativeId}
++              SELECT provider.provider_thread_id
++              FROM orchestration_v2_projection_provider_threads AS provider
++              JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = provider.thread_id
++              WHERE provider.driver = ${imported.driver}
++                AND provider.provider_instance_id = ${imported.providerInstanceId}
++                AND provider.thread_id IS NOT ${imported.appThreadId}
++                AND thread.deleted_at IS NULL
++                AND json_extract(provider.payload_json, '$.nativeThreadRef.nativeId') = ${imported.nativeThreadRef.nativeId}
+               LIMIT 1
+             `;
+             if (owners.length > 0) return { committed: [], outcomes: [] };
+diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
+index 6bfd95eae1be5f882a9c2adc5810adacf2ed4e86..cc512a15b6111e310217d75a19fc0606f7b600b0 100644
+--- a/apps/server/src/orchestration-v2/Orchestrator.ts
++++ b/apps/server/src/orchestration-v2/Orchestrator.ts
+@@ -6,6 +6,7 @@ import type {
+   OrchestrationV2ThreadHistoryPage,
+   ProjectId,
+ } from "@t3tools/contracts";
++import * as UsageReserveGate from "../usage/UsageReserveGate.ts";
+ import {
+   latestExecutedRun,
+   latestRootProviderFailure,
+@@ -117,6 +118,7 @@ import {
+ import { CheckpointServiceV2 } from "./CheckpointService.ts";
+ import {
+   CommandPolicyV2,
++  isProviderSignOutPrompt,
+   followUpOwnerRun,
+   goalCommandStopsActiveRun,
+   isActiveRun,
+@@ -386,6 +388,7 @@ export const OrchestratorV2Error = Schema.Union([
+   OrchestratorThreadAboveModeLimitError,
+   OrchestratorProviderSelectionBusyError,
+   OrchestratorRuntimeModeAboveCeilingError,
++  UsageReserveGate.UsageReserveBlocked,
+ ]);
+ export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
+ 
+@@ -1642,6 +1645,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+   const providerSwitchService = yield* ProviderSwitchServiceV2;
+   const serverSettings = yield* ServerSettings.ServerSettingsService;
+   const runtimePolicy = yield* RuntimePolicyV2;
++  const usageReserve = yield* UsageReserveGate.UsageReserveGate;
+   const threadForkService = yield* ThreadForkServiceV2;
+   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+   const messageIntake = yield* KeyedLock.make<ThreadId>();
+@@ -2522,6 +2526,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+         (candidate) => candidate.id === storedQueuedRun.userMessageId,
+       );
+       const modelSelection = queuedRunModelSelection(projection, storedQueuedRun);
++      if (queuedMessage !== undefined && !isProviderSignOutPrompt(queuedMessage)) {
++        const reserve = yield* Effect.result(
++          usageReserve.check(modelSelection, options?.userStarted === true),
++        );
++        if (reserve._tag === "Failure") {
++          if (options?.userStarted === true) return yield* reserve.failure;
++          return;
++        }
++      }
+       const queuedRun = {
+         ...storedQueuedRun,
+         modelSelection,
+@@ -7766,6 +7779,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+         dispatchMode = { type: "queue_after_active" };
+       }
+     }
++    if (
++      command.createdBy === "user" &&
++      command.scheduledTaskId === undefined &&
++      command.senderThreadId === undefined &&
++      notification === undefined &&
++      delegatedCompletion === undefined &&
++      !isProviderSignOutPrompt(command) &&
++      (dispatchMode.type === "start_immediately" ||
++        dispatchMode.type === "steer_active" ||
++        dispatchMode.type === "restart_active")
++    ) {
++      const reserve = yield* Effect.result(usageReserve.check(modelSelection, false));
++      if (reserve._tag === "Failure" && !reserve.failure.waiting) return yield* reserve.failure;
++    }
+     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
+       yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
+       yield* dispatchSteerIntoRun({
+@@ -15998,7 +16025,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+           // Refusals depend on modes the user can change; a recorded rejection would block the retry.
+           if (
+             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
+-            cause._tag === "OrchestratorRuntimeModeAboveCeilingError"
++            cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
++            cause._tag === "UsageReserveBlocked"
+           ) {
+             return yield* cause;
+           }
+diff --git a/apps/server/src/orchestration-v2/ProjectionStore.ts b/apps/server/src/orchestration-v2/ProjectionStore.ts
+index a8d06679c801a9ebdfb2a0492a214cad5e38c82f..2c57a16e91861057b18732f3f4b25b32ab337997 100644
+--- a/apps/server/src/orchestration-v2/ProjectionStore.ts
++++ b/apps/server/src/orchestration-v2/ProjectionStore.ts
+@@ -1977,6 +1977,21 @@ export function threadShellFromProjection(
+     ),
+     itemCount: activeLocalTurnItems(projection).length,
+     visibleItemCount: projection.visibleTurnItems.length,
++    ...(() => {
++      const files = new Set<string>();
++      for (const entry of activeLocalTurnItems(projection)) {
++        const item = entry.item;
++        if (item.type !== "file_change") continue;
++        if (item.changes && item.changes.length > 0) {
++          for (const change of item.changes) {
++            if (change.path) files.add(change.path);
++          }
++        } else if (item.fileName) {
++          files.add(item.fileName);
++        }
++      }
++      return files.size > 0 ? { changedFileCount: files.size } : {};
++    })(),
+     createdAt: projection.thread.createdAt,
+     updatedAt: projection.thread.updatedAt,
+     archivedAt: projection.thread.archivedAt,
+diff --git a/apps/server/src/orchestration-v2/ProviderTurnControlService.ts b/apps/server/src/orchestration-v2/ProviderTurnControlService.ts
+index 088b4d386d1772a91dad54a55ca9a32ad47d57e5..75f9f2031f7cb316a3ff903aa5232f455040f6f1 100644
+--- a/apps/server/src/orchestration-v2/ProviderTurnControlService.ts
++++ b/apps/server/src/orchestration-v2/ProviderTurnControlService.ts
+@@ -13,6 +13,7 @@ import {
+ import type * as DateTime from "effect/DateTime";
+ import * as Context from "effect/Context";
+ import * as Effect from "effect/Effect";
++import * as UsageReserveGate from "../usage/UsageReserveGate.ts";
+ import * as Layer from "effect/Layer";
+ import * as Option from "effect/Option";
+ import * as Schema from "effect/Schema";
+@@ -125,6 +126,7 @@ export const layer: Layer.Layer<
+     const projections = yield* ProjectionStore.ProjectionStoreV2;
+     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
++    const usageReserve = yield* UsageReserveGate.UsageReserveGate;
+ 
+     const load = Effect.fn("ProviderTurnControlService.load")(function* (input: {
+       readonly threadId: ThreadId;
+@@ -452,67 +454,71 @@ export const layer: Layer.Layer<
+             mcpAppModelContext,
+             input.threadId,
+           );
+-          yield* loaded.session.value
+-            .steerTurn({
+-              threadId: input.threadId,
+-              runId: run.id,
+-              providerThread: loaded.providerThread,
+-              providerTurnId: loaded.providerTurn.id,
+-              ...(input.modelSelection === undefined
++          const steer = loaded.session.value.steerTurn({
++            threadId: input.threadId,
++            runId: run.id,
++            providerThread: loaded.providerThread,
++            providerTurnId: loaded.providerTurn.id,
++            ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
++            ...(appContext.length === 0 ? {} : { appContext }),
++            message: {
++              messageId: message.id,
++              text: withMessageSenderNote(
++                message,
++                projectComposerContextForProvider({
++                  text: message.text,
++                  records: message.context?.records ?? [],
++                }),
++              ),
++              attachments: message.attachments,
++              createdBy: message.createdBy,
++              creationSource: message.creationSource,
++              ...(message.scheduledTaskId === undefined
+                 ? {}
+-                : { modelSelection: input.modelSelection }),
+-              ...(appContext.length === 0 ? {} : { appContext }),
+-              message: {
+-                messageId: message.id,
+-                text: withMessageSenderNote(
+-                  message,
+-                  projectComposerContextForProvider({
+-                    text: message.text,
+-                    records: message.context?.records ?? [],
++                : { scheduledTaskId: message.scheduledTaskId }),
++              ...(message.senderThreadId === undefined
++                ? {}
++                : { senderThreadId: message.senderThreadId }),
++            },
++          });
++          yield* usageReserve.admit(input.modelSelection ?? run.modelSelection, steer).pipe(
++            Effect.catchTags({
++              UsageReserveBlocked: (cause) =>
++                Effect.fail(
++                  new ProviderTurnControlError({
++                    threadId: input.threadId,
++                    operation: "steer",
++                    providerTurnId: input.providerTurnId,
++                    steerDeclined: true,
++                    cause,
+                   }),
+                 ),
+-                attachments: message.attachments,
+-                createdBy: message.createdBy,
+-                creationSource: message.creationSource,
+-                ...(message.scheduledTaskId === undefined
+-                  ? {}
+-                  : { scheduledTaskId: message.scheduledTaskId }),
+-                ...(message.senderThreadId === undefined
+-                  ? {}
+-                  : { senderThreadId: message.senderThreadId }),
+-              },
+-            })
+-            .pipe(
+-              Effect.catchTags({
+-                ProviderAdapterSteerDeclinedError: (cause) =>
+-                  Effect.fail(
+-                    new ProviderTurnControlError({
+-                      threadId: input.threadId,
+-                      operation: "steer",
+-                      providerTurnId: input.providerTurnId,
+-                      steerDeclined: true,
+-                      cause,
+-                    }),
+-                  ),
+-              }),
+-              Effect.catch((cause) =>
+-                Effect.gen(function* () {
+-                  if (isProviderTurnControlError(cause)) return yield* cause;
+-                  const current = yield* projections.getProviderControlContext(
+-                    input.threadId,
+-                    input,
+-                  );
+-                  const status = current.providerTurn?.status;
+-                  return yield* new ProviderTurnControlError({
++              ProviderAdapterSteerDeclinedError: (cause) =>
++                Effect.fail(
++                  new ProviderTurnControlError({
+                     threadId: input.threadId,
+                     operation: "steer",
+                     providerTurnId: input.providerTurnId,
+-                    turnCompleted: status === "completed",
++                    steerDeclined: true,
+                     cause,
+-                  });
+-                }),
+-              ),
+-            );
++                  }),
++                ),
++            }),
++            Effect.catch((cause) =>
++              Effect.gen(function* () {
++                if (isProviderTurnControlError(cause)) return yield* cause;
++                const current = yield* projections.getProviderControlContext(input.threadId, input);
++                const status = current.providerTurn?.status;
++                return yield* new ProviderTurnControlError({
++                  threadId: input.threadId,
++                  operation: "steer",
++                  providerTurnId: input.providerTurnId,
++                  turnCompleted: status === "completed",
++                  cause,
++                });
++              }),
++            ),
++          );
+         },
+         (effect, input) =>
+           effect.pipe(
+diff --git a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
+index d423d0c2ea6754950afd79ba29436af8ba5af814..de7955e9f097f06659540875049953a8ed940ab9 100644
+--- a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
++++ b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
+@@ -1,4 +1,6 @@
+ import { modelSelectionsEqual } from "@t3tools/shared/model";
++import * as UsageReserveGate from "../usage/UsageReserveGate.ts";
++import { USER_USAGE_RESERVE_CODE } from "@t3tools/contracts";
+ import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+ import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
+ import {
+@@ -285,6 +287,7 @@ export const layer: Layer.Layer<
+     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
+     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
+     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
++    const usageReserve = yield* UsageReserveGate.UsageReserveGate;
+ 
+     // Build draining callbacks outside startup scope so they cannot retain full thread history.
+     const makeRunControls = (input: {
+@@ -803,6 +806,30 @@ export const layer: Layer.Layer<
+           return;
+         }
+       }
++      const reserveCheck = yield* Effect.result(usageReserve.check(run.modelSelection));
++      if (reserveCheck._tag === "Failure") {
++        yield* settleRunBeforeStart({
++          run,
++          rootNode,
++          attempt,
++          turnItems: projection.turnItems,
++          signal: "usage-reserve",
++          status: "failed",
++          now: yield* DateTime.now,
++          providerInstanceId: run.providerInstanceId,
++          itemProviderThreadId: providerThread.id,
++          item: {
++            type: "error",
++            title: "Usage reserve",
++            failure: makeProviderFailure({
++              class: "usage_limit",
++              code: USER_USAGE_RESERVE_CODE,
++              message: reserveCheck.failure.message,
++            }),
++          },
++        });
++        return;
++      }
+       const recreateResult = yield* Effect.result(restoreMissingWorktree(projection.thread));
+       if (recreateResult._tag === "Failure") {
+         if (input.willRetry === true) return yield* recreateResult.failure;
+diff --git a/apps/server/src/orchestration-v2/RunExecutionService.test.ts b/apps/server/src/orchestration-v2/RunExecutionService.test.ts
+index bbac6607820d8f7f0c846e5d1a82b6191a610701..18753b865ac5de705d2a0d0780e7fb95f7c7156f 100644
+--- a/apps/server/src/orchestration-v2/RunExecutionService.test.ts
++++ b/apps/server/src/orchestration-v2/RunExecutionService.test.ts
+@@ -28,6 +28,7 @@ import {
+   ServerSettingsError,
+   ThreadId,
+   TurnItemId,
++  USER_USAGE_RESERVE_CODE,
+ } from "@t3tools/contracts";
+ import * as Cause from "effect/Cause";
+ import * as Clock from "effect/Clock";
+@@ -48,6 +49,7 @@ import { SqlError, classifySqliteError } from "effect/sql/SqlError";
+ 
+ import { toPersistenceSqlError } from "../persistence/Errors.ts";
+ import * as ServerSettings from "../serverSettings.ts";
++import * as UsageReserveGate from "../usage/UsageReserveGate.ts";
+ import * as CheckpointService from "./CheckpointService.ts";
+ import type { PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
+ import * as EventSink from "./EventSink.ts";
+@@ -3307,6 +3309,33 @@ it.effect("tells the user why /compact failed on a provider without compaction",
+   }),
+ );
+ 
++it.effect("records a held usage reserve without sending a prompt to the provider", () =>
++  Effect.gen(function* () {
++    const prompts = yield* Ref.make(0);
++    const { written } = yield* captureRootRunTermination({
++      key: "usage-reserve-blocked",
++      shouldFinalizeRun: () => Effect.succeed(true),
++      events: () => Stream.never,
++      afterStart: (closed) => Deferred.succeed(closed, undefined),
++      startTurn: () => Ref.update(prompts, (count) => count + 1),
++    }).pipe(
++      Effect.provideService(UsageReserveGate.UsageReserveGate, {
++        check: () => Effect.void,
++        admit: () =>
++          new UsageReserveGate.UsageReserveBlocked({
++            label: "Session",
++            minimum: 20,
++            waiting: false,
++          }),
++      }),
++    );
++    assert.equal(yield* Ref.get(prompts), 0);
++    const error = written.find((item) => item.type === "error");
++    assert.equal(error?.failure.code, USER_USAGE_RESERVE_CODE);
++    assert.equal(error?.failure.class, "usage_limit");
++  }),
++);
++
+ it.effect.each(["failure", "defect", "interrupt-failure", "ownership-lost"] as const)(
+   "stops the live provider and background work before settling an ingestion %s",
+   (failureMode) =>
+@@ -4072,6 +4101,7 @@ function captureRootRunTermination(input: {
+           }
+         }
+       });
++    const reserveGate = yield* UsageReserveGate.UsageReserveGate;
+     const layerTest = RunExecutionService.layer.pipe(
+       Layer.provide(
+         Layer.mergeAll(
+@@ -4135,6 +4165,7 @@ function captureRootRunTermination(input: {
+               ),
+           }),
+           ServerSettings.layerTest(),
++          Layer.succeed(UsageReserveGate.UsageReserveGate, reserveGate),
+           Layer.succeed(RunFinalizationService.RunFinalizationObserver, {
+             refresh: () => Effect.void,
+             refreshAfterTurn: () =>
+diff --git a/apps/server/src/orchestration-v2/RunExecutionService.ts b/apps/server/src/orchestration-v2/RunExecutionService.ts
+index af167bd76a101eab2940c82198437375f0b2a752..dd802538e42d310894bab6bf94b0c35b184cf758 100644
+--- a/apps/server/src/orchestration-v2/RunExecutionService.ts
++++ b/apps/server/src/orchestration-v2/RunExecutionService.ts
+@@ -47,6 +47,8 @@ import * as CheckpointService from "./CheckpointService.ts";
+ import * as EventSink from "./EventSink.ts";
+ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
++import * as UsageReserveGate from "../usage/UsageReserveGate.ts";
++import { USER_USAGE_RESERVE_CODE } from "@t3tools/contracts";
+ import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
+ import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
+ import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
+@@ -611,6 +613,7 @@ export class RunExecutionStartError extends Schema.TaggedError<RunExecutionStart
+ }
+ 
+ const isProviderEventStreamError = Schema.is(ProviderAdapter.ProviderAdapterEventStreamError);
++const isUsageReserveBlocked = Schema.is(UsageReserveGate.UsageReserveBlocked);
+ 
+ export class RunExecutionIngestError extends Schema.TaggedError<RunExecutionIngestError>()(
+   "RunExecutionIngestError",
+@@ -713,6 +716,7 @@ export const layer: Layer.Layer<
+     const idAllocator = yield* IdAllocator.IdAllocatorV2;
+     const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+     const serverSettings = yield* ServerSettings.ServerSettingsService;
++    const usageReserve = yield* UsageReserveGate.UsageReserveGate;
+     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
+     const previewAgentActivity = yield* PreviewAgentActivity.PreviewAgentActivity;
+     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+@@ -2277,17 +2281,29 @@ export const layer: Layer.Layer<
+                   }),
+                 ))
+               : input.session.startTurn(turnInput);
+-        yield* Effect.andThen(shouldStart, startTurn).pipe(
++        const startIfCurrent = Effect.gen(function* () {
++          if (input.shouldStartProviderTurn && !(yield* input.shouldStartProviderTurn()))
++            return false;
++          yield* startTurn;
++          return true;
++        });
++        yield* Effect.andThen(
++          shouldStart,
++          usageReserve.admit(input.modelSelection, Effect.as(startTurn, true), startIfCurrent),
++        ).pipe(
+           // Wait for acceptance so abandoned startup cannot leave a refresher
+           // on the already-detached ingestion fiber.
+-          Effect.tap(() =>
+-            Fiber.await(providerEventFiber).pipe(
+-              Effect.raceFirst(touchMcpCredential.pipe(Effect.delay("1 hour"), Effect.forever)),
+-              Effect.forkDetach,
+-            ),
++          Effect.tap((started) =>
++            started
++              ? Fiber.await(providerEventFiber).pipe(
++                  Effect.raceFirst(touchMcpCredential.pipe(Effect.delay("1 hour"), Effect.forever)),
++                  Effect.forkDetach,
++                )
++              : Fiber.interrupt(providerEventFiber),
+           ),
+-          Effect.catchCause((cause) =>
+-            Effect.logError("orchestration V2 provider turn start failed", {
++          Effect.catchCause((cause) => {
++            const error = Cause.squash(cause);
++            return Effect.logError("orchestration V2 provider turn start failed", {
+               runId: input.run.id,
+               cause,
+             }).pipe(
+@@ -2311,8 +2327,18 @@ export const layer: Layer.Layer<
+                           openRunOwnedSubagents: openSubagents,
+                           terminal: makeFailedTerminalEvent(
+                             makeProviderFailure({
+-                              cause: Cause.squash(cause),
+-                              class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
++                              cause: error,
++                              ...(isUsageReserveBlocked(error)
++                                ? {
++                                    class: "usage_limit" as const,
++                                    message: error.message,
++                                    code: USER_USAGE_RESERVE_CODE,
++                                  }
++                                : {
++                                    class: Exit.isFailure(shouldStart)
++                                      ? ("unknown" as const)
++                                      : ("provider_error" as const),
++                                  }),
+                             }),
+                             latestItemOrdinal + 1,
+                           ),
+@@ -2332,8 +2358,8 @@ export const layer: Layer.Layer<
+                     cause: { start: cause, write: writeCause },
+                   }),
+               ),
+-            ),
+-          ),
++            );
++          }),
+         );
+       }),
+     } satisfies RunExecutionServiceV2Shape);
+diff --git a/apps/server/src/orchestration-v2/runtimeLayer.ts b/apps/server/src/orchestration-v2/runtimeLayer.ts
+index 9477f58c730617d3e4dcf11d41d941e0a95fa57b..1b8162a0d9f3924903a39cf09f5d93d316524ff2 100644
+--- a/apps/server/src/orchestration-v2/runtimeLayer.ts
++++ b/apps/server/src/orchestration-v2/runtimeLayer.ts
+@@ -1,6 +1,7 @@
+ import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
+ import * as GuestShareService from "../guest/GuestShareService.ts";
+ import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
++import * as UsageReserveEnforcer from "./UsageReserveEnforcer.ts";
+ import * as Scheduler from "../scheduling/Scheduler.ts";
+ import * as Layer from "effect/Layer";
+ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+@@ -417,6 +418,9 @@ export const layerProduction = Layer.mergeAll(
+       ),
+     ),
+   ),
++  UsageReserveEnforcer.layer.pipe(
++    Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrchestratorProvided)),
++  ),
+   layerProviderContinuationWorkerProvided,
+   layerAgentSessionScannerProvided,
+   layerAgentSessionImporterProvided,
+diff --git a/apps/server/src/policy/managedProviders.ts b/apps/server/src/policy/managedProviders.ts
+index 1996aa2e11646eba1ff4a8bfd1c29131a1b90d92..9c6f53dfeede2687b8a337ec1c7cdb2c6dbb7f63 100644
+--- a/apps/server/src/policy/managedProviders.ts
++++ b/apps/server/src/policy/managedProviders.ts
+@@ -21,6 +21,7 @@ import { fxClient } from "@t3tools/provider-fx/client";
+ import { grokClient } from "@t3tools/provider-grok/client";
+ import { kiroClient } from "@t3tools/provider-kiro/client";
+ import { museClient } from "@t3tools/provider-muse/client";
++import { openDesignClient } from "@t3tools/provider-open-design/client";
+ import { openCodeClient } from "@t3tools/provider-opencode/client";
+ import { piClient } from "@t3tools/provider-pi/client";
+ import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
+@@ -48,6 +49,7 @@ const PACKAGED_CLIENTS: ReadonlyArray<ProviderClientDefinition> = [
+   fxClient,
+   kiroClient,
+   museClient,
++  openDesignClient,
+   openCodeClient,
+   piClient,
+   acpRegistryClient,
+diff --git a/apps/server/src/project/AgentSessionImporter.ts b/apps/server/src/project/AgentSessionImporter.ts
+index 0f8736986a2dfc4a7c00c6b87294e9f42767cf42..663119fcb264adf2d319b421a6b2794a49088552 100644
+--- a/apps/server/src/project/AgentSessionImporter.ts
++++ b/apps/server/src/project/AgentSessionImporter.ts
+@@ -12,6 +12,7 @@ import {
+   MessageId,
+   ProjectId,
+   ProviderDriverKind,
++  ProviderInstanceId,
+   ThreadId,
+   TurnItemId,
+   type AgentSessionImportInput,
+@@ -21,7 +22,9 @@ import {
+   type OrchestrationV2DomainEvent,
+   type OrchestrationV2ProviderThread,
+   type OrchestrationV2TurnItem,
++  type ProviderImportWindowDays,
+ } from "@t3tools/contracts";
++import type { ProviderImportChatRecord } from "@t3tools/provider-core/server/importer";
+ import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
+ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+ import * as Context from "effect/Context";
+@@ -101,8 +104,8 @@ export function isNativeHistoryPending(input: {
+   return input.historyOrigin !== "v1_import" && !input.hasRun;
+ }
+ 
+-function dateTime(value: string): DateTime.Utc {
+-  return DateTime.makeUnsafe(value);
++function dateTime(value: string, fallback: DateTime.Utc = DateTime.makeUnsafe(0)): DateTime.Utc {
++  return Option.getOrElse(DateTime.make(value), () => fallback);
+ }
+ 
+ type HistoryMessage = Omit<AgentSessionScanner.AgentSessionThreadMessage, "role"> & {
+@@ -113,6 +116,7 @@ function messageEvents(input: {
+   readonly threadId: ThreadId;
+   readonly index: number;
+   readonly message: HistoryMessage;
++  readonly fallbackAt: DateTime.Utc;
+ }): ReadonlyArray<OrchestrationV2DomainEvent> {
+   const ordinal = input.index + 1;
+   const suffix = String(input.index).padStart(6, "0");
+@@ -120,7 +124,7 @@ function messageEvents(input: {
+   const turnItemId = TurnItemId.make(
+     `${IMPORT_EVENT_PREFIX}:turn-item:${input.threadId}:${suffix}`,
+   );
+-  const at = dateTime(input.message.createdAt);
++  const at = dateTime(input.message.createdAt, input.fallbackAt);
+   const common = {
+     id: turnItemId,
+     threadId: input.threadId,
+@@ -194,6 +198,38 @@ function messageEvents(input: {
+   ];
+ }
+ 
++export interface AgentSessionImportDetailedInput extends AgentSessionImportInput {
++  readonly instanceIds?: ReadonlyArray<ProviderInstanceId>;
++  readonly sessionIds?: ReadonlyArray<string>;
++  readonly windowDays?: ProviderImportWindowDays;
++  readonly onProgress?: (progress: {
++    readonly importedCount: number;
++    readonly skippedCount: number;
++    readonly alreadyImportedCount: number;
++  }) => Effect.Effect<void>;
++}
++
++export interface AgentSessionImportDetailedResult extends AgentSessionImportResult {
++  readonly alreadyImportedCount: number;
++  readonly createdThreadIds: ReadonlyArray<ThreadId>;
++  readonly hasMoreOlderChats: boolean;
++}
++
++export interface CommitDriverChatRecordInput {
++  readonly projectId: ProjectId;
++  readonly workspaceRoot: string;
++  readonly driver: ProviderDriverKind;
++  readonly providerInstanceId: ProviderInstanceId;
++  readonly canonicalHome?: string;
++  readonly record: ProviderImportChatRecord;
++  readonly existingOwnerThreadId?: ThreadId | null;
++}
++
++export type CommitDriverChatRecordOutcome =
++  | { readonly _tag: "Imported"; readonly threadId: ThreadId }
++  | { readonly _tag: "AlreadyImported"; readonly threadId: ThreadId }
++  | { readonly _tag: "Skipped"; readonly reason: string };
++
+ const make = Effect.gen(function* () {
+   const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+   const orchestrator = yield* Orchestrator.OrchestratorV2;
+@@ -205,297 +241,591 @@ const make = Effect.gen(function* () {
+   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+   const settingsService = yield* ServerSettings.ServerSettingsService;
+   const ceiling = settingsService.managedPolicy?.limits?.maxRuntimeMode;
+-  const importRecentAgentThreads = Effect.fn("importRecentAgentThreadsV2")(function* (
+-    input: AgentSessionImportInput,
+-  ) {
+-    const project = yield* projects.getById(input.projectId).pipe(
+-      Effect.mapError((cause) => new AgentSessionScanError({ operation: "read-projects", cause })),
+-      Effect.flatMap(
+-        Option.match({
+-          onNone: () =>
+-            Effect.fail(new AgentSessionImportProjectNotFoundError({ projectId: input.projectId })),
+-          onSome: Effect.succeed,
+-        }),
+-      ),
+-    );
+-    if (
+-      input.expectedWorkspaceRoot !== undefined &&
+-      normalizeProjectPathForComparison(project.workspaceRoot) !==
+-        normalizeProjectPathForComparison(input.expectedWorkspaceRoot)
+-    ) {
+-      return yield* new AgentSessionImportProjectChangedError({ projectId: input.projectId });
+-    }
+-    // Imports run in full access, except under a policy ceiling: then in the project's default,
+-    // which the policy keeps under it, so imported threads never sit above the ceiling.
+-    const runtimeMode =
+-      ceiling === undefined
+-        ? DEFAULT_RUNTIME_MODE
+-        : yield* settingsService.getSettings.pipe(
+-            Effect.mapError(
+-              (cause) => new AgentSessionScanError({ operation: "read-settings", cause }),
+-            ),
+-            Effect.map((settings) => {
+-              const mode = resolveProjectSettings(settings, input.projectId, project).settings
+-                .defaultRuntimeMode;
+-              return isRuntimeModeAbove(mode, ceiling) ? ceiling : mode;
+-            }),
+-          );
+-    const runtimeRows = yield* runtimes
+-      .list()
+-      .pipe(
++
++  const resolveImportRuntimeMode = (
++    projectId: ProjectId,
++    project: Parameters<typeof resolveProjectSettings>[2],
++  ) =>
++    ceiling === undefined
++      ? Effect.succeed(DEFAULT_RUNTIME_MODE)
++      : settingsService.getSettings.pipe(
++          Effect.mapError(
++            (cause) => new AgentSessionScanError({ operation: "read-settings", cause }),
++          ),
++          Effect.map((settings) => {
++            const mode = resolveProjectSettings(settings, projectId, project).settings
++              .defaultRuntimeMode;
++            return isRuntimeModeAbove(mode, ceiling) ? ceiling : mode;
++          }),
++        );
++
++  const importRecentAgentThreadsDetailed = Effect.fn("importRecentAgentThreadsDetailedV2")(
++    function* (input: AgentSessionImportDetailedInput) {
++      const project = yield* projects.getById(input.projectId).pipe(
+         Effect.mapError(
+           (cause) => new AgentSessionScanError({ operation: "read-projects", cause }),
+         ),
+-      );
+-    // The thread's project owns its transcripts: a linked worktree import records the worktree as cwd.
+-    const completedSources = (yield* Effect.forEach(runtimeRows, (runtime) => {
+-      const imported = AgentSessionScanner.decodeImportedTranscriptPayload(
+-        runtime.runtimePayload,
+-      ).pipe(Option.flatMapNullishOr((payload) => payload.importedTranscripts));
+-      if (Option.isNone(imported) || imported.value.length === 0) return Effect.succeed([]);
+-      return orchestrator.getThreadRecords(runtime.threadId, []).pipe(
+-        Effect.map(({ thread }) => (thread.projectId === input.projectId ? imported.value : [])),
+-        Effect.catch((cause) =>
+-          isProjectionStoreThreadNotFoundError(cause.cause)
+-            ? Effect.succeed([])
+-            : Effect.fail(new AgentSessionScanError({ operation: "read-projects", cause })),
++        Effect.flatMap(
++          Option.match({
++            onNone: () =>
++              Effect.fail(
++                new AgentSessionImportProjectNotFoundError({ projectId: input.projectId }),
++              ),
++            onSome: Effect.succeed,
++          }),
+         ),
+       );
+-    })).flat();
+-    const outcomes = scanner.recentThreads(project.workspaceRoot, completedSources);
+-    const importedThreadIds = new Set<ThreadId>();
+-    let importedCount = 0;
+-    let skippedCount = 0;
+-
+-    yield* Stream.runForEach(outcomes, (outcome) =>
+-      Effect.gen(function* () {
+-        if (outcome._tag === "Skipped") {
+-          skippedCount += 1;
+-          return;
+-        }
+-        const source = outcome.source;
+-        const threadId = ThreadId.make(
+-          `import:${source.providerInstanceId}:${source.providerSessionId}`,
++      if (
++        input.expectedWorkspaceRoot !== undefined &&
++        normalizeProjectPathForComparison(project.workspaceRoot) !==
++          normalizeProjectPathForComparison(input.expectedWorkspaceRoot)
++      ) {
++        return yield* new AgentSessionImportProjectChangedError({ projectId: input.projectId });
++      }
++      // Imports run in full access, except under a policy ceiling: then in the project's default,
++      // which the policy keeps under it, so imported threads never sit above the ceiling.
++      const runtimeMode = yield* resolveImportRuntimeMode(input.projectId, project);
++      const runtimeRows = yield* runtimes
++        .list()
++        .pipe(
++          Effect.mapError(
++            (cause) => new AgentSessionScanError({ operation: "read-projects", cause }),
++          ),
+         );
+-        if (outcome._tag === "AlreadyImported") {
+-          importedThreadIds.add(threadId);
+-          return;
+-        }
+-        if (outcome._tag === "Duplicate") {
+-          if (importedThreadIds.has(threadId)) {
+-            yield* runtimes.recordImportedTranscript({ threadId, source }).pipe(Effect.ignore);
+-          }
+-          return;
+-        }
++      // The thread's project owns its transcripts: a linked worktree import records the worktree as cwd.
++      const completedSources = (yield* Effect.forEach(runtimeRows, (runtime) => {
++        const imported = AgentSessionScanner.decodeImportedTranscriptPayload(
++          runtime.runtimePayload,
++        ).pipe(Option.flatMapNullishOr((payload) => payload.importedTranscripts));
++        if (Option.isNone(imported) || imported.value.length === 0) return Effect.succeed([]);
++        return orchestrator.getThreadRecords(runtime.threadId, []).pipe(
++          Effect.map(({ thread }) => (thread.projectId === input.projectId ? imported.value : [])),
++          Effect.catch((cause) =>
++            isProjectionStoreThreadNotFoundError(cause.cause)
++              ? Effect.succeed([])
++              : Effect.fail(new AgentSessionScanError({ operation: "read-projects", cause })),
++          ),
++        );
++      })).flat();
++      const outcomes = scanner.recentThreads(project.workspaceRoot, completedSources, {
++        ...(input.instanceIds === undefined ? {} : { instanceIds: input.instanceIds }),
++        ...(input.sessionIds === undefined ? {} : { sessionIds: input.sessionIds }),
++        ...(input.windowDays === undefined ? {} : { windowDays: input.windowDays }),
++      });
++      const importedThreadIds = new Set<ThreadId>();
++      const createdThreadIds: Array<ThreadId> = [];
++      let importedCount = 0;
++      let skippedCount = 0;
++      let alreadyImportedCount = 0;
+ 
+-        const imported = yield* Effect.gen(function* () {
+-          const thread = outcome.thread;
+-          if (
+-            thread.source === "claudeAgent" &&
+-            !CLAUDE_SESSION_ID_PATTERN.test(thread.providerSessionId)
+-          ) {
+-            return yield* new AgentSessionUnresumableSessionError({
+-              source: thread.source,
+-              providerSessionId: thread.providerSessionId,
+-            });
++      yield* Stream.runForEach(outcomes, (outcome) =>
++        Effect.gen(function* () {
++          if (outcome._tag === "Skipped") {
++            skippedCount += 1;
++            if (input.onProgress) {
++              yield* input.onProgress({ importedCount, skippedCount, alreadyImportedCount });
++            }
++            return;
+           }
+-          const driver = ProviderDriverKind.make(thread.source);
+-          // Pi resumes by session file path; its session UUID only names the thread.
+-          const nativeThreadId =
+-            thread.source === "pi" ? source.filePath : thread.providerSessionId;
+-          const persistRuntime = runtimes.upsert(
+-            {
+-              threadId,
+-              providerName: driver,
+-              providerInstanceId: thread.providerInstanceId,
+-              adapterKey: driver,
+-              runtimeMode,
+-              status: "stopped",
+-              lastSeenAt: thread.updatedAt,
+-              resumeCursor:
+-                thread.source === "claudeAgent"
+-                  ? { threadId, resume: thread.providerSessionId }
+-                  : { threadId: nativeThreadId },
+-              runtimePayload: { cwd: outcome.worktree?.path ?? project.workspaceRoot },
+-            },
+-            { onConflict: "ignore" },
+-          );
+-          const existing = yield* Effect.option(
+-            orchestrator.getThreadRecords(threadId, ["messages"]),
++          const source = outcome.source;
++          const threadId = ThreadId.make(
++            `import:${source.providerInstanceId}:${source.providerSessionId}`,
+           );
+-          if (Option.isSome(existing)) {
+-            if (existing.value.thread.projectId !== input.projectId) {
+-              return yield* new AgentSessionThreadProjectConflictError({
+-                threadId,
+-                expectedProjectId: input.projectId,
+-                actualProjectId: existing.value.thread.projectId,
+-              });
++          if (outcome._tag === "AlreadyImported") {
++            importedThreadIds.add(threadId);
++            alreadyImportedCount += 1;
++            if (input.onProgress) {
++              yield* input.onProgress({ importedCount, skippedCount, alreadyImportedCount });
+             }
+-            if (existing.value.thread.historyOrigin !== "v1_import") {
+-              return yield* new AgentSessionThreadModifiedError({ threadId });
++            return;
++          }
++          if (outcome._tag === "Duplicate") {
++            if (importedThreadIds.has(threadId)) {
++              yield* runtimes.recordImportedTranscript({ threadId, source }).pipe(Effect.ignore);
+             }
+-            // A transcript can change after the import, so record it only when the
+-            // thread already holds exactly its messages.
+-            const stored = existing.value.messages;
++            return;
++          }
++
++          const imported = yield* Effect.gen(function* () {
++            const thread = outcome.thread;
+             if (
+-              stored.length !== thread.messages.length ||
+-              stored.some(
+-                (message, index) =>
+-                  message.role !== thread.messages[index]?.role ||
+-                  message.text !== thread.messages[index]?.text,
+-              )
++              thread.source === "claudeAgent" &&
++              !CLAUDE_SESSION_ID_PATTERN.test(thread.providerSessionId)
+             ) {
+-              return false;
++              return yield* new AgentSessionUnresumableSessionError({
++                source: thread.source,
++                providerSessionId: thread.providerSessionId,
++              });
++            }
++            const driver = ProviderDriverKind.make(thread.source);
++            // Pi resumes by session file path; its session UUID only names the thread.
++            const nativeThreadId =
++              thread.source === "pi" ? source.filePath : thread.providerSessionId;
++            const makePersistRuntime = (targetThreadId: ThreadId) =>
++              runtimes.upsert(
++                {
++                  threadId: targetThreadId,
++                  providerName: driver,
++                  providerInstanceId: thread.providerInstanceId,
++                  adapterKey: driver,
++                  runtimeMode,
++                  status: "stopped",
++                  lastSeenAt: thread.updatedAt,
++                  resumeCursor:
++                    thread.source === "claudeAgent"
++                      ? { threadId: targetThreadId, resume: thread.providerSessionId }
++                      : { threadId: nativeThreadId },
++                  runtimePayload: { cwd: outcome.worktree?.path ?? project.workspaceRoot },
++                },
++                { onConflict: "ignore" },
++              );
++            let targetThreadId = threadId;
++            let reimportingDeletedThread = false;
++            const existing = yield* Effect.option(
++              orchestrator.getThreadRecords(threadId, ["messages"]),
++            );
++            if (Option.isSome(existing)) {
++              if (existing.value.thread.deletedAt !== null) {
++                // Re-importing a previously undone or deleted session requires fresh event IDs.
++                targetThreadId = yield* idAllocator.allocate
++                  .thread({ projectId: input.projectId })
++                  .pipe(
++                    Effect.mapError(
++                      (cause) => new AgentSessionScanError({ operation: "read-projects", cause }),
++                    ),
++                  );
++                reimportingDeletedThread = true;
++              } else {
++                if (existing.value.thread.projectId !== input.projectId) {
++                  return yield* new AgentSessionThreadProjectConflictError({
++                    threadId,
++                    expectedProjectId: input.projectId,
++                    actualProjectId: existing.value.thread.projectId,
++                  });
++                }
++                if (existing.value.thread.historyOrigin !== "v1_import") {
++                  return yield* new AgentSessionThreadModifiedError({ threadId });
++                }
++                // A transcript can change after the import, so record it only when the
++                // thread already holds exactly its messages.
++                const stored = existing.value.messages;
++                if (
++                  stored.length !== thread.messages.length ||
++                  stored.some(
++                    (message, index) =>
++                      message.role !== thread.messages[index]?.role ||
++                      message.text !== thread.messages[index]?.text,
++                  )
++                ) {
++                  return false;
++                }
++                yield* makePersistRuntime(threadId);
++                yield* runtimes.recordImportedTranscript({ threadId, source });
++                importedThreadIds.add(threadId);
++                return null;
++              }
+             }
+-            yield* persistRuntime;
+-            yield* runtimes.recordImportedTranscript({ threadId, source });
+-            importedThreadIds.add(threadId);
+-            return null;
+-          }
+ 
+-          const model = thread.model ?? DEFAULT_MODEL_BY_PROVIDER[driver] ?? DEFAULT_MODEL;
+-          const providerThreadId = idAllocator.derive.providerThread({
+-            driver,
+-            providerInstanceId: thread.providerInstanceId,
+-            nativeThreadId,
+-          });
+-          const createdAt = dateTime(thread.createdAt);
+-          const updatedAt = dateTime(thread.updatedAt);
+-          const appThread: OrchestrationV2AppThread = {
+-            createdBy: "system",
+-            creationSource: "server",
+-            id: threadId,
+-            projectId: input.projectId,
+-            title: thread.title.trim() === "" ? "Untitled thread" : thread.title,
+-            providerInstanceId: thread.providerInstanceId,
+-            modelSelection: { instanceId: thread.providerInstanceId, model },
+-            runtimeMode,
+-            interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+-            branch: outcome.worktree?.branch ?? null,
+-            worktreePath: outcome.worktree?.path ?? null,
+-            linkedPullRequest: null,
+-            branchPullRequest: null,
+-            activeProviderThreadId: providerThreadId,
+-            historyOrigin: "v1_import",
+-            lineage: {
+-              parentThreadId: null,
+-              relationshipToParent: null,
+-              rootThreadId: threadId,
+-            },
+-            forkedFrom: null,
+-            createdAt,
+-            updatedAt,
+-            archivedAt: null,
+-            settledOverride: "settled",
+-            settledAt: updatedAt,
+-            unsettledAt: null,
+-            snoozedUntil: null,
+-            snoozedAt: null,
+-            pinnedAt: null,
+-            pinOrderKey: null,
+-            activeOrderKey: null,
+-            lastVisitedAt: null,
+-            deletedAt: null,
+-          };
+-          const providerThread: OrchestrationV2ProviderThread = {
+-            id: providerThreadId,
+-            driver,
+-            providerInstanceId: thread.providerInstanceId,
+-            providerSessionId: null,
+-            appThreadId: threadId,
+-            ownerNodeId: null,
+-            nativeThreadRef: {
++            const nowAt = yield* DateTime.now;
++            const model = thread.model ?? DEFAULT_MODEL_BY_PROVIDER[driver] ?? DEFAULT_MODEL;
++            const providerThreadId = idAllocator.derive.providerThread({
+               driver,
+-              nativeId: nativeThreadId,
+-              strength: "strong",
+-            },
+-            nativeConversationHeadRef: null,
+-            status: "idle",
+-            firstRunOrdinal: null,
+-            lastRunOrdinal: null,
+-            handoffIds: [],
+-            forkedFrom: null,
+-            pendingBackgroundTasks: [],
+-            createdAt,
+-            updatedAt,
+-          };
+-
+-          const committed = yield* eventSink.write({
+-            unlessNativeThreadOwned: providerThread,
+-            events: [
+-              {
+-                id: EventId.make(`${IMPORT_EVENT_PREFIX}:thread:${threadId}:created`),
+-                type: "thread.created",
+-                threadId,
+-                providerInstanceId: thread.providerInstanceId,
+-                occurredAt: createdAt,
+-                payload: appThread,
++              providerInstanceId: thread.providerInstanceId,
++              nativeThreadId: reimportingDeletedThread
++                ? `${nativeThreadId}:${targetThreadId}`
++                : nativeThreadId,
++            });
++            const createdAt = dateTime(thread.createdAt, nowAt);
++            const updatedAt = dateTime(thread.updatedAt, createdAt);
++            const appThread: OrchestrationV2AppThread = {
++              createdBy: "system",
++              creationSource: "server",
++              id: targetThreadId,
++              projectId: input.projectId,
++              title: thread.title.trim() === "" ? "Untitled thread" : thread.title,
++              providerInstanceId: thread.providerInstanceId,
++              modelSelection: { instanceId: thread.providerInstanceId, model },
++              runtimeMode,
++              interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
++              branch: outcome.worktree?.branch ?? null,
++              worktreePath: outcome.worktree?.path ?? null,
++              linkedPullRequest: null,
++              branchPullRequest: null,
++              activeProviderThreadId: providerThreadId,
++              historyOrigin: "v1_import",
++              lineage: {
++                parentThreadId: null,
++                relationshipToParent: null,
++                rootThreadId: targetThreadId,
+               },
+-              ...(thread.omittedMessageCount > 0
+-                ? [
+-                    {
+-                      id: EventId.make(`${IMPORT_EVENT_PREFIX}:history-truncated:${threadId}`),
+-                      type: "turn-item.updated" as const,
+-                      threadId,
+-                      occurredAt: createdAt,
+-                      payload: {
+-                        id: TurnItemId.make(`${IMPORT_EVENT_PREFIX}:history-truncated:${threadId}`),
+-                        threadId,
+-                        runId: null,
+-                        nodeId: null,
+-                        providerThreadId: null,
+-                        providerTurnId: null,
+-                        nativeItemRef: null,
+-                        parentItemId: null,
+-                        ordinal: 0,
+-                        status: "completed" as const,
+-                        title: null,
+-                        startedAt: createdAt,
+-                        completedAt: createdAt,
+-                        updatedAt: createdAt,
+-                        type: "system_notice" as const,
+-                        message: `${thread.omittedMessageCount} earlier ${thread.omittedMessageCount === 1 ? "message was" : "messages were"} not imported. This thread keeps the first user message and the most recent history. The original session transcript is unchanged.`,
+-                      },
+-                    },
+-                  ]
+-                : []),
+-              ...thread.messages.flatMap((message, index) =>
+-                messageEvents({ threadId, index, message }),
+-              ),
+-              {
+-                id: EventId.make(`${IMPORT_EVENT_PREFIX}:provider-thread:${providerThreadId}`),
+-                type: "provider-thread.updated",
+-                threadId,
++              forkedFrom: null,
++              createdAt,
++              updatedAt,
++              archivedAt: null,
++              settledOverride: "settled",
++              settledAt: updatedAt,
++              unsettledAt: null,
++              snoozedUntil: null,
++              snoozedAt: null,
++              pinnedAt: null,
++              pinOrderKey: null,
++              activeOrderKey: null,
++              lastVisitedAt: null,
++              deletedAt: null,
++            };
++            const providerThread: OrchestrationV2ProviderThread = {
++              id: providerThreadId,
++              driver,
++              providerInstanceId: thread.providerInstanceId,
++              providerSessionId: null,
++              appThreadId: targetThreadId,
++              ownerNodeId: null,
++              nativeThreadRef: {
+                 driver,
+-                providerInstanceId: thread.providerInstanceId,
+-                occurredAt: updatedAt,
+-                payload: providerThread,
++                nativeId: nativeThreadId,
++                strength: "strong",
+               },
+-            ],
+-          });
+-          if (committed.length === 0) return null;
+-          yield* persistRuntime;
+-          yield* runtimes.recordImportedTranscript({ threadId, source });
+-          return true;
+-        }).pipe(
+-          Effect.catch((cause) =>
+-            Effect.logWarning("Could not import an agent session", {
+-              provider: outcome.thread.source,
+-              sessionId: outcome.thread.providerSessionId,
+-              cause,
+-            }).pipe(Effect.as(false)),
+-          ),
+-        );
+-        if (imported === true) {
+-          importedThreadIds.add(threadId);
+-          importedCount += 1;
+-        } else if (imported === false) {
+-          skippedCount += 1;
+-        }
+-      }),
+-    );
++              nativeConversationHeadRef: null,
++              status: "idle",
++              firstRunOrdinal: null,
++              lastRunOrdinal: null,
++              handoffIds: [],
++              forkedFrom: null,
++              pendingBackgroundTasks: [],
++              createdAt,
++              updatedAt,
++            };
+ 
+-    return { importedCount, skippedCount } satisfies AgentSessionImportResult;
++            const committed = yield* eventSink.write({
++              unlessNativeThreadOwned: providerThread,
++              events: [
++                {
++                  id: EventId.make(`${IMPORT_EVENT_PREFIX}:thread:${targetThreadId}:created`),
++                  type: "thread.created",
++                  threadId: targetThreadId,
++                  providerInstanceId: thread.providerInstanceId,
++                  occurredAt: createdAt,
++                  payload: appThread,
++                },
++                ...(thread.omittedMessageCount > 0
++                  ? [
++                      {
++                        id: EventId.make(
++                          `${IMPORT_EVENT_PREFIX}:history-truncated:${targetThreadId}`,
++                        ),
++                        type: "turn-item.updated" as const,
++                        threadId: targetThreadId,
++                        occurredAt: createdAt,
++                        payload: {
++                          id: TurnItemId.make(
++                            `${IMPORT_EVENT_PREFIX}:history-truncated:${targetThreadId}`,
++                          ),
++                          threadId: targetThreadId,
++                          runId: null,
++                          nodeId: null,
++                          providerThreadId: null,
++                          providerTurnId: null,
++                          nativeItemRef: null,
++                          parentItemId: null,
++                          ordinal: 0,
++                          status: "completed" as const,
++                          title: null,
++                          startedAt: createdAt,
++                          completedAt: createdAt,
++                          updatedAt: createdAt,
++                          type: "system_notice" as const,
++                          message: `${thread.omittedMessageCount} earlier ${thread.omittedMessageCount === 1 ? "message was" : "messages were"} not imported. This thread keeps the first user message and the most recent history. The original session transcript is unchanged.`,
++                        },
++                      },
++                    ]
++                  : []),
++                ...thread.messages.flatMap((message, index) =>
++                  messageEvents({
++                    threadId: targetThreadId,
++                    index,
++                    message,
++                    fallbackAt: createdAt,
++                  }),
++                ),
++                {
++                  id: EventId.make(`${IMPORT_EVENT_PREFIX}:provider-thread:${providerThreadId}`),
++                  type: "provider-thread.updated",
++                  threadId: targetThreadId,
++                  driver,
++                  providerInstanceId: thread.providerInstanceId,
++                  occurredAt: updatedAt,
++                  payload: providerThread,
++                },
++              ],
++            });
++            if (committed.length === 0) return null;
++            yield* makePersistRuntime(targetThreadId);
++            yield* runtimes.recordImportedTranscript({ threadId: targetThreadId, source });
++            return targetThreadId;
++          }).pipe(
++            Effect.catch((cause) =>
++              Effect.logWarning("Could not import an agent session", {
++                provider: outcome.thread.source,
++                sessionId: outcome.thread.providerSessionId,
++                cause,
++              }).pipe(Effect.as(false as const)),
++            ),
++          );
++          if (typeof imported === "string") {
++            importedThreadIds.add(imported);
++            createdThreadIds.push(imported);
++            importedCount += 1;
++          } else if (imported === false) {
++            skippedCount += 1;
++          }
++          if (input.onProgress) {
++            yield* input.onProgress({ importedCount, skippedCount, alreadyImportedCount });
++          }
++        }),
++      );
++
++      return {
++        importedCount,
++        skippedCount,
++        alreadyImportedCount,
++        createdThreadIds,
++        hasMoreOlderChats: importedCount >= 100 && skippedCount > 0,
++      } satisfies AgentSessionImportDetailedResult;
++    },
++  );
++
++  const importRecentAgentThreads = Effect.fn("importRecentAgentThreadsV2")(function* (
++    input: AgentSessionImportInput,
++  ) {
++    const detailed = yield* importRecentAgentThreadsDetailed(input);
++    return {
++      importedCount: detailed.importedCount,
++      skippedCount: detailed.skippedCount,
++    } satisfies AgentSessionImportResult;
++  });
++
++  const commitDriverChatRecord = Effect.fn("commitDriverChatRecordV2")(function* (
++    input: CommitDriverChatRecordInput,
++  ): Effect.fn.Return<CommitDriverChatRecordOutcome, AgentSessionScanError> {
++    if (input.existingOwnerThreadId !== undefined && input.existingOwnerThreadId !== null) {
++      return { _tag: "AlreadyImported", threadId: input.existingOwnerThreadId } as const;
++    }
++    const { record, driver, providerInstanceId } = input;
++    const legacyThreadId = ThreadId.make(`import:${providerInstanceId}:${record.sessionId}`);
++    const canonicalThreadId = IdAllocator.deriveThreadFromProviderThread({
++      driver,
++      providerInstanceId,
++      nativeThreadId: record.nativeThreadId,
++    });
++    const legacyExisting = yield* Effect.option(orchestrator.getThreadRecords(legacyThreadId, []));
++    if (Option.isSome(legacyExisting) && legacyExisting.value.thread.deletedAt === null) {
++      return { _tag: "AlreadyImported", threadId: legacyThreadId } as const;
++    }
++    const canonicalExisting = yield* Effect.option(
++      orchestrator.getThreadRecords(canonicalThreadId, []),
++    );
++    if (Option.isSome(canonicalExisting) && canonicalExisting.value.thread.deletedAt === null) {
++      return { _tag: "AlreadyImported", threadId: canonicalThreadId } as const;
++    }
++    const project = yield* projects.getById(input.projectId).pipe(
++      Effect.mapError((cause) => new AgentSessionScanError({ operation: "read-projects", cause })),
++      Effect.flatMap(
++        Option.match({
++          onNone: () =>
++            Effect.fail(
++              new AgentSessionScanError({
++                operation: "read-projects",
++                cause: new AgentSessionImportProjectNotFoundError({ projectId: input.projectId }),
++              }),
++            ),
++          onSome: Effect.succeed,
++        }),
++      ),
++    );
++    const runtimeMode = yield* resolveImportRuntimeMode(input.projectId, project);
++    const reimportingDeletedThread = Option.isSome(canonicalExisting);
++    const threadId = reimportingDeletedThread
++      ? yield* idAllocator.allocate
++          .thread({ projectId: input.projectId })
++          .pipe(
++            Effect.mapError(
++              (cause) => new AgentSessionScanError({ operation: "read-projects", cause }),
++            ),
++          )
++      : canonicalThreadId;
++    const nowAt = yield* DateTime.now;
++    const model = record.model ?? DEFAULT_MODEL_BY_PROVIDER[driver] ?? DEFAULT_MODEL;
++    const providerThreadId = idAllocator.derive.providerThread({
++      driver,
++      providerInstanceId,
++      nativeThreadId: reimportingDeletedThread
++        ? `${record.nativeThreadId}:${threadId}`
++        : record.nativeThreadId,
++    });
++    const createdAt = dateTime(record.createdAt, nowAt);
++    const updatedAt = dateTime(record.updatedAt, createdAt);
++    const isNative = record.resumability === "native";
++    const appThread: OrchestrationV2AppThread = {
++      createdBy: "system",
++      creationSource: "server",
++      id: threadId,
++      projectId: input.projectId,
++      title: record.title.trim() === "" ? "Untitled thread" : record.title,
++      providerInstanceId,
++      modelSelection: { instanceId: providerInstanceId, model },
++      runtimeMode,
++      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
++      branch: record.worktreeBranch,
++      worktreePath: record.worktreePath,
++      linkedPullRequest: null,
++      branchPullRequest: null,
++      activeProviderThreadId: providerThreadId,
++      historyOrigin: record.requiresLiveNativeHistoryLoad ? "native" : "v1_import",
++      lineage: {
++        parentThreadId: null,
++        relationshipToParent: null,
++        rootThreadId: threadId,
++      },
++      forkedFrom: null,
++      createdAt,
++      updatedAt,
++      archivedAt: null,
++      settledOverride: "settled",
++      settledAt: updatedAt,
++      unsettledAt: null,
++      snoozedUntil: null,
++      snoozedAt: null,
++      pinnedAt: null,
++      pinOrderKey: null,
++      activeOrderKey: null,
++      lastVisitedAt: null,
++      deletedAt: null,
++    };
++    const providerThread: OrchestrationV2ProviderThread = {
++      id: providerThreadId,
++      driver,
++      providerInstanceId,
++      providerSessionId: null,
++      appThreadId: threadId,
++      ownerNodeId: null,
++      nativeThreadRef: isNative
++        ? {
++            driver,
++            nativeId: record.nativeThreadId,
++            strength: "strong",
++          }
++        : null,
++      nativeConversationHeadRef: null,
++      status: "idle",
++      firstRunOrdinal: null,
++      lastRunOrdinal: null,
++      handoffIds: [],
++      forkedFrom: null,
++      pendingBackgroundTasks: [],
++      createdAt,
++      updatedAt,
++    };
++    const committed = yield* eventSink
++      .write({
++        ...(isNative ? { unlessNativeThreadOwned: providerThread } : {}),
++        events: [
++          {
++            id: EventId.make(`${IMPORT_EVENT_PREFIX}:thread:${threadId}:created`),
++            type: "thread.created",
++            threadId,
++            providerInstanceId,
++            occurredAt: createdAt,
++            payload: appThread,
++          },
++          ...(record.omittedMessageCount > 0
++            ? [
++                {
++                  id: EventId.make(`${IMPORT_EVENT_PREFIX}:history-truncated:${threadId}`),
++                  type: "turn-item.updated" as const,
++                  threadId,
++                  occurredAt: createdAt,
++                  payload: {
++                    id: TurnItemId.make(`${IMPORT_EVENT_PREFIX}:history-truncated:${threadId}`),
++                    threadId,
++                    runId: null,
++                    nodeId: null,
++                    providerThreadId: null,
++                    providerTurnId: null,
++                    nativeItemRef: null,
++                    parentItemId: null,
++                    ordinal: 0,
++                    status: "completed" as const,
++                    title: null,
++                    startedAt: createdAt,
++                    completedAt: createdAt,
++                    updatedAt: createdAt,
++                    type: "system_notice" as const,
++                    message: `${record.omittedMessageCount} earlier ${record.omittedMessageCount === 1 ? "message was" : "messages were"} not imported. This thread keeps the first user message and the most recent history. The original session transcript is unchanged.`,
++                  },
++                },
++              ]
++            : []),
++          ...record.messages.flatMap((message, index) =>
++            messageEvents({ threadId, index, message, fallbackAt: createdAt }),
++          ),
++          {
++            id: EventId.make(`${IMPORT_EVENT_PREFIX}:provider-thread:${providerThreadId}`),
++            type: "provider-thread.updated",
++            threadId,
++            driver,
++            providerInstanceId,
++            occurredAt: updatedAt,
++            payload: providerThread,
++          },
++        ],
++      })
++      .pipe(
++        Effect.mapError(
++          (cause) => new AgentSessionScanError({ operation: "read-projects", cause }),
++        ),
++      );
++    if (committed.length === 0) {
++      return { _tag: "AlreadyImported", threadId } as const;
++    }
++    yield* runtimes
++      .upsert(
++        {
++          threadId,
++          providerName: driver,
++          providerInstanceId,
++          adapterKey: driver,
++          runtimeMode,
++          status: "stopped",
++          lastSeenAt: record.updatedAt,
++          resumeCursor: isNative
++            ? (record.resumeCursor ?? { threadId: record.nativeThreadId })
++            : null,
++          runtimePayload: { cwd: record.worktreePath ?? input.workspaceRoot },
++        },
++        { onConflict: "ignore" },
++      )
++      .pipe(Effect.ignore);
++    yield* runtimes
++      .recordImportedTranscript({
++        threadId,
++        source: {
++          provider: driver,
++          providerInstanceId,
++          providerSessionId: record.sessionId,
++          filePath: record.filePath,
++          size: 0,
++          mtimeMs: Date.parse(record.updatedAt) || null,
++          device: 0,
++          inode: null,
++          birthtimeMs: Date.parse(record.createdAt) || null,
++          ...(input.canonicalHome === undefined ? {} : { canonicalHome: input.canonicalHome }),
++          ...(record.sourceFingerprint === undefined
++            ? {}
++            : { sourceFingerprint: record.sourceFingerprint }),
++        },
++      })
++      .pipe(Effect.ignore);
++    return { _tag: "Imported", threadId } as const;
+   });
+ 
+   /**
+@@ -526,17 +856,18 @@ const make = Effect.gen(function* () {
+         Effect.gen(function* () {
+           const current = yield* pendingThread;
+           if (current === null) return 0;
++          const nowAt = yield* DateTime.now;
+           yield* eventSink.write({
+             events: [
+               ...messages.flatMap((message, index) =>
+-                messageEvents({ threadId: input.threadId, index, message }),
++                messageEvents({ threadId: input.threadId, index, message, fallbackAt: nowAt }),
+               ),
+               {
+                 id: EventId.make(`${IMPORT_EVENT_PREFIX}:thread:${input.threadId}:native-history`),
+                 type: "thread.metadata-updated",
+                 threadId: input.threadId,
+                 providerInstanceId: current.thread.providerInstanceId,
+-                occurredAt: yield* DateTime.now,
++                occurredAt: nowAt,
+                 payload: { ...current.thread, historyOrigin: "v1_import" },
+               },
+             ],
+@@ -596,7 +927,12 @@ const make = Effect.gen(function* () {
+     return yield* commit(messages);
+   });
+ 
+-  return { importRecentAgentThreads, importNativeHistory };
++  return {
++    importRecentAgentThreads,
++    importRecentAgentThreadsDetailed,
++    commitDriverChatRecord,
++    importNativeHistory,
++  };
+ });
+ 
+ type AgentSessionImporterShape = Effect.Success<typeof make>;
+diff --git a/apps/server/src/project/AgentSessionScanner.ts b/apps/server/src/project/AgentSessionScanner.ts
+index 0169535657caa4ad3ed6ae95e31554c78ba10fa2..8eed3982c080323b118b3ced6c6af83fd71966aa 100644
+--- a/apps/server/src/project/AgentSessionScanner.ts
++++ b/apps/server/src/project/AgentSessionScanner.ts
+@@ -13,6 +13,8 @@ import {
+   type AgentSessionProjectCandidate,
+   type AgentSessionProjectGit,
+   type AgentSessionScanResult,
++  type ProviderImportChatPreview,
++  type ProviderImportWindowDays,
+   type ProviderInstanceConfig,
+ } from "@t3tools/contracts";
+ import * as Clock from "effect/Clock";
+@@ -230,13 +232,87 @@ export type AgentSessionRecentThread =
+   | { readonly _tag: "Duplicate"; readonly source: AgentSessionImportSource }
+   | { readonly _tag: "Skipped" };
+ 
++export interface AgentSessionRecentThreadsOptions {
++  readonly instanceIds?: ReadonlyArray<ProviderInstanceId>;
++  readonly sessionIds?: ReadonlyArray<string>;
++  readonly windowDays?: ProviderImportWindowDays;
++}
++
++export interface AgentSessionResolvedProjectDirectory {
++  readonly key: string;
++  readonly path: string;
++  readonly git: AgentSessionProjectGit | null;
++  readonly worktreeGitDir: string | null;
++}
++
++export interface AgentSessionDetailedSource {
++  readonly instanceId: ProviderInstanceId;
++  readonly driver: AgentSessionSource;
++  readonly enabled: boolean;
++  readonly homePath: string;
++  readonly canonicalHome: string;
++  readonly sharedHomeWithInstanceId?: ProviderInstanceId;
++  readonly projectCount: number;
++  readonly chatCount: number;
++  readonly newChatCount: number;
++  readonly truncated: boolean;
++}
++
++export interface AgentSessionDetailedProjectBreakdown {
++  readonly instanceId: ProviderInstanceId;
++  readonly driver: AgentSessionSource;
++  readonly enabled: boolean;
++  readonly chatCount: number;
++  readonly newChatCount: number;
++}
++
++export interface AgentSessionDetailedProjectCandidate {
++  readonly path: string;
++  readonly title: string;
++  readonly projectId?: AgentSessionProjectCandidate["projectId"];
++  readonly sources: ReadonlyArray<AgentSessionDetailedProjectBreakdown>;
++  readonly threadCount: number;
++  readonly newThreadCount: number;
++  readonly lastActiveAt: string | null;
++  readonly alreadyImported: boolean;
++  readonly git: AgentSessionProjectGit | null;
++}
++
++export interface AgentSessionDetailedScanResult {
++  readonly sources: ReadonlyArray<AgentSessionDetailedSource>;
++  readonly projects: ReadonlyArray<AgentSessionDetailedProjectCandidate>;
++  readonly scannedAt: string;
++  readonly truncated: boolean;
++}
++
++export interface AgentSessionListChatsResult {
++  readonly chats: ReadonlyArray<ProviderImportChatPreview>;
++  readonly nextCursor: string | null;
++}
++
+ export class AgentSessionScanner extends Context.Service<
+   AgentSessionScanner,
+   {
+     readonly scan: Effect.Effect<AgentSessionScanResult, AgentSessionScanError>;
++    readonly scanDetailed: (options?: {
++      readonly includeDisabledDefaults?: boolean;
++      readonly instanceIds?: ReadonlyArray<ProviderInstanceId>;
++      readonly windowDays?: ProviderImportWindowDays;
++    }) => Effect.Effect<AgentSessionDetailedScanResult, AgentSessionScanError>;
++    readonly resolveProjectDirectories: (
++      cwds: ReadonlyArray<string>,
++    ) => Effect.Effect<ReadonlyMap<string, AgentSessionResolvedProjectDirectory | null>>;
++    readonly listProjectChats: (input: {
++      readonly workspaceRoot: string;
++      readonly instanceIds?: ReadonlyArray<ProviderInstanceId>;
++      readonly windowDays?: ProviderImportWindowDays;
++      readonly cursor?: string;
++      readonly limit?: number;
++    }) => Effect.Effect<AgentSessionListChatsResult, AgentSessionScanError>;
+     readonly recentThreads: (
+       workspaceRoot: string,
+       completedSources?: ReadonlyArray<AgentSessionImportSource>,
++      options?: AgentSessionRecentThreadsOptions,
+     ) => Stream.Stream<AgentSessionRecentThread, AgentSessionScanError>;
+   }
+ >()("t3/project/AgentSessionScanner") {}
+@@ -1769,180 +1845,241 @@ export const make = Effect.gen(function* () {
+     }));
+   });
+ 
+-  const collectCandidates = Effect.fn("AgentSessionScanner.collectCandidates")(function* () {
+-    const settings = yield* serverSettings.getSettings.pipe(
+-      Effect.mapError((cause) => new AgentSessionScanError({ operation: "read-settings", cause })),
+-    );
+-
+-    const runtimeRows = yield* runtimes
+-      .list()
+-      .pipe(
++  const collectCandidates = Effect.fn("AgentSessionScanner.collectCandidates")(
++    function* (options?: {
++      readonly includeDisabledDefaults?: boolean;
++      readonly instanceIds?: ReadonlyArray<ProviderInstanceId>;
++    }) {
++      const includeDisabledDefaults = options?.includeDisabledDefaults === true;
++      const instanceFilter =
++        options?.instanceIds !== undefined && options.instanceIds.length > 0
++          ? new Set(options.instanceIds)
++          : null;
++      const settings = yield* serverSettings.getSettings.pipe(
+         Effect.mapError(
+-          (cause) => new AgentSessionScanError({ operation: "read-projects", cause }),
++          (cause) => new AgentSessionScanError({ operation: "read-settings", cause }),
+         ),
+       );
+-    const importedByFile = Map.groupBy(
+-      runtimeRows.flatMap((runtime) => {
+-        const payload = decodeImportedTranscriptPayload(runtime.runtimePayload);
+-        if (Option.isNone(payload) || payload.value.cwd === undefined) return [];
+-        const cwd = payload.value.cwd;
+-        return (payload.value.importedTranscripts ?? []).map((source) => ({ cwd, source }));
+-      }),
+-      ({ source }) => `${source.providerInstanceId}\0${source.filePath}`,
+-    );
+-    const raw: Array<RawCandidate> = [];
+-    let truncated = false;
+-    let metadataTruncated = false;
+ 
+-    for (const source of ["claudeAgent", "codex", "pi"] as const) {
+-      const instances: Array<{
++      const runtimeRows = yield* runtimes
++        .list()
++        .pipe(
++          Effect.mapError(
++            (cause) => new AgentSessionScanError({ operation: "read-projects", cause }),
++          ),
++        );
++      const importedByFile = Map.groupBy(
++        runtimeRows.flatMap((runtime) => {
++          const payload = decodeImportedTranscriptPayload(runtime.runtimePayload);
++          if (Option.isNone(payload) || payload.value.cwd === undefined) return [];
++          const cwd = payload.value.cwd;
++          return (payload.value.importedTranscripts ?? []).map((source) => ({ cwd, source }));
++        }),
++        ({ source }) => `${source.providerInstanceId}\0${source.filePath}`,
++      );
++      const raw: Array<RawCandidate> = [];
++      const instanceMeta: Array<{
+         readonly instanceId: ProviderInstanceId;
+-        readonly config: ProviderInstanceConfig;
+-      }> = Object.entries(settings.providerInstances)
+-        .filter(
+-          ([, instance]) => instance.driver === source && resolveProviderInstanceEnabled(instance),
+-        )
+-        .map(([instanceId, config]) => ({
+-          instanceId: ProviderInstanceId.make(instanceId),
+-          config,
+-        }));
+-      if (!Object.hasOwn(settings.providerInstances, source)) {
+-        const defaultInstance = {
+-          instanceId: ProviderInstanceId.make(source),
+-          config: { driver: ProviderDriverKind.make(source) },
+-        };
+-        if (resolveProviderInstanceEnabled(defaultInstance.config)) {
+-          instances.push(defaultInstance);
++        readonly driver: AgentSessionSource;
++        readonly enabled: boolean;
++        readonly homePath: string;
++        readonly canonicalHome: string;
++        readonly sharedHomeWithInstanceId?: ProviderInstanceId;
++        readonly truncated: boolean;
++      }> = [];
++      let truncated = false;
++      let metadataTruncated = false;
++
++      for (const source of ["claudeAgent", "codex", "pi"] as const) {
++        const instances: Array<{
++          readonly instanceId: ProviderInstanceId;
++          readonly config: ProviderInstanceConfig;
++          readonly enabled: boolean;
++        }> = Object.entries(settings.providerInstances)
++          .filter(([, instance]) => instance.driver === source)
++          .map(([instanceId, config]) => ({
++            instanceId: ProviderInstanceId.make(instanceId),
++            config,
++            enabled: resolveProviderInstanceEnabled(config),
++          }))
++          .filter(
++            (entry) => entry.enabled || (includeDisabledDefaults && entry.instanceId === source),
++          );
++        if (!Object.hasOwn(settings.providerInstances, source)) {
++          const defaultConfig: ProviderInstanceConfig = { driver: ProviderDriverKind.make(source) };
++          const defaultEnabled = resolveProviderInstanceEnabled(defaultConfig);
++          if (defaultEnabled || includeDisabledDefaults) {
++            instances.push({
++              instanceId: ProviderInstanceId.make(source),
++              config: defaultConfig,
++              enabled: defaultEnabled,
++            });
++          }
+         }
+-      }
+ 
+-      instances.sort((left, right) => {
+-        const leftDefault = left.instanceId === source ? 0 : 1;
+-        const rightDefault = right.instanceId === source ? 0 : 1;
+-        return leftDefault - rightDefault;
+-      });
+-      const homes: Array<{ homePath: string; providerInstanceId: ProviderInstanceId }> = [];
+-      const seenHomes = new Set<string>();
+-      for (const { instanceId, config: instance } of instances) {
+-        const environmentHome = (name: "CLAUDE_CONFIG_DIR" | "CODEX_HOME") => {
+-          const configured = instance.environment?.findLast(
+-            (variable) => variable.name === name,
+-          )?.value;
+-          return typeof configured === "string" ? configured : hostEnvironment[name];
+-        };
++        instances.sort((left, right) => {
++          if (left.enabled !== right.enabled) return left.enabled ? -1 : 1;
++          const leftDefault = left.instanceId === source ? 0 : 1;
++          const rightDefault = right.instanceId === source ? 0 : 1;
++          return leftDefault - rightDefault;
++        });
++        const homes: Array<{
++          readonly homePath: string;
++          readonly canonicalHome: string;
++          readonly providerInstanceId: ProviderInstanceId;
++          readonly enabled: boolean;
++        }> = [];
++        const primaryByHomeKey = new Map<string, ProviderInstanceId>();
++        for (const { instanceId, config: instance, enabled } of instances) {
++          if (instanceFilter !== null && !instanceFilter.has(instanceId)) continue;
++          const environmentHome = (name: "CLAUDE_CONFIG_DIR" | "CODEX_HOME") => {
++            const configured = instance.environment?.findLast(
++              (variable) => variable.name === name,
++            )?.value;
++            return typeof configured === "string" ? configured : hostEnvironment[name];
++          };
+ 
+-        let homePath: string;
+-        if (source === "pi") {
+-          const environment = yield* mergeProviderInstanceEnvironment(
+-            instance.environment,
+-            hostEnvironment,
+-          ).pipe(Effect.provideService(HostProcess.HomeDirectory, homeDir));
+-          homePath = resolvePiSessionsDir(
+-            environment,
+-            piHome(environment, homeDir, platform),
+-            path,
+-          );
+-        } else if (source === "claudeAgent") {
+-          const config = decodeClaudeSettings(instance.config ?? {});
+-          if (Option.isNone(config)) continue;
+-          homePath = resolveClaudeConfigDir(
+-            config.value.homePath,
+-            environmentHome("CLAUDE_CONFIG_DIR"),
+-          );
+-        } else {
+-          const config = decodeCodexSettings(instance.config ?? {});
+-          if (Option.isNone(config)) continue;
+-          const codexHome = environmentHome("CODEX_HOME");
+-          const codexSettings =
+-            config.value.homePath.trim().length === 0 &&
+-            config.value.shadowHomePath.trim().length === 0 &&
+-            codexHome?.trim()
+-              ? { ...config.value, homePath: codexHome }
+-              : config.value;
+-          const layout = yield* resolveCodexHomeLayout(codexSettings).pipe(
+-            Effect.provideService(Path.Path, path),
+-          );
+-          homePath = layout.sharedHomePath;
++          let homePath: string;
++          if (source === "pi") {
++            const environment = yield* mergeProviderInstanceEnvironment(
++              instance.environment,
++              hostEnvironment,
++            ).pipe(Effect.provideService(HostProcess.HomeDirectory, homeDir));
++            homePath = resolvePiSessionsDir(
++              environment,
++              piHome(environment, homeDir, platform),
++              path,
++            );
++          } else if (source === "claudeAgent") {
++            const config = decodeClaudeSettings(instance.config ?? {});
++            if (Option.isNone(config)) continue;
++            homePath = resolveClaudeConfigDir(
++              config.value.homePath,
++              environmentHome("CLAUDE_CONFIG_DIR"),
++            );
++          } else {
++            const config = decodeCodexSettings(instance.config ?? {});
++            if (Option.isNone(config)) continue;
++            const codexHome = environmentHome("CODEX_HOME");
++            const codexSettings =
++              config.value.homePath.trim().length === 0 &&
++              config.value.shadowHomePath.trim().length === 0 &&
++              codexHome?.trim()
++                ? { ...config.value, homePath: codexHome }
++                : config.value;
++            const layout = yield* resolveCodexHomeLayout(codexSettings).pipe(
++              Effect.provideService(Path.Path, path),
++            );
++            homePath = layout.sharedHomePath;
++          }
++
++          const canonicalHome = yield* directoryIdentity(homePath);
++          const homeKey = `${source}\0${canonicalHome}`;
++          const existingPrimary = primaryByHomeKey.get(homeKey);
++          if (existingPrimary !== undefined) {
++            instanceMeta.push({
++              instanceId,
++              driver: source,
++              enabled,
++              homePath,
++              canonicalHome,
++              sharedHomeWithInstanceId: existingPrimary,
++              truncated: false,
++            });
++            continue;
++          }
++          primaryByHomeKey.set(homeKey, instanceId);
++          homes.push({ homePath, canonicalHome, providerInstanceId: instanceId, enabled });
+         }
+ 
+-        const homeKey = `${source}\0${yield* directoryIdentity(homePath)}`;
+-        if (seenHomes.has(homeKey)) continue;
+-        seenHomes.add(homeKey);
+-        homes.push({ homePath, providerInstanceId: instanceId });
+-      }
++        const transcriptCandidates: Array<TranscriptCandidate> = [];
++        const discover =
++          source === "claudeAgent"
++            ? discoverClaudeTranscripts
++            : source === "codex"
++              ? discoverCodexTranscripts
++              : discoverPiTranscripts;
++        const shares = splitOperationBudget(MAX_DISCOVERY_OPERATIONS_PER_SOURCE, homes.length);
++        const discovered: Array<{
++          readonly transcripts: ReadonlyArray<TranscriptCandidate>;
++          readonly truncated: boolean;
++          readonly operationsUsed: number;
++        }> = [];
++        for (const [index, home] of homes.entries()) {
++          const operationBudget = shares[index] ?? 0;
++          discovered.push(
++            operationBudget === 0
++              ? { transcripts: [], truncated: true, operationsUsed: 0 }
++              : yield* discover(home.homePath, home.providerInstanceId, operationBudget),
++          );
++        }
++        // Budget that small homes left unused goes to the homes that ran out, which rescan with it.
++        // Each takes an even split of what is still unused; a pass in which no home finishes spends
++        // it all, so every repeat has fewer starved homes.
++        let unused =
++          MAX_DISCOVERY_OPERATIONS_PER_SOURCE -
++          discovered.reduce((total, result) => total + result.operationsUsed, 0);
++        let starved = discovered.flatMap((result, index) => (result.truncated ? [index] : []));
++        while (unused > 0 && starved.length > 0) {
++          for (const [position, index] of starved.entries()) {
++            if (unused <= 0) break;
++            const home = homes[index]!;
++            const before = discovered[index]!.operationsUsed;
++            const extra = Math.ceil(unused / (starved.length - position));
++            const result = yield* discover(home.homePath, home.providerInstanceId, before + extra);
++            discovered[index] = result;
++            unused -= result.operationsUsed - before;
++          }
++          starved = starved.filter((index) => discovered[index]!.truncated);
++        }
++        for (const [index, result] of discovered.entries()) {
++          truncated ||= result.truncated;
++          const home = homes[index]!;
++          instanceMeta.push({
++            instanceId: home.providerInstanceId,
++            driver: source,
++            enabled: home.enabled,
++            homePath: home.homePath,
++            canonicalHome: home.canonicalHome,
++            truncated: result.truncated,
++          });
++          transcriptCandidates.push(...result.transcripts);
++        }
+ 
+-      const transcriptCandidates: Array<TranscriptCandidate> = [];
+-      const discover =
+-        source === "claudeAgent"
+-          ? discoverClaudeTranscripts
+-          : source === "codex"
+-            ? discoverCodexTranscripts
+-            : discoverPiTranscripts;
+-      const shares = splitOperationBudget(MAX_DISCOVERY_OPERATIONS_PER_SOURCE, homes.length);
+-      const discovered: Array<{
+-        readonly transcripts: ReadonlyArray<TranscriptCandidate>;
+-        readonly truncated: boolean;
+-        readonly operationsUsed: number;
+-      }> = [];
+-      for (const [index, home] of homes.entries()) {
+-        const operationBudget = shares[index] ?? 0;
+-        discovered.push(
+-          operationBudget === 0
+-            ? { transcripts: [], truncated: true, operationsUsed: 0 }
+-            : yield* discover(home.homePath, home.providerInstanceId, operationBudget),
++        transcriptCandidates.sort(
++          (left, right) =>
++            right.mtimeMs - left.mtimeMs || left.filePath.localeCompare(right.filePath),
+         );
+-      }
+-      // Budget that small homes left unused goes to the homes that ran out, which rescan with it.
+-      // Each takes an even split of what is still unused; a pass in which no home finishes spends
+-      // it all, so every repeat has fewer starved homes.
+-      let unused =
+-        MAX_DISCOVERY_OPERATIONS_PER_SOURCE -
+-        discovered.reduce((total, result) => total + result.operationsUsed, 0);
+-      let starved = discovered.flatMap((result, index) => (result.truncated ? [index] : []));
+-      while (unused > 0 && starved.length > 0) {
+-        for (const [position, index] of starved.entries()) {
+-          if (unused <= 0) break;
+-          const home = homes[index]!;
+-          const before = discovered[index]!.operationsUsed;
+-          const extra = Math.ceil(unused / (starved.length - position));
+-          const result = yield* discover(home.homePath, home.providerInstanceId, before + extra);
+-          discovered[index] = result;
+-          unused -= result.operationsUsed - before;
++        if (transcriptCandidates.length > MAX_TRANSCRIPTS_PER_SOURCE) {
++          truncated = true;
+         }
+-        starved = starved.filter((index) => discovered[index]!.truncated);
+-      }
+-      for (const result of discovered) {
+-        truncated ||= result.truncated;
+-        transcriptCandidates.push(...result.transcripts);
++        const selectedTranscripts = selectMetadataTranscripts(transcriptCandidates);
++        const metadataBudget: MetadataReadBudget = {
++          bytesRemaining: MAX_METADATA_BYTES_PER_SOURCE,
++          operationsRemaining: MAX_METADATA_OPERATIONS_PER_SOURCE,
++          recordsRemaining: MAX_METADATA_RECORDS_PER_SOURCE,
++          truncated: false,
++        };
++        raw.push(
++          ...(yield* groupTranscriptsByCwd(
++            source,
++            selectedTranscripts,
++            metadataBudget,
++            importedByFile,
++          )),
++        );
++        metadataTruncated ||= metadataBudget.truncated;
+       }
+ 
+-      transcriptCandidates.sort(
+-        (left, right) =>
+-          right.mtimeMs - left.mtimeMs || left.filePath.localeCompare(right.filePath),
+-      );
+-      if (transcriptCandidates.length > MAX_TRANSCRIPTS_PER_SOURCE) {
+-        truncated = true;
+-      }
+-      const selectedTranscripts = selectMetadataTranscripts(transcriptCandidates);
+-      const metadataBudget: MetadataReadBudget = {
+-        bytesRemaining: MAX_METADATA_BYTES_PER_SOURCE,
+-        operationsRemaining: MAX_METADATA_OPERATIONS_PER_SOURCE,
+-        recordsRemaining: MAX_METADATA_RECORDS_PER_SOURCE,
+-        truncated: false,
++      return {
++        candidates: raw,
++        instanceMeta,
++        importedByFile,
++        truncated: truncated || metadataTruncated,
++        metadataTruncated,
+       };
+-      raw.push(
+-        ...(yield* groupTranscriptsByCwd(
+-          source,
+-          selectedTranscripts,
+-          metadataBudget,
+-          importedByFile,
+-        )),
+-      );
+-      metadataTruncated ||= metadataBudget.truncated;
+-    }
+-
+-    return { candidates: raw, truncated: truncated || metadataTruncated, metadataTruncated };
+-  });
++    },
++  );
+ 
+   let cachedCandidates: Effect.Success<ReturnType<typeof collectCandidates>> | null = null;
+ 
+@@ -2044,16 +2181,353 @@ export const make = Effect.gen(function* () {
+     };
+   });
+ 
++  const scanDetailed: AgentSessionScanner["Service"]["scanDetailed"] = Effect.fn(
++    "AgentSessionScanner.scanDetailed",
++  )(function* (options) {
++    const collected = yield* collectCandidates({
++      includeDisabledDefaults: options?.includeDisabledDefaults === true,
++      ...(options?.instanceIds === undefined ? {} : { instanceIds: options.instanceIds }),
++    });
++    // Cache enabled-only scans so recentThreads reuses candidates when consistent; clear stale cache otherwise.
++    if (options?.includeDisabledDefaults !== true && options?.instanceIds === undefined) {
++      cachedCandidates = collected;
++    } else {
++      cachedCandidates = null;
++    }
++    const { candidates: raw, instanceMeta, importedByFile, truncated } = collected;
++    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
++    const windowMs =
++      options?.windowDays === undefined
++        ? RECENT_THREAD_WINDOW_MS
++        : options.windowDays === null
++          ? null
++          : options.windowDays * 24 * 60 * 60 * 1000;
++    const cutoffMs = windowMs === null ? null : nowMs - windowMs;
++    const enabledByInstance = new Map(
++      instanceMeta.map((entry) => [entry.instanceId, entry.enabled] as const),
++    );
++    const directoryProjects = yield* resolveDirectoryProjects(
++      raw.flatMap((candidate) => {
++        const expanded = expandHomePath(candidate.cwd.trim(), homeDir);
++        return path.isAbsolute(expanded) ? [path.resolve(expanded)] : [];
++      }),
++    );
++    const merged = new Map<
++      string,
++      {
++        path: string;
++        byInstance: Map<
++          ProviderInstanceId,
++          {
++            driver: AgentSessionSource;
++            enabled: boolean;
++            chatCount: number;
++            newChatCount: number;
++          }
++        >;
++        lastActiveAtMs: number | null;
++        git: AgentSessionProjectGit | null;
++      }
++    >();
++    const instanceStats = new Map<
++      ProviderInstanceId,
++      { projects: Set<string>; chatCount: number; newChatCount: number }
++    >();
++
++    for (const candidate of raw) {
++      const expanded = expandHomePath(candidate.cwd.trim(), homeDir);
++      if (!path.isAbsolute(expanded)) continue;
++      const project = directoryProjects.get(path.resolve(expanded));
++      if (project === undefined || project === null) continue;
++
++      let candidateChatCount = 0;
++      let candidateNewChatCount = 0;
++      let candidateLastActiveAtMs: number | null = null;
++      for (const transcript of candidate.transcripts) {
++        if (
++          cutoffMs !== null &&
++          (transcript.mtimeMs === null ||
++            transcript.mtimeMs < cutoffMs ||
++            transcript.mtimeMs > nowMs + 60_000)
++        ) {
++          continue;
++        }
++        candidateChatCount += 1;
++        if (transcript.mtimeMs !== null) {
++          candidateLastActiveAtMs =
++            candidateLastActiveAtMs === null
++              ? transcript.mtimeMs
++              : Math.max(candidateLastActiveAtMs, transcript.mtimeMs);
++        }
++        const known = importedByFile.get(`${candidate.providerInstanceId}\0${transcript.filePath}`);
++        if (known === undefined || known.length === 0) {
++          candidateNewChatCount += 1;
++        }
++      }
++      if (candidateChatCount === 0) continue;
++
++      let stat = instanceStats.get(candidate.providerInstanceId);
++      if (stat === undefined) {
++        stat = { projects: new Set(), chatCount: 0, newChatCount: 0 };
++        instanceStats.set(candidate.providerInstanceId, stat);
++      }
++      stat.projects.add(project.key);
++      stat.chatCount += candidateChatCount;
++      stat.newChatCount += candidateNewChatCount;
++
++      const enabled = enabledByInstance.get(candidate.providerInstanceId) ?? true;
++      let existing = merged.get(project.key);
++      if (existing === undefined) {
++        existing = {
++          path: project.path,
++          byInstance: new Map(),
++          lastActiveAtMs: candidateLastActiveAtMs,
++          git: project.git,
++        };
++        merged.set(project.key, existing);
++      } else if (candidateLastActiveAtMs !== null) {
++        existing.lastActiveAtMs =
++          existing.lastActiveAtMs === null
++            ? candidateLastActiveAtMs
++            : Math.max(existing.lastActiveAtMs, candidateLastActiveAtMs);
++      }
++      const existingBreakdown = existing.byInstance.get(candidate.providerInstanceId);
++      if (existingBreakdown === undefined) {
++        existing.byInstance.set(candidate.providerInstanceId, {
++          driver: candidate.source,
++          enabled,
++          chatCount: candidateChatCount,
++          newChatCount: candidateNewChatCount,
++        });
++      } else {
++        existingBreakdown.chatCount += candidateChatCount;
++        existingBreakdown.newChatCount += candidateNewChatCount;
++      }
++    }
++
++    const importedProjects = yield* projectStore
++      .listShells()
++      .pipe(
++        Effect.mapError(
++          (cause) => new AgentSessionScanError({ operation: "read-projects", cause }),
++        ),
++      );
++    const importedProjectsByRoot = new Map<string, (typeof importedProjects)[number]>();
++    for (const project of importedProjects) {
++      const projectRoot = path.resolve(expandHomePath(project.workspaceRoot, homeDir));
++      importedProjectsByRoot.set(normalizeProjectPathForComparison(projectRoot), project);
++      importedProjectsByRoot.set(yield* directoryIdentity(projectRoot), project);
++    }
++
++    const projects: Array<AgentSessionDetailedProjectCandidate> = [];
++    for (const [key, entry] of merged.entries()) {
++      const importedProject =
++        importedProjectsByRoot.get(normalizeProjectPathForComparison(entry.path)) ??
++        importedProjectsByRoot.get(key);
++      const candidatePath = importedProject?.workspaceRoot ?? entry.path;
++      const sources = [...entry.byInstance.entries()].map(([instanceId, info]) => ({
++        instanceId,
++        driver: info.driver,
++        enabled: info.enabled,
++        chatCount: info.chatCount,
++        newChatCount: info.newChatCount,
++      }));
++      const threadCount = sources.reduce((sum, item) => sum + item.chatCount, 0);
++      const newThreadCount = sources.reduce((sum, item) => sum + item.newChatCount, 0);
++      projects.push({
++        path: candidatePath,
++        title: path.basename(candidatePath) || candidatePath,
++        ...(importedProject === undefined ? {} : { projectId: importedProject.id }),
++        sources,
++        threadCount,
++        newThreadCount,
++        lastActiveAt:
++          entry.lastActiveAtMs === null
++            ? null
++            : DateTime.formatIso(DateTime.makeUnsafe(entry.lastActiveAtMs)),
++        alreadyImported: importedProject !== undefined,
++        git: entry.git,
++      });
++    }
++    projects.sort((left, right) => {
++      if (left.lastActiveAt === right.lastActiveAt) return left.path.localeCompare(right.path);
++      if (left.lastActiveAt === null) return 1;
++      if (right.lastActiveAt === null) return -1;
++      return right.lastActiveAt.localeCompare(left.lastActiveAt);
++    });
++
++    const sources: Array<AgentSessionDetailedSource> = instanceMeta.map((meta) => {
++      const stat = instanceStats.get(meta.instanceId);
++      return {
++        instanceId: meta.instanceId,
++        driver: meta.driver,
++        enabled: meta.enabled,
++        homePath: meta.homePath,
++        canonicalHome: meta.canonicalHome,
++        ...(meta.sharedHomeWithInstanceId === undefined
++          ? {}
++          : { sharedHomeWithInstanceId: meta.sharedHomeWithInstanceId }),
++        projectCount: stat?.projects.size ?? 0,
++        chatCount: stat?.chatCount ?? 0,
++        newChatCount: stat?.newChatCount ?? 0,
++        truncated: meta.truncated,
++      };
++    });
++
++    return {
++      sources,
++      projects,
++      scannedAt: DateTime.formatIso(yield* DateTime.now),
++      truncated,
++    };
++  });
++
++  const resolveProjectDirectories: AgentSessionScanner["Service"]["resolveProjectDirectories"] =
++    Effect.fn("AgentSessionScanner.resolveProjectDirectories")(function* (cwds) {
++      const resolvedCwds = cwds.flatMap((cwd) => {
++        const expanded = expandHomePath(cwd.trim(), homeDir);
++        return path.isAbsolute(expanded) ? [path.resolve(expanded)] : [];
++      });
++      return yield* resolveDirectoryProjects(resolvedCwds);
++    });
++
++  const listProjectChats: AgentSessionScanner["Service"]["listProjectChats"] = Effect.fn(
++    "AgentSessionScanner.listProjectChats",
++  )(function* (input) {
++    const root = path.resolve(expandHomePath(input.workspaceRoot, homeDir));
++    const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
++    if (isExcludedProjectPath(root) || isExcludedProjectPath(realRoot)) {
++      return { chats: [], nextCursor: null };
++    }
++    const rootIdentity = yield* directoryIdentity(root);
++    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
++    const windowMs =
++      input.windowDays === undefined
++        ? RECENT_THREAD_WINDOW_MS
++        : input.windowDays === null
++          ? null
++          : input.windowDays * 24 * 60 * 60 * 1000;
++    const cutoffMs = windowMs === null ? null : nowMs - windowMs;
++    const instanceFilter =
++      input.instanceIds !== undefined && input.instanceIds.length > 0
++        ? new Set(input.instanceIds)
++        : null;
++    const limit = Math.min(Math.max(input.limit ?? 25, 1), 50);
++    const offset =
++      input.cursor !== undefined ? Math.max(0, Number.parseInt(input.cursor, 10) || 0) : 0;
++
++    const collectedForList = yield* collectCandidates(
++      input.instanceIds === undefined ? {} : { instanceIds: input.instanceIds },
++    );
++    const { candidates, importedByFile } = collectedForList;
++    const directoryProjects = yield* resolveDirectoryProjects(
++      candidates.flatMap((candidate) => {
++        const expanded = expandHomePath(candidate.cwd.trim(), homeDir);
++        return path.isAbsolute(expanded) ? [path.resolve(expanded)] : [];
++      }),
++    );
++    const matching: Array<{
++      readonly candidate: RawCandidate;
++      readonly transcript: RawCandidate["transcripts"][number] & { readonly mtimeMs: number };
++      readonly worktreeBranch: string | null;
++    }> = [];
++    for (const candidate of candidates) {
++      if (instanceFilter !== null && !instanceFilter.has(candidate.providerInstanceId)) continue;
++      const expanded = expandHomePath(candidate.cwd.trim(), homeDir);
++      if (!path.isAbsolute(expanded)) continue;
++      const resolved = path.resolve(expanded);
++      const id = yield* directoryIdentity(resolved);
++      const project = directoryProjects.get(resolved);
++      if (id !== rootIdentity && project?.key !== rootIdentity) continue;
++      let worktreeBranch: string | null = null;
++      if (id !== rootIdentity && project?.worktreeGitDir) {
++        const headPath = path.join(project.worktreeGitDir, "HEAD");
++        const head = (yield* readGitFiles([headPath])).get(headPath) ?? "";
++        worktreeBranch = /^ref: refs\/heads\/(.+)$/.exec(head.trim())?.[1] ?? null;
++      }
++      for (const transcript of candidate.transcripts) {
++        if (transcript.mtimeMs === null) continue;
++        if (
++          cutoffMs !== null &&
++          (transcript.mtimeMs < cutoffMs || transcript.mtimeMs > nowMs + 60_000)
++        ) {
++          continue;
++        }
++        matching.push({
++          candidate,
++          transcript: { ...transcript, mtimeMs: transcript.mtimeMs },
++          worktreeBranch,
++        });
++      }
++    }
++    matching.sort((left, right) =>
++      left.transcript.mtimeMs !== right.transcript.mtimeMs
++        ? right.transcript.mtimeMs - left.transcript.mtimeMs
++        : left.transcript.filePath.localeCompare(right.transcript.filePath),
++    );
++    const page = matching.slice(offset, offset + limit);
++    const nextCursor = offset + limit < matching.length ? String(offset + limit) : null;
++    const codexNamesByHome = new Map<string, ReadonlyMap<string, string>>();
++    const chats: Array<ProviderImportChatPreview> = [];
++    for (const item of page) {
++      const { candidate, transcript, worktreeBranch } = item;
++      const fallbackSessionId = path.basename(
++        transcript.filePath,
++        isCompressedTranscript(transcript.filePath) ? COMPRESSED_TRANSCRIPT_SUFFIX : ".jsonl",
++      );
++      const known = importedByFile.get(`${candidate.providerInstanceId}\0${transcript.filePath}`);
++      let sessionId = known?.[0]?.source.providerSessionId ?? fallbackSessionId;
++      let title = fallbackSessionId;
++      if (candidate.source === "codex") {
++        const match = CODEX_ROLLOUT_ID_PATTERN.exec(transcript.filePath);
++        if (match?.[1]) sessionId = match[1];
++        const names =
++          codexNamesByHome.get(candidate.homePath) ??
++          (yield* readCodexThreadNames(candidate.homePath));
++        codexNamesByHome.set(candidate.homePath, names);
++        const named = names.get(sessionId);
++        if (named && named.trim().length > 0) title = named.trim();
++      }
++      chats.push({
++        instanceId: candidate.providerInstanceId,
++        driver: ProviderDriverKind.make(candidate.source),
++        sessionId,
++        title,
++        model: null,
++        updatedAt: DateTime.formatIso(DateTime.makeUnsafe(transcript.mtimeMs)),
++        alreadyImported: known !== undefined && known.length > 0,
++        resumability: "native",
++        worktreeBranch,
++      });
++    }
++    return { chats, nextCursor };
++  });
++
+   const prepareRecentThreads = Effect.fn("AgentSessionScanner.prepareRecentThreads")(function* (
+     workspaceRoot: string,
+     completedSources: ReadonlyArray<AgentSessionImportSource>,
++    options?: AgentSessionRecentThreadsOptions,
+   ) {
+     const root = path.resolve(expandHomePath(workspaceRoot, homeDir));
+     const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
+     if (isExcludedProjectPath(root) || isExcludedProjectPath(realRoot)) return Stream.empty;
+     const rootIdentity = yield* directoryIdentity(root);
+     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+-    const cutoffMs = nowMs - RECENT_THREAD_WINDOW_MS;
++    const windowMs =
++      options?.windowDays === undefined
++        ? RECENT_THREAD_WINDOW_MS
++        : options.windowDays === null
++          ? null
++          : options.windowDays * 24 * 60 * 60 * 1000;
++    const cutoffMs = windowMs === null ? null : nowMs - windowMs;
++    const instanceFilter =
++      options?.instanceIds !== undefined && options.instanceIds.length > 0
++        ? new Set(options.instanceIds)
++        : null;
++    const sessionFilter =
++      options?.sessionIds !== undefined && options.sessionIds.length > 0
++        ? new Set(options.sessionIds)
++        : null;
+ 
+     // Imports recorded since a budget-truncated collection can free budget for transcripts it cut off.
+     if (cachedCandidates === null || cachedCandidates.metadataTruncated) {
+@@ -2105,6 +2579,7 @@ export const make = Effect.gen(function* () {
+       readonly transcript: RawCandidate["transcripts"][number] & { readonly mtimeMs: number };
+     }> = [];
+     for (const candidate of candidates) {
++      if (instanceFilter !== null && !instanceFilter.has(candidate.providerInstanceId)) continue;
+       const expanded = expandHomePath(candidate.cwd.trim(), homeDir);
+       if (!path.isAbsolute(expanded)) continue;
+       const resolved = path.resolve(expanded);
+@@ -2113,8 +2588,8 @@ export const make = Effect.gen(function* () {
+       for (const transcript of candidate.transcripts) {
+         if (
+           transcript.mtimeMs === null ||
+-          transcript.mtimeMs < cutoffMs ||
+-          transcript.mtimeMs > nowMs
++          (cutoffMs !== null &&
++            (transcript.mtimeMs < cutoffMs || transcript.mtimeMs > nowMs + 60_000))
+         ) {
+           continue;
+         }
+@@ -2210,6 +2685,9 @@ export const make = Effect.gen(function* () {
+               source.provider === candidate.source && sameTranscriptIdentity(source, identity),
+           );
+           if (completedSource !== undefined) {
++            if (sessionFilter !== null && !sessionFilter.has(completedSource.providerSessionId)) {
++              return Option.none<AgentSessionRecentThread>();
++            }
+             const sessionKey = `${completedSource.providerInstanceId}\0${completedSource.providerSessionId}`;
+             if (importedSessions.has(sessionKey)) return Option.none<AgentSessionRecentThread>();
+             importedSessions.add(sessionKey);
+@@ -2291,11 +2769,18 @@ export const make = Effect.gen(function* () {
+             savedTitle = names.get(parsedThread.providerSessionId);
+           }
+ 
++          if (sessionFilter !== null && !sessionFilter.has(parsedThread.providerSessionId)) {
++            transcriptsRemaining += 1;
++            bytesRemaining += identity.size;
++            return Option.none<AgentSessionRecentThread>();
++          }
++          const canonicalHome = yield* directoryIdentity(candidate.homePath);
+           const source: AgentSessionImportSource = {
+             ...identity,
+             provider: parsedThread.source,
+             providerInstanceId: parsedThread.providerInstanceId,
+             providerSessionId: parsedThread.providerSessionId,
++            canonicalHome,
+           };
+           const sessionKey = `${parsedThread.providerInstanceId}\0${parsedThread.providerSessionId}`;
+           if (importedSessions.has(sessionKey)) {
+@@ -2319,9 +2804,16 @@ export const make = Effect.gen(function* () {
+   const recentThreads: AgentSessionScanner["Service"]["recentThreads"] = (
+     workspaceRoot,
+     completedSources = [],
+-  ) => Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources));
+-
+-  return AgentSessionScanner.of({ scan, recentThreads });
++    options,
++  ) => Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources, options));
++
++  return AgentSessionScanner.of({
++    scan,
++    scanDetailed,
++    resolveProjectDirectories,
++    listProjectChats,
++    recentThreads,
++  });
+ });
+ 
+ export const layer = Layer.effect(AgentSessionScanner, make).pipe(
+diff --git a/apps/server/src/provider/Drivers/AntigravityDriver.ts b/apps/server/src/provider/Drivers/AntigravityDriver.ts
+index 3d426785813c31e07bbd8f28c96adff08ef62c1c..ae963b66c5bd332d1121e0f6f0dc9e18e3da7b20 100644
+--- a/apps/server/src/provider/Drivers/AntigravityDriver.ts
++++ b/apps/server/src/provider/Drivers/AntigravityDriver.ts
+@@ -14,6 +14,7 @@ import {
+ import * as Digest from "effect/crypto/Digest";
+ import * as SecureRandom from "effect/crypto/SecureRandom";
+ import * as Deferred from "effect/Deferred";
++import * as Clock from "effect/Clock";
+ import * as Effect from "effect/Effect";
+ import * as Exit from "effect/Exit";
+ import * as Fiber from "effect/Fiber";
+@@ -68,7 +69,10 @@ import {
+ import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
+ import { ProviderDriverError } from "../Errors.ts";
+ import { makeAntigravityProvider } from "../AntigravityProvider.ts";
+-import { makeAntigravityUsageProbe } from "../antigravityUsageLimits.ts";
++import {
++  isAntigravitySignInExpired,
++  makeAntigravityUsageProbe,
++} from "../antigravityUsageLimits.ts";
+ import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+ import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
+ import {
+@@ -79,6 +83,7 @@ import {
+ import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+ import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
+ import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./AntigravitySkills.ts";
++import { antigravityImporter } from "./AntigravityImporter.ts";
+ 
+ const DRIVER = ProviderDriverKind.make("antigravity");
+ const decodeSettings = Schema.decodeSync(AntigravitySettings);
+@@ -124,6 +129,7 @@ export const AntigravityDriver: ProviderDriver<
+   configSchema: AntigravitySettings,
+   defaultConfig: () => decodeSettings({}),
+   usage: AntigravityUsage.antigravityUsageReader,
++  importer: antigravityImporter,
+   create: Effect.fn("AntigravityDriver.create")(function* ({
+     instanceId,
+     displayName,
+@@ -565,11 +571,29 @@ export const AntigravityDriver: ProviderDriver<
+       Effect.provideService(Digest.Digest, digest),
+       Effect.provideService(HttpClient.HttpClient, httpClient),
+     );
++    // The CLI's saved sign-in expires about hourly and T3 has no OAuth client to renew it. Starting a short
++    // Antigravity session (the model refresh) makes the CLI renew it. The agent unpacks a large bundle per
++    // launch, so renew at most every 15 minutes, then read the limits again.
++    let renewSignIn: Effect.Effect<void> = Effect.void;
++    let lastRenewAt = 0;
++    const RENEW_INTERVAL_MS = 15 * 60_000;
++    const probeUsageRenewingSignIn = usage.probe.pipe(
++      Effect.flatMap((limits) =>
++        Effect.gen(function* () {
++          if (!isAntigravitySignInExpired(limits)) return limits;
++          const now = yield* Clock.currentTimeMillis;
++          if (now - lastRenewAt < RENEW_INTERVAL_MS) return limits;
++          lastRenewAt = now;
++          yield* renewSignIn;
++          return yield* usage.probe;
++        }),
++      ),
++    );
+     const provider = yield* makeAntigravityProvider(settings, {
+       environment: processEnvironment,
+       stampIdentity: classifyModels,
+       probe,
+-      probeUsage: usage.probe,
++      probeUsage: probeUsageRenewingSignIn,
+       clearUsage: usage.clear,
+       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
+       supportsTextGeneration: isAntigravityTextGenerationAvailable(profileDirectory).pipe(
+@@ -681,6 +705,8 @@ export const AntigravityDriver: ProviderDriver<
+       ),
+     );
+ 
++    renewSignIn = Effect.suspend(() => refreshModels()).pipe(Effect.ignoreCause({ log: true }));
++
+     return {
+       instanceId,
+       driverKind: DRIVER,
+diff --git a/apps/server/src/provider/ProviderRegistry.test.ts b/apps/server/src/provider/ProviderRegistry.test.ts
+index e4ec16b77dde0cf79b731c4eeb25a0601d3874d4..eb6f14648ab76d18782c3c816bdd72ef1bad8abb 100644
+--- a/apps/server/src/provider/ProviderRegistry.test.ts
++++ b/apps/server/src/provider/ProviderRegistry.test.ts
+@@ -59,6 +59,7 @@ import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+ import * as AntigravityInstallation from "./AntigravityInstallation.ts";
+ import * as ModelManifest from "./ModelManifest.ts";
+ import { applyProviderCompatibility } from "./providerCompatibility.ts";
++import { resolveServerProviderImportCapabilities } from "../providerImport/capabilities.ts";
+ import * as ResetCreditCoordinator from "./resetCreditCoordinator.ts";
+ import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+@@ -3592,6 +3593,7 @@ it.layer(
+             cachedProvider,
+             withBundledCompatibility({
+               ...refreshedProvider,
++              importCapabilities: resolveServerProviderImportCapabilities(refreshedProvider),
+               models: [...initialProvider.models],
+               modelsRetained: true,
+             }),
+@@ -3970,14 +3972,14 @@ it.layer(
+         yield* Effect.gen(function* () {
+           const registry = yield* ProviderRegistry.ProviderRegistry;
+ 
+-          assert.deepStrictEqual(yield* registry.getProviders, [
+-            withBundledCompatibility(cachedProvider),
+-          ]);
+-          assert.deepStrictEqual(yield* registry.refresh(codexDriver), [
+-            withBundledCompatibility(cachedProvider),
+-          ]);
++          const expectedCachedProvider = withBundledCompatibility({
++            ...cachedProvider,
++            importCapabilities: resolveServerProviderImportCapabilities(cachedProvider),
++          });
++          assert.deepStrictEqual(yield* registry.getProviders, [expectedCachedProvider]);
++          assert.deepStrictEqual(yield* registry.refresh(codexDriver), [expectedCachedProvider]);
+           assert.deepStrictEqual(yield* registry.refreshInstance(codexInstanceId), [
+-            withBundledCompatibility(cachedProvider),
++            expectedCachedProvider,
+           ]);
+         }).pipe(Effect.provide(runtimeServices));
+       }),
+diff --git a/apps/server/src/provider/ProviderRegistry.ts b/apps/server/src/provider/ProviderRegistry.ts
+index 43f57bb99a77726035ea29955a7ae2ecd13ea81e..f9d2cb5c48d8dd86b879e4a3cbd2caa2ca14826e 100644
+--- a/apps/server/src/provider/ProviderRegistry.ts
++++ b/apps/server/src/provider/ProviderRegistry.ts
+@@ -30,6 +30,7 @@ import * as Semaphore from "effect/Semaphore";
+ import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+ import * as ModelManifest from "./ModelManifest.ts";
+ import { applyProviderCompatibility } from "./providerCompatibility.ts";
++import { resolveServerProviderImportCapabilities } from "../providerImport/capabilities.ts";
+ import * as ServerConfig from "../config.ts";
+ import { refreshWindowsPath } from "../os-jank.ts";
+ import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
+@@ -525,12 +526,15 @@ export const layer = Layer.effect(
+     const classifyCompatibility = (
+       provider: ServerProvider,
+       manifest: ModelManifest.ModelManifestData,
+-    ) =>
+-      applyProviderCompatibility(
++    ) => {
++      const classified = applyProviderCompatibility(
+         provider,
+         manifest.compatibility,
+         ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
+       );
++      const importCapabilities = resolveServerProviderImportCapabilities(classified);
++      return importCapabilities === undefined ? classified : { ...classified, importCapabilities };
++    };
+     const providersRef = yield* Ref.make<ReadonlyArray<ServerProvider>>(
+       bootProviders.map((provider) => classifyCompatibility(provider, initialManifest)),
+     );
+diff --git a/apps/server/src/provider/antigravityUsageLimits.test.ts b/apps/server/src/provider/antigravityUsageLimits.test.ts
+index eec70e2e44fcee8c66fce006c69ce63880aa3172..2a6bd140902fe986cd1b29f1a261230abc814f78 100644
+--- a/apps/server/src/provider/antigravityUsageLimits.test.ts
++++ b/apps/server/src/provider/antigravityUsageLimits.test.ts
+@@ -12,9 +12,13 @@ import * as TestClock from "effect/testing/TestClock";
+ import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
+ 
+ import {
++  ANTIGRAVITY_KEYRING_UNREADABLE_MESSAGE,
++  AntigravityKeyringError,
++  antigravityAccountFingerprint,
+   decodeGoKeyringSecret,
+   makeAntigravityUsageProbe,
+   readWindowsCliCredential,
++  isAntigravitySignInExpired,
+ } from "./antigravityUsageLimits.ts";
+ 
+ const summary = {
+@@ -68,6 +72,9 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
+     tokenStatus?: number;
+     refreshToken?: string;
+     userId?: string;
++    /** Changes the account lookup between probes; overrides `userId`. */
++    userIdRef?: { current: string | undefined };
++    keyringFails?: boolean;
+     userInfoAt?: number;
+     missingToken?: boolean;
+     authMethod?: "oauth-personal" | "oauth-business" | "gemini-api-key";
+@@ -114,8 +121,11 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
+       if (request.url.endsWith("/userinfo")) {
+         return HttpClientResponse.fromWeb(
+           request,
+-          options.userId
+-            ? Response.json({ id: options.userId, email: "someone@example.com" })
++          (options.userIdRef ? options.userIdRef.current : options.userId)
++            ? Response.json({
++                id: options.userIdRef ? options.userIdRef.current : options.userId,
++                email: "someone@example.com",
++              })
+             : Response.json({}, { status: 403 }),
+         );
+       }
+@@ -140,7 +150,13 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
+   const usage = yield* makeAntigravityUsageProbe({
+     profileDirectory,
+     authMethod: options.authMethod ?? "oauth-personal",
+-    ...(options.nativeKeyring ? {} : { readKeyringSecret: Effect.succeed(options.keyringSecret) }),
++    ...(options.nativeKeyring
++      ? {}
++      : {
++          readKeyringSecret: options.keyringFails
++            ? Effect.fail(new AntigravityKeyringError({ cause: new Error("no secret service") }))
++            : Effect.succeed(options.keyringSecret),
++        }),
+   }).pipe(Effect.provideService(HttpClient.HttpClient, http));
+   return { ...usage, requests, writeToken, tokenPath };
+ });
+@@ -722,7 +738,10 @@ describe("Antigravity subscription limits", () => {
+         missingToken: true,
+         keyringSecret: keyringSecret("2026-10-09T12:00:30Z"),
+       });
+-      expect((yield* expired.probe).unavailable?.reason).toBe("probeFailed");
++      const expiredLimits = yield* expired.probe;
++      expect(expiredLimits.unavailable?.reason).toBe("probeFailed");
++      // The driver keys its sign-in renewal off this exact check.
++      expect(isAntigravitySignInExpired(expiredLimits)).toBe(true);
+       expect(expired.requests).toEqual([]);
+     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+   );
+@@ -783,4 +802,86 @@ describe("Antigravity subscription limits", () => {
+       }
+     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+   );
++
++  const cliToken = Effect.fn("AntigravityUsageTest.cliToken")(function* (tokenPath: string) {
++    const fs = yield* FileSystem.FileSystem;
++    const path = yield* Path.Path;
++    yield* fs.writeFileString(
++      path.join(path.dirname(tokenPath), "antigravity-oauth-token"),
++      JSON.stringify({
++        token: {
++          access_token: "access-token",
++          refresh_token: "refresh-a",
++          expiry: "2099-01-01T00:00:00Z",
++        },
++      }),
++    );
++  });
++
++  it.effect("keeps naming a sign-in by its Google account once the lookup has worked", () =>
++    Effect.gen(function* () {
++      const userIdRef = { current: undefined as string | undefined };
++      const { probe, clear, requests, tokenPath } = yield* fixture({
++        missingToken: true,
++        userIdRef,
++      });
++      yield* cliToken(tokenPath);
++      const userInfoCalls = () => requests.filter((entry) => entry.url.endsWith("/userinfo"));
++      const fingerprintOf = () => probe.pipe(Effect.map((limits) => limits.credentialFingerprint));
++
++      // A failed lookup falls back to the token, and is retried on the next read.
++      const fallback = yield* fingerprintOf();
++      expect(fallback).toBeDefined();
++      userIdRef.current = "google-user-1";
++      const google = yield* antigravityAccountFingerprint({ id: "google-user-1" });
++      expect(yield* fingerprintOf()).toBe(google);
++      // Once known, the account is not looked up again, so a later outage cannot rename it.
++      userIdRef.current = undefined;
++      expect(yield* fingerprintOf()).toBe(google);
++      expect(userInfoCalls()).toHaveLength(2);
++
++      // A new sign-in forgets it.
++      yield* clear;
++      expect(yield* fingerprintOf()).toBe(fallback);
++    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
++  );
++
++  it.effect("says so when a Gemini Enterprise sign-in cannot be read from the keyring", () =>
++    Effect.gen(function* () {
++      const { probe, requests } = yield* fixture({
++        authMethod: "oauth-business",
++        missingToken: true,
++        keyringFails: true,
++      });
++      const limits = yield* probe;
++      expect(limits.unavailable).toEqual({
++        reason: "probeFailed",
++        message: ANTIGRAVITY_KEYRING_UNREADABLE_MESSAGE,
++      });
++      expect(requests).toEqual([]);
++    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
++  );
++
++  it.effect("tries a sign-in without a readable expiry and treats a refusal as expired", () =>
++    Effect.gen(function* () {
++      const fs = yield* FileSystem.FileSystem;
++      const path = yield* Path.Path;
++      const ok = yield* fixture({ missingToken: true, userId: "google-user-1" });
++      const write = (tokenPath: string, token: object) =>
++        fs.writeFileString(
++          path.join(path.dirname(tokenPath), "antigravity-oauth-token"),
++          JSON.stringify({ token: { access_token: "access-token", refresh_token: "r", ...token } }),
++        );
++      yield* write(ok.tokenPath, {});
++      expect((yield* ok.probe).windows).toHaveLength(4);
++
++      const refused = yield* fixture({
++        missingToken: true,
++        summaryStatus: 401,
++        models: { models: {} },
++      });
++      yield* write(refused.tokenPath, { expiry: "not a date" });
++      expect(isAntigravitySignInExpired(yield* refused.probe)).toBe(true);
++    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
++  );
+ });
+diff --git a/apps/server/src/provider/antigravityUsageLimits.ts b/apps/server/src/provider/antigravityUsageLimits.ts
+index fadf2207c31f2e9dce51c0bf1c1cd55068a036c0..16aae155b115c728442849713b043ec40c586bd8 100644
+--- a/apps/server/src/provider/antigravityUsageLimits.ts
++++ b/apps/server/src/provider/antigravityUsageLimits.ts
+@@ -17,6 +17,22 @@ import {
+   makeUsageLimits,
+ } from "@t3tools/provider-core/server/usageLimits";
+ 
++/** Shown when the CLI's saved sign-in expired. T3 renews it by starting a short Antigravity session. */
++export const ANTIGRAVITY_EXPIRED_SIGN_IN_MESSAGE =
++  "Antigravity's saved sign-in has expired. T3 is renewing it; if this stays, start an Antigravity turn.";
++
++/** True when limits are unavailable only because the CLI's saved sign-in expired. */
++export const isAntigravitySignInExpired = (limits: {
++  readonly unavailable?: { readonly message?: string | undefined } | undefined;
++}) => limits.unavailable?.message === ANTIGRAVITY_EXPIRED_SIGN_IN_MESSAGE;
++
++/**
++ * Shown when a Gemini Enterprise sign-in lives in the OS keyring and the keyring cannot be read, such as
++ * a Linux session without a Secret Service or a platform without the keyring binding.
++ */
++export const ANTIGRAVITY_KEYRING_UNREADABLE_MESSAGE =
++  "Could not read the Antigravity sign-in from the system keyring. Start the system keyring (on Linux, GNOME Keyring or KWallet) or sign in again from provider settings.";
++
+ export function antigravityUserAgent(platform: NodeJS.Platform, architecture: NodeJS.Architecture) {
+   return `antigravity/hub/2.24.0 (aidev_client; os_type=${platform}; arch=${architecture}; cl=963137146)`;
+ }
+@@ -157,7 +173,7 @@ export function decodeGoKeyringSecret(secret: ArrayLike<number>): string {
+   return text;
+ }
+ 
+-class AntigravityKeyringError extends Schema.TaggedError<AntigravityKeyringError>()(
++export class AntigravityKeyringError extends Schema.TaggedError<AntigravityKeyringError>()(
+   "AntigravityKeyringError",
+   { cause: Schema.Defect() },
+ ) {
+@@ -339,6 +355,10 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
+     | { fingerprint: string; account: string; accessToken: string; expiresAt: number }
+     | undefined;
+   let generation = 0;
++  // The Google account a sign-in belongs to never changes, so name it once per sign-in. Without this,
++  // one failed account lookup would swap the account's name for a hash of the token, and a saved
++  // reserve would then read as belonging to a different account and stop holding turns.
++  let knownAccount: { key: string; fingerprint: string } | undefined;
+ 
+   const request = (request: HttpClientRequest.HttpClientRequest) =>
+     client.execute(request).pipe(
+@@ -347,6 +367,21 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
+       Effect.flatMap((response) => response.json),
+       Effect.timeout("10 seconds"),
+     );
++  const accountOf = Effect.fnUntraced(function* (
++    key: string,
++    accessToken: string,
++    fallback: Effect.Effect<string, never, Digest.Digest>,
++  ) {
++    if (knownAccount?.key === key) return knownAccount.fingerprint;
++    const looked = yield* request(
++      HttpClientRequest.get("https://www.googleapis.com/oauth2/v2/userinfo").pipe(
++        HttpClientRequest.setHeaders({ Authorization: `Bearer ${accessToken}` }),
++      ),
++    ).pipe(Effect.flatMap(antigravityAccountFingerprint), Effect.option);
++    if (Option.isNone(looked)) return yield* fallback;
++    knownAccount = { key, fingerprint: looked.value };
++    return looked.value;
++  });
+   const read = Effect.gen(function* () {
+     const startedGeneration = generation;
+     const checkedAt = DateTime.formatIso(yield* DateTime.now);
+@@ -357,6 +392,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
+     let accessToken: string;
+     let account: string;
+     let projectId: string | undefined;
++    let unverifiedExpiry = false;
+     if (!(yield* fs.exists(tokenPath))) {
+       cached = undefined;
+       // Google account instances bypass the keyring, whose one entry every profile shares.
+@@ -373,22 +409,21 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
+         });
+       }
+       const { token } = yield* decodeCliToken(stored);
+-      if (!(Date.parse(token.expiry ?? "") > now + 60_000)) {
++      const expiresAt = Date.parse(token.expiry ?? "");
++      // A CLI version that writes no readable expiry is tried as it is; a refusal then reads as expired.
++      unverifiedExpiry = Number.isNaN(expiresAt);
++      if (!unverifiedExpiry && !(expiresAt > now + 60_000)) {
+         return makeUnavailableUsageLimits({
+           checkedAt,
+           reason: "probeFailed",
+-          message:
+-            "Antigravity's saved sign-in has expired. Start an Antigravity turn to renew it, then refresh limits.",
++          message: ANTIGRAVITY_EXPIRED_SIGN_IN_MESSAGE,
+         });
+       }
+       accessToken = token.access_token;
+-      account = yield* request(
+-        HttpClientRequest.get("https://www.googleapis.com/oauth2/v2/userinfo").pipe(
+-          HttpClientRequest.setHeaders({ Authorization: `Bearer ${accessToken}` }),
+-        ),
+-      ).pipe(
+-        Effect.flatMap(antigravityAccountFingerprint),
+-        Effect.catch(() => sha256(`antigravity-cli\0${token.refresh_token || accessToken}`)),
++      account = yield* accountOf(
++        `cli\0${token.refresh_token || accessToken}`,
++        accessToken,
++        sha256(`antigravity-cli\0${token.refresh_token || accessToken}`),
+       );
+     } else {
+       const token = yield* fs.readFileString(tokenPath).pipe(Effect.flatMap(decodeTokenFile));
+@@ -410,14 +445,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
+         ).pipe(Effect.flatMap(decodeTokenResponse));
+         accessToken = refreshed.access_token;
+         // Use Google account IDs to merge accounts across environments; refresh tokens differ per machine.
+-        account = yield* request(
+-          HttpClientRequest.get("https://www.googleapis.com/oauth2/v2/userinfo").pipe(
+-            HttpClientRequest.setHeaders({ Authorization: `Bearer ${accessToken}` }),
+-          ),
+-        ).pipe(
+-          Effect.flatMap(antigravityAccountFingerprint),
+-          Effect.orElseSucceed(() => fingerprint),
+-        );
++        account = yield* accountOf(`acp\0${fingerprint}`, accessToken, Effect.succeed(fingerprint));
+         if (generation === startedGeneration) {
+           cached = {
+             fingerprint,
+@@ -474,6 +502,13 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
+           decodeModels(response).pipe(Effect.map(modelWindows)),
+         );
+     if (windows.length === 0) {
++      if (unverifiedExpiry) {
++        return makeUnavailableUsageLimits({
++          checkedAt,
++          reason: "probeFailed",
++          message: ANTIGRAVITY_EXPIRED_SIGN_IN_MESSAGE,
++        });
++      }
+       return makeUnavailableUsageLimits({
+         checkedAt,
+         reason: "probeFailed",
+@@ -485,12 +520,18 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
+   const probe = read.pipe(
+     Effect.provideService(Digest.Digest, crypto),
+     Effect.timeout("30 seconds"),
+-    Effect.catch(() =>
++    Effect.catch((error) =>
+       Effect.gen(function* () {
+         return makeUnavailableUsageLimits({
+           checkedAt: DateTime.formatIso(yield* DateTime.now),
+           reason: "probeFailed",
+-          message: "Could not read Antigravity limits. Refresh provider status to retry.",
++          message:
++            typeof error === "object" &&
++            error !== null &&
++            "_tag" in error &&
++            error._tag === "AntigravityKeyringError"
++              ? ANTIGRAVITY_KEYRING_UNREADABLE_MESSAGE
++              : "Could not read Antigravity limits. Refresh provider status to retry.",
+         });
+       }),
+     ),
+@@ -499,6 +540,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
+     probe,
+     clear: Effect.sync(() => {
+       cached = undefined;
++      knownAccount = undefined;
+       generation++;
+     }),
+   };
+diff --git a/apps/server/src/provider/builtInDrivers.ts b/apps/server/src/provider/builtInDrivers.ts
+index 342a6780e9ad05a9e5a37d6b7dcb45811a3e7491..a4e9b9b7917d7b84673c8a40ea70f9a9017434f4 100644
+--- a/apps/server/src/provider/builtInDrivers.ts
++++ b/apps/server/src/provider/builtInDrivers.ts
+@@ -8,6 +8,7 @@ import { CodexDriver, type CodexDriverEnv } from "./Drivers/CodexDriver.ts";
+ import { CursorDriver, type CursorDriverEnv } from "@t3tools/provider-cursor/server";
+ import { FxDriver, type FxDriverEnv } from "@t3tools/provider-fx/server";
+ import { GrokDriver, type GrokDriverEnv } from "@t3tools/provider-grok/server";
++import { OpenDesignDriver, type OpenDesignDriverEnv } from "@t3tools/provider-open-design/server";
+ import { OpenCodeDriver, type OpenCodeDriverEnv } from "@t3tools/provider-opencode/server";
+ import { MuseDriver, type MuseDriverEnv } from "@t3tools/provider-muse/server";
+ import { PiDriver, type PiDriverEnv } from "@t3tools/provider-pi/server";
+@@ -26,6 +27,7 @@ export type BuiltInDriversEnv =
+   | FxDriverEnv
+   | GrokDriverEnv
+   | KiroDriverEnv
++  | OpenDesignDriverEnv
+   | OpenCodeDriverEnv
+   | PiDriverEnv
+   | MuseDriverEnv;
+@@ -36,6 +38,7 @@ export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv
+   CursorDriver,
+   GrokDriver,
+   FxDriver,
++  OpenDesignDriver,
+   OpenCodeDriver,
+   AntigravityDriver,
+   KiroDriver,
+diff --git a/apps/server/src/provider/claudeUsageLimits.ts b/apps/server/src/provider/claudeUsageLimits.ts
+index ba1263ef704bbc22a5e9b079bd5552b87a388869..2e6960ec86108a41265000ad00fb572133557f75 100644
+--- a/apps/server/src/provider/claudeUsageLimits.ts
++++ b/apps/server/src/provider/claudeUsageLimits.ts
+@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
+ import * as Option from "effect/Option";
+ import * as Ref from "effect/Ref";
+ import * as Schema from "effect/Schema";
++import { claudeUsageScopeToken, claudeUsageWindowApplies } from "@t3tools/shared/usageLimits";
+ 
+ import {
+   clampPercent,
+@@ -48,10 +49,9 @@ export const makeClaudeScopedLimitNames = Ref.make<ClaudeScopedLimitNames>({
+ });
+ 
+ const SCOPED_WINDOW_PREFIX = "seven_day_";
+-const scopeToken = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+ 
+ function scopedWindowId(displayName: string): string {
+-  return `${SCOPED_WINDOW_PREFIX}${scopeToken(displayName)}`;
++  return `${SCOPED_WINDOW_PREFIX}${claudeUsageScopeToken(displayName)}`;
+ }
+ 
+ /** A model-scoped weekly allowance blocks only its own model; an unknown model is not blocked. */
+@@ -59,8 +59,7 @@ export function windowLimitsModel(
+   window: Pick<ServerProviderUsageWindow, "id">,
+   model: string | null,
+ ): boolean {
+-  if (!window.id.startsWith(SCOPED_WINDOW_PREFIX)) return true;
+-  return model !== null && scopeToken(model).includes(window.id.slice(SCOPED_WINDOW_PREFIX.length));
++  return claudeUsageWindowApplies(window.id, model);
+ }
+ 
+ function scopedWindow(
+diff --git a/apps/server/src/server.ts b/apps/server/src/server.ts
+index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..cb1feb4b81682ca4a5aa8015d4e1e447b8c32908 100644
+--- a/apps/server/src/server.ts
++++ b/apps/server/src/server.ts
+@@ -128,6 +128,7 @@ import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegi
+ import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
+ import * as ProviderUsageLimitsIngestion from "./provider/ProviderUsageLimitsIngestion.ts";
+ import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
++import * as UsageReserveGate from "./usage/UsageReserveGate.ts";
+ import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
+ import * as T3ProjectFileLoader from "./project/T3ProjectFileLoader.ts";
+ import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
+@@ -613,6 +614,7 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
+ 
+ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
+   Layer.provide(UsageLimitSources.layerResetFallback),
++  Layer.provide(UsageReserveGate.layer),
+   Layer.provide(layerScheduledTaskWebhookOrigin),
+   Layer.provide(ProviderUsageAnalytics.layer),
+   Layer.provide(layerCheckpointStore),
+@@ -856,6 +858,7 @@ const layerMakeRoutes = Layer.mergeAll(
+     ),
+     ServerHttp.layerOtlpTracesProxyRoute,
+     ServerHttp.layerAssetRoute,
++    ServerHttp.layerOpenDesignArtifactRoute,
+     ServerHttp.layerAttachmentUploadRoute,
+     GuestHttp.layer,
+     DeviceHubProxy.layer,
+diff --git a/apps/server/src/serverSettings.test.ts b/apps/server/src/serverSettings.test.ts
+index f837fd8ca97222bff714181ade6311ec65a128e2..b5b49ccd918edf771211a43d21e17aefa1e4154b 100644
+--- a/apps/server/src/serverSettings.test.ts
++++ b/apps/server/src/serverSettings.test.ts
+@@ -646,6 +646,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
+           usageModelAliases,
+           usageLimitSources,
+         });
++        const limit = {
++          instanceId: ProviderInstanceId.make("codex"),
++          windowId: "primary",
++          windowKind: "session" as const,
++          accountIdentity: "account",
++          label: "Session",
++          minimumRemaining: 20,
++          revision: "new-limit",
++        };
++        const reserveEdits = { limit: { expectedRevision: null, value: limit } };
++        yield* serverSettings.updateSettings({ usageReserveEdits: reserveEdits });
++        yield* serverSettings.updateSettings({ usageReserveEdits: reserveEdits });
++        const concurrentEdit = yield* Effect.result(
++          serverSettings.updateSettings({
++            usageReserveEdits: {
++              limit: { expectedRevision: null, value: { ...limit, revision: "conflict" } },
++            },
++          }),
++        );
++        assert.strictEqual(concurrentEdit._tag, "Failure");
+         const updated = yield* serverSettings.updateSettings({
+           storageCleanup: { worktreeSettledAfterDays: 0, worktreeKeepWhen: "any-local-files" },
+         });
+@@ -654,12 +674,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
+         assert.deepStrictEqual(persisted.usagePriceOverrides, { "example-model": prices });
+         assert.deepStrictEqual(persisted.usageModelAliases, usageModelAliases);
+         assert.deepStrictEqual(persisted.usageLimitSources, usageLimitSources);
++        assert.deepStrictEqual(persisted.usageReserves, { limit });
+         assert.equal(persisted.storageCleanup.worktreeSettledAfterDays, 0);
+         assert.equal(persisted.storageCleanup.worktreeKeepWhen, "any-local-files");
+ 
+-        yield* serverSettings.updateSettings({ usagePriceOverrides: { "example-model": null } });
++        yield* serverSettings.updateSettings({
++          usagePriceOverrides: { "example-model": null },
++          usageReserveEdits: { limit: { expectedRevision: limit.revision, value: null } },
++        });
+         const restored = yield* readPersisted;
+         assert.deepStrictEqual(restored.usagePriceOverrides, {});
++        assert.deepStrictEqual(restored.usageReserves, {});
+       }),
+     ).pipe(Effect.provide(layerServerSettings())),
+   );
+diff --git a/apps/server/src/serverSettings.ts b/apps/server/src/serverSettings.ts
+index 66f0595aab3a8a9930e164e214c6e95ce5755af3..aa29dad03dcc77342c29205315945867e77e3700 100644
+--- a/apps/server/src/serverSettings.ts
++++ b/apps/server/src/serverSettings.ts
+@@ -251,6 +251,25 @@ function ensureProviderInstanceMutationAllowed(
+   return Effect.void;
+ }
+ 
++function checkUsageReserveEdits(
++  settings: ServerSettings,
++  patch: ServerSettingsPatch,
++  settingsPath: string,
++): Effect.Effect<void, ServerSettingsError> {
++  for (const [id, edit] of Object.entries(patch.usageReserveEdits ?? {})) {
++    const current = settings.usageReserves[id];
++    if (
++      (current?.revision ?? null) !== edit.expectedRevision &&
++      (current?.revision ?? null) !== (edit.value?.revision ?? null)
++    ) {
++      return Effect.fail(
++        new ServerSettingsError({ settingsPath, operation: "usage-reserve-conflict" }),
++      );
++    }
++  }
++  return Effect.void;
++}
++
+ export class ServerSettingsService extends Context.Service<
+   ServerSettingsService,
+   {
+@@ -327,12 +346,15 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
+     getSettings,
+     updateSettings: (patch) =>
+       updateTestSettings((currentSettings) =>
+-        Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
++        checkUsageReserveEdits(currentSettings, patch, "<memory>").pipe(
++          Effect.as(applyServerSettingsPatch(currentSettings, patch)),
++        ),
+       ),
+     updateProviderInstance: (mutation, patch = {}) =>
+       updateTestSettings((currentSettings) =>
+         Effect.gen(function* () {
+           yield* ensureProviderInstanceMutationAllowed(currentSettings, mutation, "test settings");
++          yield* checkUsageReserveEdits(currentSettings, patch, "<memory>");
+           const patched = applyServerSettingsPatch(currentSettings, patch);
+           return applyProviderInstanceMutation(patched, mutation);
+         }),
+@@ -1202,6 +1224,7 @@ const make = Effect.gen(function* () {
+             cause: parseFailure.value,
+           });
+         }
++        yield* checkUsageReserveEdits(current, patch, settingsPath);
+         // An older client echoes a reference as the redacted marker; restore it before vetting so
+         // a removed provider's reference is cleared below rather than restored by persistence.
+         const updated = withoutRedirectedSimlockTokens(
+diff --git a/apps/server/src/telemetry/FeatureUsage.ts b/apps/server/src/telemetry/FeatureUsage.ts
+index 61fb57ada454ed0b1a9a309eb066ff03db841f86..accfa4d99dfa15999191803ace9540ce4ae01660 100644
+--- a/apps/server/src/telemetry/FeatureUsage.ts
++++ b/apps/server/src/telemetry/FeatureUsage.ts
+@@ -68,6 +68,7 @@ const METHOD_FEATURES: Readonly<Record<string, (payload: Payload) => FeatureUsag
+   [WS_METHODS.scheduledTasksUpsert]: () => ({ feature: "scheduled_task.save" }),
+   [WS_METHODS.scheduledTasksRunNow]: () => ({ feature: "scheduled_task.run_now" }),
+   [WS_METHODS.agentSessionsImport]: () => ({ feature: "agent_session.import" }),
++  [WS_METHODS.providerImportStart]: () => ({ feature: "agent_session.import" }),
+   [WS_METHODS.projectCloneStart]: () => ({ feature: "project.clone" }),
+   [WS_METHODS.sourceControlPublishRepository]: () => ({ feature: "repository.publish" }),
+   [WS_METHODS.sourceControlSignInStart]: () => ({ feature: "source_control.sign_in" }),
+diff --git a/apps/server/src/workspace/WorkspaceEntries.ts b/apps/server/src/workspace/WorkspaceEntries.ts
+index 0be5321078761a412853a74b8cd7b5660bc1c7dd..1302c9905474187b5869d8fd81c6fb8e966cf360 100644
+--- a/apps/server/src/workspace/WorkspaceEntries.ts
++++ b/apps/server/src/workspace/WorkspaceEntries.ts
+@@ -16,6 +16,8 @@ import type {
+   ProjectEntry,
+   ProjectListEntriesInput,
+   ProjectListEntriesResult,
++  ProjectListArtifactsInput,
++  ProjectListArtifactsResult,
+   ProjectListIgnoredFilesInput,
+   ProjectListIgnoredFilesResult,
+   ProjectSearchContentsInput,
+@@ -30,6 +32,7 @@ import { normalizeSearchQuery } from "@t3tools/shared/searchRanking";
+ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+ import * as VcsProcess from "../vcs/VcsProcess.ts";
+ import * as WorkspacePaths from "./WorkspacePaths.ts";
++import { scanArtifactFiles } from "./scanArtifactFiles.ts";
+ import * as WorkspaceSearchIndex from "./WorkspaceSearchIndex.ts";
+ 
+ export class WorkspaceEntriesWindowsPathUnsupportedError extends Schema.TaggedError<WorkspaceEntriesWindowsPathUnsupportedError>()(
+@@ -107,6 +110,9 @@ export class WorkspaceEntries extends Context.Service<
+     readonly search: (
+       input: ProjectSearchEntriesInput,
+     ) => Effect.Effect<ProjectSearchEntriesResult, WorkspaceEntriesError>;
++    readonly listArtifacts: (
++      input: ProjectListArtifactsInput,
++    ) => Effect.Effect<ProjectListArtifactsResult, WorkspaceEntriesError>;
+     readonly listIgnoredFiles: (
+       input: ProjectListIgnoredFilesInput,
+     ) => Effect.Effect<ProjectListIgnoredFilesResult, WorkspaceEntriesError>;
+@@ -614,7 +620,24 @@ export const make = Effect.gen(function* () {
+     };
+   });
+ 
+-  return WorkspaceEntries.of({ browse, list, listIgnoredFiles, refresh, search, searchContents });
++  const listArtifacts: WorkspaceEntries["Service"]["listArtifacts"] = Effect.fn(
++    "WorkspaceEntries.listArtifacts",
++  )(function* (input) {
++    const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd);
++    return yield* Effect.promise(() =>
++      scanArtifactFiles(normalizedCwd).catch(() => ({ files: [], truncated: false })),
++    );
++  });
++
++  return WorkspaceEntries.of({
++    browse,
++    list,
++    listArtifacts,
++    listIgnoredFiles,
++    refresh,
++    search,
++    searchContents,
++  });
+ });
+ 
+ export const layer = Layer.effect(WorkspaceEntries, make).pipe(
+diff --git a/apps/server/src/workspace/WorkspaceFileSystem.test.ts b/apps/server/src/workspace/WorkspaceFileSystem.test.ts
+index 7fd184a1f1e9bcc51ac365ede1b81de1b932f759..6e1311f0f0bcbdc4cf2d07ce5a07054ea93838d0 100644
+--- a/apps/server/src/workspace/WorkspaceFileSystem.test.ts
++++ b/apps/server/src/workspace/WorkspaceFileSystem.test.ts
+@@ -936,6 +936,34 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
+         }),
+     );
+ 
++    it.effect("adds a binary file without replacing one of the same name", () =>
++      Effect.gen(function* () {
++        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
++        const fileSystem = yield* FileSystem.FileSystem;
++        const path = yield* Path.Path;
++        const cwd = yield* makeTempDir;
++        const bytes = new Uint8Array([0, 255, 128, 10]);
++        const input = {
++          cwd,
++          relativePath: "artifacts/shot.png",
++          contents: Buffer.from(bytes).toString("base64"),
++          encoding: "base64" as const,
++          keepExisting: true,
++        };
++
++        const first = yield* workspaceFileSystem.writeFile(input);
++        const second = yield* workspaceFileSystem.writeFile(input);
++
++        expect([first.relativePath, second.relativePath]).toEqual([
++          "artifacts/shot.png",
++          "artifacts/shot-2.png",
++        ]);
++        expect(
++          new Uint8Array(yield* fileSystem.readFile(path.join(cwd, second.relativePath))),
++        ).toEqual(bytes);
++      }),
++    );
++
+     it.effect("writes files that sit beside git's folders", () =>
+       Effect.gen(function* () {
+         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+diff --git a/apps/server/src/workspace/WorkspaceFileSystem.ts b/apps/server/src/workspace/WorkspaceFileSystem.ts
+index 8c3121aed6dbbec9046625bc4ed33efce816b181..4dea41f7374cb21160940e0857d27d633028e021 100644
+--- a/apps/server/src/workspace/WorkspaceFileSystem.ts
++++ b/apps/server/src/workspace/WorkspaceFileSystem.ts
+@@ -588,7 +588,20 @@ export const make = Effect.gen(function* () {
+     "WorkspaceFileSystem.writeFile",
+   )(function* (input) {
+     yield* knownWorkspaces.assertContains(input.cwd);
+-    const target = yield* resolveWriteTarget(input);
++    let target = yield* resolveWriteTarget(input);
++    if (input.keepExisting) {
++      const { dir, name, ext } = path.parse(input.relativePath);
++      for (
++        let copy = 2;
++        yield* fileSystem.exists(target.realTargetPath).pipe(Effect.orElseSucceed(() => false));
++        copy++
++      ) {
++        target = yield* resolveWriteTarget({
++          ...input,
++          relativePath: path.join(dir, `${name}-${copy}${ext}`),
++        });
++      }
++    }
+     const realTargetPath = target.realTargetPath;
+     const replacesFile = yield* fileSystem
+       .exists(realTargetPath)
+@@ -596,9 +609,15 @@ export const make = Effect.gen(function* () {
+     // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
+     const keepsBom =
+       replacesFile &&
++      input.encoding === undefined &&
+       !input.contents.startsWith(UTF8_BOM) &&
+       (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)));
+-    const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
++    const contents =
++      input.encoding === "base64"
++        ? Buffer.from(input.contents, "base64")
++        : keepsBom
++          ? UTF8_BOM + input.contents
++          : input.contents;
+ 
+     yield* fileSystem.makeDirectory(path.dirname(realTargetPath), { recursive: true }).pipe(
+       Effect.mapError(
+@@ -620,7 +639,7 @@ export const make = Effect.gen(function* () {
+           flag:
+             NodeFS.constants.O_WRONLY |
+             NodeFS.constants.O_CREAT |
+-            NodeFS.constants.O_TRUNC |
++            (input.keepExisting ? NodeFS.constants.O_EXCL : NodeFS.constants.O_TRUNC) |
+             (NodeFS.constants.O_NOFOLLOW ?? 0),
+         }),
+       catch: (cause) =>
+diff --git a/apps/server/src/ws.test.ts b/apps/server/src/ws.test.ts
+index c96497c76a2c3f86de29ea35a31648ec896cc336..35933c4ea0c405db0391e6e0769adc2cdb9512d1 100644
+--- a/apps/server/src/ws.test.ts
++++ b/apps/server/src/ws.test.ts
+@@ -133,6 +133,7 @@ import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
+ import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
+ import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
+ import * as NpmRelease from "./cloud/npmRelease.ts";
++import * as ProviderImportService from "./providerImport/ProviderImportService.ts";
+ import * as SessionStore from "./auth/SessionStore.ts";
+ import * as SourceControlDiscovery from "./sourceControl/SourceControlDiscovery.ts";
+ import * as SourceControlRepositoryService from "./sourceControl/SourceControlRepositoryService.ts";
+@@ -879,6 +880,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
+   Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({}),
+   Layer.mock(ServerSelfUpdate.ServerSelfUpdate)({}),
+   Layer.mock(NpmRelease.NpmRelease)({}),
++  Layer.mock(ProviderImportService.ProviderImportService)({}),
+   Layer.mock(SessionStore.SessionStore)({ cookieName: "config-test", legacyCookieName: undefined }),
+   Layer.mock(SourceControlDiscovery.SourceControlDiscovery)({}),
+   Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
+diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
+index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f070056a021 100644
+--- a/apps/server/src/ws.ts
++++ b/apps/server/src/ws.ts
+@@ -1,4 +1,6 @@
+ import { OrchestrationDispatchCommandError } from "@t3tools/contracts";
++import { inspectOpenDesignStudio } from "@t3tools/provider-open-design/server";
++import { OpenDesignSettings } from "@t3tools/provider-open-design/settings";
+ // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
+ import * as NodeCrypto from "node:crypto";
+ import * as HostProcess from "@t3tools/shared/HostProcess";
+@@ -22,16 +24,31 @@ import * as Queue from "effect/Queue";
+ import * as Ref from "effect/Ref";
+ import * as Schema from "effect/Schema";
+ import * as Stream from "effect/Stream";
++import { buildEnhancePromptInstruction } from "./enhancePromptBuilder.ts";
++import {
++  readOmnitrixHelperStatus,
++  readOmnitrixServerConfig,
++  updateOmnitrixServerConfig,
++} from "./omnitrixConfig.ts";
+ import { rpcInitialItems } from "./rpcInitialItems.ts";
+ import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
++import { checkOmnitrixUpdates, startOmnitrixUpdate } from "./omnitrixUpdater.ts";
++
++const decodeOpenDesignSettings = Schema.decodeUnknownSync(OpenDesignSettings);
+ import {
+   AcpRegistryOperationError,
++  TextGeneratorError,
++  TrimmedNonEmptyString,
++  isProviderAvailable,
++  isProviderTextGenerationCapable,
++  resolveProjectProviderInstanceEnabled,
+   CommandId,
+   authScopeResponse,
+   AuthAccessStreamError,
+   type AuthAccessStreamEvent,
+   AuthOrchestrationOperateScope,
+   AuthProvidersManageScope,
++  AuthSettingsWriteScope,
+   type AuthEnvironmentScope,
+   type ScheduledTaskListResult,
+   AuthSessionId,
+@@ -286,6 +303,8 @@ import {
+ } from "@t3tools/shared/usageLimits";
+ import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
+ import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
++import * as ProviderImportService from "./providerImport/ProviderImportService.ts";
++import * as ProviderSessionRuntime from "./persistence/ProviderSessionRuntime.ts";
+ import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
+ import { requestUrl } from "./requestUrl.ts";
+ 
+@@ -1524,6 +1543,7 @@ export const layerWsRpc = (
+       const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
+       const agentSessionScanner = yield* AgentSessionScanner.AgentSessionScanner;
+       const agentSessionImporter = yield* AgentSessionImporter.AgentSessionImporter;
++      const providerImportService = yield* ProviderImportService.ProviderImportService;
+       const checkpointDiffQuery = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+       const nativeChildWork = yield* NativeChildWorkQuery.NativeChildWorkQuery;
+       const keybindings = yield* Keybindings.Keybindings;
+@@ -2747,6 +2767,361 @@ export const layerWsRpc = (
+         [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
+         [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
+         [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
++        [WS_METHODS.serverEnhancePrompt]: (input) =>
++          Effect.scoped(
++            Effect.gen(function* () {
++              const omnitrix = readOmnitrixServerConfig(config.stateDir);
++              if (!omnitrix.modules.promptEnhancer.enabled) {
++                return yield* new TextGeneratorError({
++                  detail:
++                    "Prompt Enhancer is disabled in T3 Omnitrix Settings. Enable it under Settings → Omnitrix.",
++                });
++              }
++              const settings = yield* serverSettings.getSettings.pipe(
++                Effect.mapError(
++                  () =>
++                    new TextGeneratorError({ detail: "Could not read project provider settings." }),
++                ),
++              );
++              const providers = yield* providerRegistry.getProviders;
++              // Drivers known to not implement textGeneration.generateTranscriptionPostProcessing
++              // are tried last (only if no capable driver succeeds).
++              const nonTextGenDrivers = new Set(["fx", "kiro"]);
++              const preferredDriverRank = new Map<string, number>([
++                ["antigravity", 0],
++                ["opencode", 1],
++                ["claudeAgent", 2],
++                ["cursor", 3],
++                ["muse", 4],
++                ["codex", 5],
++                ["openDesign", 20],
++              ]);
++              const eligibleProviders = providers
++                .filter(
++                  (provider) =>
++                    provider.enabled &&
++                    provider.installed &&
++                    provider.status !== "error" &&
++                    provider.auth.status !== "unauthenticated" &&
++                    isProviderAvailable(provider) &&
++                    (provider.driver === "openDesign" ||
++                      isProviderTextGenerationCapable(provider)) &&
++                    resolveProjectProviderInstanceEnabled(
++                      settings,
++                      input.projectId ?? null,
++                      provider.instanceId,
++                    ),
++                )
++                .toSorted((a, b) => {
++                  const aRank = nonTextGenDrivers.has(a.driver)
++                    ? 100
++                    : (preferredDriverRank.get(a.driver) ?? 50);
++                  const bRank = nonTextGenDrivers.has(b.driver)
++                    ? 100
++                    : (preferredDriverRank.get(b.driver) ?? 50);
++                  return aRank - bRank;
++                });
++
++              const flashPattern = /(?:^|[^a-z])(?:flash(?:x|lite|eco)?|argon)(?:[^a-z]|$)/i;
++              const fastPattern = /(?:^|[^a-z])(?:mini|haiku|fast|nano|lite|argon)(?:[^a-z]|$)/i;
++
++              // A pinned provider that is signed out, disabled, or off for this project never
++              // reaches eligibleProviders, so name it rather than blaming every provider.
++              const preferredProvider =
++                input.preferredInstanceId === undefined
++                  ? undefined
++                  : providers.find((provider) => provider.instanceId === input.preferredInstanceId);
++              const describePreferredProblem = (): string | null => {
++                if (input.preferredInstanceId === undefined) return null;
++                if (preferredProvider === undefined)
++                  return "The enhancer provider saved in Settings -> Chat is no longer connected.";
++                const name = preferredProvider.displayName?.trim() ?? preferredProvider.driver;
++                if (
++                  !eligibleProviders.some(
++                    (provider) => provider.instanceId === preferredProvider.instanceId,
++                  )
++                )
++                  return `${name} is not available right now (disabled, signed out, or turned off for this project).`;
++                if (
++                  input.preferredModel !== undefined &&
++                  !preferredProvider.models.some((model) => model.slug === input.preferredModel)
++                )
++                  return `${name} no longer offers ${input.preferredModel}.`;
++                return `${name} could not edit the prompt.`;
++              };
++              const preferredProblem = describePreferredProblem();
++
++              const orderedCandidates: Array<{
++                readonly provider: (typeof eligibleProviders)[number];
++                readonly model: (typeof eligibleProviders)[number]["models"][number];
++                readonly isPreferred?: boolean;
++              }> = [];
++              const seen = new Set<string>();
++              const pushCandidate = (
++                provider: (typeof eligibleProviders)[number],
++                model: (typeof eligibleProviders)[number]["models"][number] | undefined,
++                isPreferred = false,
++              ) => {
++                if (
++                  !model ||
++                  (provider.driver !== "openDesign" && model.supportsTextGeneration === false)
++                )
++                  return;
++                const key = `${provider.instanceId}:${model.slug}`;
++                if (seen.has(key)) return;
++                seen.add(key);
++                orderedCandidates.push({ provider, model, isPreferred });
++              };
++
++              const allowFallback = input.allowFallback !== false;
++
++              // Tier 0: Exact user-configured provider and/or model from Settings -> Chat
++              if (input.preferredInstanceId || input.preferredModel) {
++                const matchingProviders = input.preferredInstanceId
++                  ? eligibleProviders.filter(
++                      (provider) => provider.instanceId === input.preferredInstanceId,
++                    )
++                  : eligibleProviders;
++                for (const provider of matchingProviders) {
++                  if (input.preferredModel) {
++                    const exact = provider.models.find(
++                      (m) =>
++                        m.slug === input.preferredModel &&
++                        (provider.driver === "openDesign" || m.supportsTextGeneration !== false),
++                    );
++                    if (exact) {
++                      pushCandidate(provider, exact, true);
++                      continue;
++                    }
++                  }
++                  if (input.preferredInstanceId) {
++                    const fallbackOnProvider =
++                      provider.models.find(
++                        (m) =>
++                          (flashPattern.test(m.slug) || fastPattern.test(m.slug)) &&
++                          (provider.driver === "openDesign" || m.supportsTextGeneration !== false),
++                      ) ??
++                      provider.models.find(
++                        (m) =>
++                          m.isDefault &&
++                          (provider.driver === "openDesign" || m.supportsTextGeneration !== false),
++                      ) ??
++                      provider.models.find(
++                        (m) =>
++                          provider.driver === "openDesign" || m.supportsTextGeneration !== false,
++                      );
++                    pushCandidate(provider, fallbackOnProvider, true);
++                  }
++                }
++              }
++
++              if (allowFallback || orderedCandidates.length === 0) {
++                // Tier 1: Antigravity Flash / Argon (fast native text generation)
++                for (const provider of eligibleProviders) {
++                  if (provider.driver !== "antigravity") continue;
++                  const preferred =
++                    provider.models.find(
++                      (m) => flashPattern.test(m.slug) && m.supportsTextGeneration !== false,
++                    ) ??
++                    provider.models.find(
++                      (m) => m.isDefault && m.supportsTextGeneration !== false,
++                    ) ??
++                    provider.models.find((m) => m.supportsTextGeneration !== false);
++                  pushCandidate(provider, preferred);
++                }
++                // Tier 2: Fast / default model on OpenCode / Claude / Cursor / Muse / Codex
++                for (const provider of eligibleProviders) {
++                  if (
++                    provider.driver === "antigravity" ||
++                    provider.driver === "openDesign" ||
++                    nonTextGenDrivers.has(provider.driver)
++                  )
++                    continue;
++                  pushCandidate(
++                    provider,
++                    provider.models.find(
++                      (m) => fastPattern.test(m.slug) && m.supportsTextGeneration !== false,
++                    ) ??
++                      provider.models.find(
++                        (m) => m.isDefault && m.supportsTextGeneration !== false,
++                      ) ??
++                      provider.models.find((m) => m.supportsTextGeneration !== false),
++                  );
++                }
++                // Tier 3: Additional fast/default fallback models on local providers
++                for (const provider of eligibleProviders) {
++                  if (provider.driver === "openDesign" || nonTextGenDrivers.has(provider.driver))
++                    continue;
++                  pushCandidate(
++                    provider,
++                    provider.models.find(
++                      (m) => m.isDefault && m.supportsTextGeneration !== false,
++                    ) ?? provider.models.find((m) => m.supportsTextGeneration !== false),
++                  );
++                }
++                // Tier 4: Open Design as last resort (cleanly scoped & cancelable)
++                for (const provider of eligibleProviders) {
++                  if (provider.driver !== "openDesign") continue;
++                  const preferred =
++                    provider.models.find((m) => m.slug.startsWith("antigravity:")) ??
++                    provider.models.find((m) => m.slug.startsWith("codex:")) ??
++                    provider.models.find((m) => flashPattern.test(m.slug)) ??
++                    provider.models.find((m) => m.isDefault) ??
++                    provider.models[0];
++                  pushCandidate(provider, preferred);
++                }
++              }
++
++              if (orderedCandidates.length === 0) {
++                return yield* new TextGeneratorError({
++                  detail: `${preferredProblem ?? "No connected provider is available to enhance prompts."} Configure a provider in Settings -> Chat -> Prompt Enhancer.`,
++                });
++              }
++
++              const fs = yield* FileSystem.FileSystem;
++              const cwd = yield* fs
++                .makeTempDirectoryScoped({ prefix: "t3-enhance-" })
++                .pipe(
++                  Effect.mapError(
++                    () =>
++                      new TextGeneratorError({ detail: "Could not prepare the prompt editor." }),
++                  ),
++                );
++
++              const enhanceInstruction = buildEnhancePromptInstruction({
++                prompt: input.prompt,
++                creativity: input.creativity,
++                style: input.style,
++                customInstructions: input.customInstructions,
++                context: input.context,
++              });
++
++              const failureSummaries: Array<string> = [];
++              const candidatesToTry = allowFallback
++                ? orderedCandidates.slice(0, 6)
++                : orderedCandidates.slice(0, 1);
++
++              for (const [index, candidate] of candidatesToTry.entries()) {
++                const instance = yield* providerInstances.getInstance(
++                  candidate.provider.instanceId,
++                );
++                if (!instance) continue;
++                const timeoutDuration =
++                  candidate.isPreferred || index === 0 ? "25 seconds" : "18 seconds";
++                const attempt = yield* instance.textGeneration
++                  .generateTranscriptionPostProcessing({
++                    cwd,
++                    modelSelection: {
++                      instanceId: instance.instanceId,
++                      model: candidate.model.slug,
++                    },
++                    prompt: enhanceInstruction,
++                  })
++                  .pipe(
++                    Effect.timeout(timeoutDuration),
++                    Effect.mapError((error) =>
++                      error._tag === "TimeoutError"
++                        ? `${candidate.model.name} timed out after ${timeoutDuration}.`
++                        : `${candidate.model.name}: ${error.detail}`,
++                    ),
++                    Effect.result,
++                  );
++                if (attempt._tag === "Failure") {
++                  failureSummaries.push(attempt.failure);
++                  continue;
++                }
++                const text = attempt.success.transcription.trim();
++                if (!text || text.length > 32000) {
++                  failureSummaries.push(`${candidate.model.name} returned an empty draft.`);
++                  continue;
++                }
++                return { text: TrimmedNonEmptyString.make(text), model: candidate.model.name };
++              }
++
++              const detail =
++                failureSummaries.length > 0
++                  ? `${failureSummaries[0]}${failureSummaries.length > 1 ? ` (tried ${failureSummaries.length} models)` : ""} Change your enhancer model in Settings -> Chat.`
++                  : `${preferredProblem === null ? "" : `${preferredProblem} `}No provider could enhance the prompt. Configure one in Settings -> Chat.`;
++              return yield* new TextGeneratorError({ detail });
++            }),
++          ),
++        [WS_METHODS.serverCustomUpdate]: Effect.fn("server.customUpdate")(function* (input) {
++          const homeDir = yield* HostProcess.HomeDirectory;
++          return yield* Effect.tryPromise({
++            try: () =>
++              input.action === "check"
++                ? checkOmnitrixUpdates(homeDir)
++                : startOmnitrixUpdate(homeDir, {
++                    omnitrixOnly: input.action === "update-omnitrix",
++                  }),
++            catch: (cause) =>
++              new TextGeneratorError({
++                detail: cause instanceof Error ? cause.message : String(cause),
++              }),
++          });
++        }),
++        [WS_METHODS.serverOmnitrixConfigGet]: Effect.fn("server.omnitrixConfigGet")(function* () {
++          const homeDir = yield* HostProcess.HomeDirectory;
++          return {
++            config: readOmnitrixServerConfig(config.stateDir),
++            helper: readOmnitrixHelperStatus(homeDir),
++          };
++        }),
++        [WS_METHODS.serverOmnitrixConfigUpdate]: Effect.fn("server.omnitrixConfigUpdate")(
++          function* (input) {
++            const homeDir = yield* HostProcess.HomeDirectory;
++            return {
++              config: updateOmnitrixServerConfig(input.patch, config.stateDir),
++              helper: readOmnitrixHelperStatus(homeDir),
++            };
++          },
++        ),
++        [WS_METHODS.serverOpenDesignStudio]: Effect.fn("server.openDesignStudio")(
++          function* (input) {
++            const omnitrix = readOmnitrixServerConfig(config.stateDir);
++            if (!omnitrix.modules.openDesignStudio.enabled) {
++              return yield* new TextGeneratorError({
++                detail:
++                  "Open Design Studio is disabled in T3 Omnitrix Settings. Enable it under Settings → Omnitrix.",
++              });
++            }
++            const settings = yield* serverSettings.getSettings.pipe(
++              Effect.mapError(
++                () => new TextGeneratorError({ detail: "Could not read Open Design settings." }),
++              ),
++            );
++            const processEnv = yield* HostProcess.Environment;
++            const openDesignEntry = Object.values(settings.providerInstances).find(
++              (entry) => entry.driver === "openDesign",
++            );
++            const decodedConfig = decodeOpenDesignSettings(openDesignEntry?.config ?? {});
++            const snapshot = yield* Effect.tryPromise({
++              try: () =>
++                inspectOpenDesignStudio(decodedConfig, processEnv, {
++                  ...(input.action ? { action: input.action } : {}),
++                  ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
++                  ...(input.create ? { create: input.create } : {}),
++                  ...(input.lintTarget ? { lintTarget: input.lintTarget } : {}),
++                  ...(input.specTarget ? { specTarget: input.specTarget } : {}),
++                  ...(input.memoryUpdate ? { memoryUpdate: input.memoryUpdate } : {}),
++                  ...(input.exportTarget ? { exportTarget: input.exportTarget } : {}),
++                  ...(input.handoffTarget ? { handoffTarget: input.handoffTarget } : {}),
++                }),
++              catch: (cause) =>
++                new TextGeneratorError({
++                  detail: cause instanceof Error ? cause.message : String(cause),
++                }),
++            });
++            if (
++              openDesignEntry &&
++              (snapshot.createdDesignSystemId ||
++                (input.action === "reconnect" && snapshot.connected))
++            ) {
++              yield* providerRegistry.refresh(openDesignEntry.driver).pipe(Effect.ignore);
++            }
++            return snapshot;
++          },
++        ),
+         [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
+         [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
+         [WS_METHODS.serverReportClientActivity]: (input, metadata) =>
+@@ -3012,6 +3387,17 @@ export const layerWsRpc = (
+                 }),
+             ),
+           ),
++        [WS_METHODS.projectsListArtifacts]: (input) =>
++          workspaceEntries.listArtifacts(input).pipe(
++            Effect.mapError(
++              (cause) =>
++                new ProjectListEntriesError({
++                  ...input,
++                  ...projectEntriesFailureContext(cause),
++                  cause,
++                }),
++            ),
++          ),
+         [WS_METHODS.projectsReadFile]: (input) =>
+           workspaceFileSystem.readFile(input).pipe(
+             Effect.mapError(
+@@ -3067,6 +3453,17 @@ export const layerWsRpc = (
+         [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,
+         [WS_METHODS.agentSessionsImport]: (input) =>
+           agentSessionImporter.importRecentAgentThreads(input),
++        [WS_METHODS.providerImportScan]: (input) => providerImportService.scan(input),
++        [WS_METHODS.providerImportListProjectChats]: (input) =>
++          providerImportService.listProjectChats(input),
++        [WS_METHODS.providerImportStart]: (input) => providerImportService.start(input),
++        [WS_METHODS.providerImportCancel]: (input) =>
++          providerImportService.cancel(input).pipe(Effect.map((applied) => ({ applied }))),
++        [WS_METHODS.providerImportUndo]: (input) =>
++          providerImportService.undo(input, {
++            allowSettingsWrite: currentSession.scopes.includes(AuthSettingsWriteScope),
++          }),
++        [WS_METHODS.subscribeProviderImports]: () => providerImportService.stream,
+         [WS_METHODS.assetsCreateUrl]:
+           /* Request instrumentation already owns the span; keep this helper in that context. */
+           Effect.fnUntraced(function* (input) {
+@@ -3611,6 +4008,7 @@ export const layer = Layer.unwrap(
+     const serverBrowser = yield* ServerBrowser.ServerBrowser;
+     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
+     const npmRelease = yield* NpmRelease.NpmRelease;
++    const providerImport = yield* ProviderImportService.ProviderImportService;
+     const pullRequests = yield* PullRequestService.PullRequestService;
+     const issues = yield* IssueService.IssueService;
+     const threadIssues = yield* ThreadIssueService.ThreadIssueService;
+@@ -3701,6 +4099,9 @@ export const layer = Layer.unwrap(
+               Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
+               Layer.provide(ProviderMaintenanceRunner.layer),
+               Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
++              Layer.provide(
++                Layer.succeed(ProviderImportService.ProviderImportService, providerImport),
++              ),
+               Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
+               // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
+               Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
+@@ -3771,4 +4172,12 @@ export const layer = Layer.unwrap(
+       ),
+     );
+   }),
+-).pipe(Layer.provide(NpmRelease.layer));
++).pipe(
++  Layer.provide(NpmRelease.layer),
++  Layer.provide(
++    ProviderImportService.layer.pipe(
++      Layer.provide(AcpRegistrySessions.layer),
++      Layer.provide(ProviderSessionRuntime.layer),
++    ),
++  ),
++);

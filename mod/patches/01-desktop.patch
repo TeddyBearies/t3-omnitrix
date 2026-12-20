@@ -1,0 +1,458 @@
+diff --git a/apps/desktop/src/app/DesktopApp.ts b/apps/desktop/src/app/DesktopApp.ts
+index 0ccce648bba61e7eda1dfd3ac09c1f1dc73aa088..4faca56956563b4766a9def75363f996cc57be88 100644
+--- a/apps/desktop/src/app/DesktopApp.ts
++++ b/apps/desktop/src/app/DesktopApp.ts
+@@ -41,6 +41,7 @@ import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
+ import * as DesktopSnapShot from "../snapShot/DesktopSnapShot.ts";
+ import * as DesktopWslBackend from "../wsl/DesktopWslBackend.ts";
+ import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
++import { startOmnitrixOverlayManager } from "../omnitrix/OmnitrixOverlayManager.ts";
+ import * as HostProcess from "@t3tools/shared/HostProcess";
+ import { msg } from "gt-i18n";
+ import { m } from "../i18n/messages.ts";
+@@ -415,6 +416,15 @@ const startup = Effect.gen(function* () {
+   yield* bootstrap(backendStarted).pipe(
+     Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),
+   );
++  const localAuth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth;
++  const runOmnitrixPromise = Effect.runPromiseWith(yield* Effect.context<never>());
++  const omnitrixOverlays = startOmnitrixOverlayManager({
++    preloadDir: environment.dirname,
++    stateDir: environment.stateDir,
++    desktopAppUrl: ElectronProtocol.getDesktopUrl(environment.isDevelopment),
++    getLocalBearerToken: () => runOmnitrixPromise(localAuth.getBearerToken),
++  });
++  yield* Effect.addFinalizer(() => Effect.sync(() => omnitrixOverlays.dispose()));
+ }).pipe(Effect.withSpan("desktop.startup"));
+ 
+ const scopedProgram = Effect.scoped(
+diff --git a/apps/desktop/src/app/DesktopAppIdentity.ts b/apps/desktop/src/app/DesktopAppIdentity.ts
+index 5fd6983c666822ed5effd50ab8c9e75a3bfde165..1767e039fb13cc68bb560a56bd81962308e844c2 100644
+--- a/apps/desktop/src/app/DesktopAppIdentity.ts
++++ b/apps/desktop/src/app/DesktopAppIdentity.ts
+@@ -93,7 +93,9 @@ export const make = Effect.gen(function* () {
+     const commitHash = yield* resolveAboutCommitHash;
+     // Electron strips spaces but keeps parentheses in its User-Agent token, breaking Turnstile in preview sessions.
+     yield* electronApp.setName(
+-      `${environment.branding.baseName} ${environment.branding.stageLabel}`,
++      environment.isOmnitrix
++        ? environment.branding.baseName
++        : `${environment.branding.baseName} ${environment.branding.stageLabel}`,
+     );
+     yield* electronApp.setAboutPanelOptions({
+       applicationName: environment.displayName,
+diff --git a/apps/desktop/src/app/DesktopClerk.ts b/apps/desktop/src/app/DesktopClerk.ts
+index 207aa17739e59ce1e69945dee5a9a2769d7f01df..dbcaa770ed7b31bd111ce749756a2c25d536e330 100644
+--- a/apps/desktop/src/app/DesktopClerk.ts
++++ b/apps/desktop/src/app/DesktopClerk.ts
+@@ -21,6 +21,7 @@ import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
+ import * as ElectronWindow from "../electron/ElectronWindow.ts";
+ import * as DesktopUserData from "./DesktopUserData.ts";
+ import * as DesktopEnvironment from "./DesktopEnvironment.ts";
++import { migrateOfficialDataToOmnitrixIfNeeded } from "./OmnitrixIdentity.ts";
+ import { openClerkTokenStorage } from "./ClerkTokenStore.ts";
+ import * as DesktopWebLinks from "./DesktopWebLinks.ts";
+ 
+@@ -116,6 +117,37 @@ export const make = Effect.gen(function* () {
+     yield* electronApp.quit;
+     return yield* Effect.interrupt;
+   }
++  // One-time copy of official T3 Code state into Omnitrix's isolated data dir, after acquiring the
++  // single-instance lock so two launches never race and before Clerk/settings/backend touch stateDir.
++  if (environment.isOmnitrix) {
++    yield* Effect.try({
++      try: () =>
++        migrateOfficialDataToOmnitrixIfNeeded({
++          officialStateDir: environment.officialStateDir,
++          omnitrixStateDir: environment.stateDir,
++          platform: environment.platform,
++        }),
++      catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
++    }).pipe(
++      Effect.flatMap((result) =>
++        result.migrated
++          ? Effect.logInfo("Migrated official T3 Code state into Omnitrix data directory", {
++              source: environment.officialStateDir,
++              destination: environment.stateDir,
++              copiedCount: result.copiedEntries.length,
++              errors: result.errors,
++            })
++          : Effect.void,
++      ),
++      Effect.catch((message) =>
++        Effect.logWarning("Could not migrate official T3 Code state into Omnitrix data directory", {
++          source: environment.officialStateDir,
++          destination: environment.stateDir,
++          cause: message,
++        }),
++      ),
++    );
++  }
+   // Chromium opens these caches at the first event-loop turn, before ready.
+   yield* DesktopUserData.clearStaleGpuCaches({
+     userDataPath,
+diff --git a/apps/desktop/src/app/DesktopConfig.ts b/apps/desktop/src/app/DesktopConfig.ts
+index ef2909045bb4f68019e1572d38f78ffc6e7de8e5..0d4456cf8e3df135412b0919a4091c0a07d24b1e 100644
+--- a/apps/desktop/src/app/DesktopConfig.ts
++++ b/apps/desktop/src/app/DesktopConfig.ts
+@@ -38,6 +38,7 @@ export const DesktopConfig = Config.all({
+   xdgConfigHome: trimmedString("XDG_CONFIG_HOME"),
+   xdgDataHome: trimmedString("XDG_DATA_HOME"),
+   t3Home: trimmedString("T3CODE_HOME"),
++  omnitrixIdentity: trimmedString("T3_OMNITRIX_IDENTITY"),
+   devServerUrl: Config.URL("VITE_DEV_SERVER_URL").pipe(Config.option),
+   appUserModelIdOverride: trimmedString("T3CODE_DESKTOP_APP_USER_MODEL_ID"),
+   devRemoteT3ServerEntryPath: trimmedString("T3CODE_DEV_REMOTE_T3_SERVER_ENTRY_PATH"),
+diff --git a/apps/desktop/src/app/DesktopEnvironment.test.ts b/apps/desktop/src/app/DesktopEnvironment.test.ts
+index 200745f11136e7db85dcd20da18062369b80a356..b19e9778ef792d88e865b939cc32fb09fce677f1 100644
+--- a/apps/desktop/src/app/DesktopEnvironment.test.ts
++++ b/apps/desktop/src/app/DesktopEnvironment.test.ts
+@@ -72,4 +72,31 @@ describe("DesktopEnvironment", () => {
+       assert.equal(production.stateDir, "/Users/alice/.t3/userdata");
+     }),
+   );
++
++  it.effect("isolates T3 Omnitrix identity and data paths while honouring explicit T3CODE_HOME", () =>
++    Effect.gen(function* () {
++      const omnitrix = yield* makeEnvironment({
++        isPackaged: true,
++        appPath: "/Users/alice/Applications/T3 Omnitrix.app/Contents/Resources/app.asar",
++        resourcesPath: "/Users/alice/Applications/T3 Omnitrix.app/Contents/Resources",
++      });
++      assert.isTrue(omnitrix.isOmnitrix);
++      assert.equal(omnitrix.displayName, "T3 Omnitrix");
++      assert.equal(omnitrix.appUserModelId, "com.t3tools.omnitrix");
++      assert.equal(omnitrix.baseDir, "/Users/alice/.t3/omnitrix");
++      assert.equal(omnitrix.stateDir, "/Users/alice/.t3/omnitrix/userdata");
++      assert.equal(omnitrix.officialStateDir, "/Users/alice/.t3/userdata");
++
++      const customHome = yield* makeEnvironment(
++        {
++          isPackaged: true,
++          appPath: "/Users/alice/Applications/T3 Omnitrix.app/Contents/Resources/app.asar",
++          resourcesPath: "/Users/alice/Applications/T3 Omnitrix.app/Contents/Resources",
++        },
++        { T3CODE_HOME: "/custom/t3" },
++      );
++      assert.equal(customHome.baseDir, "/custom/t3");
++      assert.equal(customHome.stateDir, "/custom/t3/userdata");
++    }),
++  );
+ });
+diff --git a/apps/desktop/src/app/DesktopEnvironment.ts b/apps/desktop/src/app/DesktopEnvironment.ts
+index d5fed4b228b6f63c3637f34d8aec5d267626196b..ff4b20e099e2727fcd2b5189f0fe6abe30f4bb5c 100644
+--- a/apps/desktop/src/app/DesktopEnvironment.ts
++++ b/apps/desktop/src/app/DesktopEnvironment.ts
+@@ -15,8 +15,15 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
+ import * as DesktopConfig from "./DesktopConfig.ts";
+ import { resolveLinuxDesktopEntryName } from "./DesktopEarlyElectronStartup.ts";
+ import { resolveDesktopBaseDir, resolveDesktopStateDir } from "./DesktopStatePaths.ts";
++import { detectOmnitrixIdentity } from "./OmnitrixIdentity.ts";
+ import { isNightlyDesktopVersion } from "../updates/updateChannels.ts";
+ import type { OtlpProtocol } from "@t3tools/shared/observability";
++import {
++  OMNITRIX_BUNDLE_ID,
++  OMNITRIX_DEV_BUNDLE_ID,
++  OMNITRIX_DISPLAY_NAME,
++  omnitrixPaths,
++} from "@t3tools/shared/omnitrixPaths";
+ 
+ export interface MakeDesktopEnvironmentInput {
+   readonly dirname: string;
+@@ -39,6 +46,7 @@ export class DesktopEnvironment extends Context.Service<
+     readonly processArch: string;
+     readonly isPackaged: boolean;
+     readonly isDevelopment: boolean;
++    readonly isOmnitrix: boolean;
+     readonly appVersion: string;
+     readonly appPath: string;
+     readonly resourcesPath: string;
+@@ -46,6 +54,7 @@ export class DesktopEnvironment extends Context.Service<
+     readonly appDataDirectory: string;
+     readonly baseDir: string;
+     readonly stateDir: string;
++    readonly officialStateDir: string;
+     readonly desktopSettingsPath: string;
+     readonly clientSettingsPath: string;
+     readonly savedEnvironmentRegistryPath: string;
+@@ -101,8 +110,18 @@ function resolveDesktopAppStageLabel(input: {
+ export function resolveDesktopAppBranding(input: {
+   readonly isDevelopment: boolean;
+   readonly appVersion: string;
++  readonly isOmnitrix?: boolean | undefined;
+ }): DesktopAppBranding {
+   const stageLabel = resolveDesktopAppStageLabel(input);
++  if (input.isOmnitrix) {
++    return {
++      baseName: OMNITRIX_DISPLAY_NAME,
++      stageLabel,
++      displayName: input.isDevelopment
++        ? `${OMNITRIX_DISPLAY_NAME} (${stageLabel})`
++        : OMNITRIX_DISPLAY_NAME,
++    };
++  }
+   return {
+     baseName: APP_BASE_NAME,
+     stageLabel,
+@@ -148,6 +167,12 @@ const make = Effect.fn("desktop.environment.make")(function* (
+   const homeDirectory = input.homeDirectory;
+   const devServerUrl = config.devServerUrl;
+   const isDevelopment = Option.isSome(devServerUrl);
++  const isOmnitrix = detectOmnitrixIdentity({
++    appPath: input.appPath,
++    resourcesPath: input.resourcesPath,
++    isPackaged: input.isPackaged,
++    env: { T3_OMNITRIX_IDENTITY: Option.getOrUndefined(config.omnitrixIdentity) },
++  });
+   const appDataDirectory =
+     input.platform === "win32"
+       ? Option.getOrElse(config.appDataDirectory, () =>
+@@ -160,7 +185,15 @@ const make = Effect.fn("desktop.environment.make")(function* (
+     homeDirectory,
+     joinPath: path.join,
+     t3Home: config.t3Home,
++    isOmnitrix,
+   });
++  const officialStateDir = omnitrixPaths({
++    homeDir: homeDirectory,
++    t3Home: Option.getOrUndefined(config.t3Home),
++    isDevelopment,
++    isolatedIdentity: isOmnitrix,
++    joinPath: path.join,
++  }).officialStateDir;
+   const rootDir = path.resolve(input.dirname, "../../..");
+   const appRoot = input.isPackaged ? input.appPath : rootDir;
+   const serverRoot =
+@@ -170,6 +203,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
+   const branding = resolveDesktopAppBranding({
+     isDevelopment,
+     appVersion: input.appVersion,
++    isOmnitrix,
+   });
+   const displayName = branding.displayName;
+   const stateDir = resolveDesktopStateDir({
+@@ -191,6 +225,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
+     processArch: input.processArch,
+     isPackaged: input.isPackaged,
+     isDevelopment,
++    isOmnitrix,
+     appVersion: input.appVersion,
+     appPath: input.appPath,
+     resourcesPath,
+@@ -198,6 +233,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
+     appDataDirectory,
+     baseDir,
+     stateDir,
++    officialStateDir,
+     desktopSettingsPath: path.join(stateDir, "desktop-settings.json"),
+     clientSettingsPath: path.join(stateDir, "client-settings.json"),
+     savedEnvironmentRegistryPath: path.join(stateDir, "saved-environments.json"),
+@@ -228,7 +264,13 @@ const make = Effect.fn("desktop.environment.make")(function* (
+     branding,
+     displayName,
+     appUserModelId: Option.getOrElse(config.appUserModelIdOverride, () =>
+-      isDevelopment ? "com.t3tools.t3code.dev" : "com.t3tools.t3code",
++      isOmnitrix
++        ? isDevelopment
++          ? OMNITRIX_DEV_BUNDLE_ID
++          : OMNITRIX_BUNDLE_ID
++        : isDevelopment
++          ? "com.t3tools.t3code.dev"
++          : "com.t3tools.t3code",
+     ),
+     linuxDesktopEntryName: resolveLinuxDesktopEntryName(isDevelopment),
+     linuxApplicationsDir,
+diff --git a/apps/desktop/src/app/DesktopLegacyLocalStorage.ts b/apps/desktop/src/app/DesktopLegacyLocalStorage.ts
+index 90043d9398a2c6df91fd23d4ecc10f81c0ce1bee..43a39b6ba838076d9a8a6b2cff742e6ba6df4f85 100644
+--- a/apps/desktop/src/app/DesktopLegacyLocalStorage.ts
++++ b/apps/desktop/src/app/DesktopLegacyLocalStorage.ts
+@@ -49,8 +49,11 @@ const make = Effect.gen(function* () {
+   );
+ 
+   const findV1LocalStorage = Effect.gen(function* () {
++    const profileNames = environment.isOmnitrix
++      ? ["t3code-v2", ...V1_PROFILE_NAMES]
++      : V1_PROFILE_NAMES;
+     let newest: { readonly directory: string; readonly mtime: number } | null = null;
+-    for (const name of V1_PROFILE_NAMES) {
++    for (const name of profileNames) {
+       const directory = path.join(environment.appDataDirectory, name, "Local Storage", "leveldb");
+       const mtime = yield* newestFileMtime(directory);
+       if (Option.isNone(mtime)) continue;
+diff --git a/apps/desktop/src/app/DesktopStatePaths.ts b/apps/desktop/src/app/DesktopStatePaths.ts
+index 006dd97092d42b04b2d3481817e483179b156555..96f1b427274f1d96d80640abb4079edc9306c69f 100644
+--- a/apps/desktop/src/app/DesktopStatePaths.ts
++++ b/apps/desktop/src/app/DesktopStatePaths.ts
+@@ -1,23 +1,20 @@
++import { omnitrixPaths } from "@t3tools/shared/omnitrixPaths";
+ import * as Option from "effect/Option";
+ 
+ export type JoinPath = (first: string, ...segments: string[]) => string;
+ 
+-function normalizeConfiguredBaseDir(t3Home: Option.Option<string>): Option.Option<string> {
+-  if (Option.isNone(t3Home)) {
+-    return Option.none();
+-  }
+-  const trimmed = t3Home.value.trim();
+-  return trimmed.length > 0 ? Option.some(trimmed) : Option.none();
+-}
+-
+ export function resolveDesktopBaseDir(input: {
+   readonly homeDirectory: string;
+   readonly joinPath: JoinPath;
+   readonly t3Home: Option.Option<string>;
++  readonly isOmnitrix?: boolean | undefined;
+ }): string {
+-  return Option.getOrElse(normalizeConfiguredBaseDir(input.t3Home), () =>
+-    input.joinPath(input.homeDirectory, ".t3"),
+-  );
++  return omnitrixPaths({
++    homeDir: input.homeDirectory,
++    t3Home: Option.getOrUndefined(input.t3Home),
++    isolatedIdentity: input.isOmnitrix === true,
++    joinPath: input.joinPath,
++  }).baseDir;
+ }
+ 
+ export function resolveDesktopStateDir(input: {
+@@ -26,7 +23,7 @@ export function resolveDesktopStateDir(input: {
+   readonly joinPath: JoinPath;
+   readonly t3Home: Option.Option<string>;
+ }): string {
+-  const useDevSubdir =
+-    input.isDevelopment && Option.isNone(normalizeConfiguredBaseDir(input.t3Home));
++  const explicitHome = Option.getOrUndefined(input.t3Home)?.trim();
++  const useDevSubdir = input.isDevelopment && !(explicitHome && explicitHome.length > 0);
+   return input.joinPath(input.baseDir, useDevSubdir ? "dev" : "userdata");
+ }
+diff --git a/apps/desktop/src/app/DesktopUserData.ts b/apps/desktop/src/app/DesktopUserData.ts
+index 0124aa72e0ad5e6bd05ea4a5b8bdfda861d9fffb..773bac2f8dcb3eabc5d1b528423cb60b2a3a0314 100644
+--- a/apps/desktop/src/app/DesktopUserData.ts
++++ b/apps/desktop/src/app/DesktopUserData.ts
+@@ -1,3 +1,7 @@
++import {
++  OMNITRIX_DEV_USER_DATA_DIR_NAME,
++  OMNITRIX_USER_DATA_DIR_NAME,
++} from "@t3tools/shared/omnitrixPaths";
+ import * as Effect from "effect/Effect";
+ import * as FileSystem from "effect/FileSystem";
+ import * as Path from "effect/Path";
+@@ -36,12 +40,17 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
+     readonly appDataDirectory: string;
+     readonly isDevelopment: boolean;
+     readonly platform: NodeJS.Platform;
++    readonly isOmnitrix?: boolean | undefined;
+   }) {
+     const fs = yield* FileSystem.FileSystem;
+     const path = yield* Path.Path;
+-    const names = input.isDevelopment
+-      ? { current: "t3code-dev", legacy: "T3 Code (Dev)" }
+-      : { current: "t3code-v2", legacy: "T3 Code (Alpha)" };
++    const names = input.isOmnitrix
++      ? input.isDevelopment
++        ? { current: OMNITRIX_DEV_USER_DATA_DIR_NAME, legacy: "t3code-dev" }
++        : { current: OMNITRIX_USER_DATA_DIR_NAME, legacy: "t3code-v2" }
++      : input.isDevelopment
++        ? { current: "t3code-dev", legacy: "T3 Code (Dev)" }
++        : { current: "t3code-v2", legacy: "T3 Code (Alpha)" };
+     const destinationPath = path.join(input.appDataDirectory, names.current);
+     const legacyPath = path.join(input.appDataDirectory, names.legacy);
+     const inspect = (resourcePath: string) =>
+@@ -53,7 +62,7 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
+           ),
+         );
+     if (input.isDevelopment) {
+-      return (yield* inspect(legacyPath)) ? legacyPath : destinationPath;
++      return !input.isOmnitrix && (yield* inspect(legacyPath)) ? legacyPath : destinationPath;
+     }
+     // Chromium databases require their own profile for each running version.
+     if (input.platform !== "win32") return destinationPath;
+diff --git a/apps/desktop/src/ipc/channels.ts b/apps/desktop/src/ipc/channels.ts
+index 4a99d52b0e79dc62da23705379b5cd90c22511c5..c62cdf8cb630ce1c7d6362a1020c876d568fc6f7 100644
+--- a/apps/desktop/src/ipc/channels.ts
++++ b/apps/desktop/src/ipc/channels.ts
+@@ -151,3 +151,16 @@ export const COMPLETE_LEGACY_LOCAL_STORAGE_CHANNEL = "desktop:complete-legacy-lo
+ export const RESTART_AUDIO_SERVICE_CHANNEL = "desktop:restart-audio-service";
+ 
+ export const START_FILE_DRAG_CHANNEL = "desktop:start-file-drag";
++
++export const OMNITRIX_SYNC_CONFIG_CHANNEL = "desktop:omnitrix-sync-config";
++export const OMNITRIX_SYNC_STATE_CHANNEL = "desktop:omnitrix-sync-state";
++export const OMNITRIX_TOGGLE_QUICK_CHAT_CHANNEL = "desktop:omnitrix-toggle-quick-chat";
++export const OMNITRIX_PREVIEW_NOTCH_PEEK_CHANNEL = "desktop:omnitrix-preview-notch-peek";
++export const OMNITRIX_TOGGLE_NOTCH_DRAWER_CHANNEL = "desktop:omnitrix-toggle-notch-drawer";
++export const OMNITRIX_SET_DIAL_PINNED_CHANNEL = "desktop:omnitrix-set-dial-pinned";
++export const OMNITRIX_SUMMON_DIAL_CHANNEL = "desktop:omnitrix-summon-dial";
++export const OMNITRIX_RESET_DIAL_POSITION_CHANNEL = "desktop:omnitrix-reset-dial-position";
++export const OMNITRIX_LINK_JETRAY_CHANNEL = "desktop:omnitrix-link-jetray";
++export const OMNITRIX_UNLINK_JETRAY_CHANNEL = "desktop:omnitrix-unlink-jetray";
++export const OMNITRIX_GET_STATUS_CHANNEL = "desktop:omnitrix-get-status";
++export const OMNITRIX_ACTION_CHANNEL = "desktop:omnitrix-action";
+diff --git a/apps/desktop/src/preload.ts b/apps/desktop/src/preload.ts
+index 280c5ad6c6716e082df03dcae7787ee17ef7d158..47ee657d82374e145abe10e8b6a178393c22bf20 100644
+--- a/apps/desktop/src/preload.ts
++++ b/apps/desktop/src/preload.ts
+@@ -1,5 +1,6 @@
+ import type {
+   DesktopBridge,
++  DesktopOmnitrixAction,
+   DesktopPreviewAnnotationVoiceEvent,
+   DesktopPreviewFindResultEvent,
+   DesktopPreviewOpenLinkEvent,
+@@ -562,4 +563,37 @@ contextBridge.exposeInMainWorld("desktopBridge", {
+         ipcRenderer.removeListener(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, wrappedListener);
+     },
+   },
++  omnitrix: {
++    syncConfig: (config) => ipcRenderer.invoke(IpcChannels.OMNITRIX_SYNC_CONFIG_CHANNEL, config),
++    syncState: (state) => ipcRenderer.invoke(IpcChannels.OMNITRIX_SYNC_STATE_CHANNEL, state),
++    toggleQuickChat: (open, meta) =>
++      ipcRenderer.invoke(IpcChannels.OMNITRIX_TOGGLE_QUICK_CHAT_CHANNEL, open, meta),
++    previewNotchPeek: () => ipcRenderer.invoke(IpcChannels.OMNITRIX_PREVIEW_NOTCH_PEEK_CHANNEL),
++    toggleNotchDrawer: () => ipcRenderer.invoke(IpcChannels.OMNITRIX_TOGGLE_NOTCH_DRAWER_CHANNEL),
++    setDialPinned: (pinned) =>
++      ipcRenderer.invoke(IpcChannels.OMNITRIX_SET_DIAL_PINNED_CHANNEL, pinned),
++    summonDial: (atCursor) =>
++      ipcRenderer.invoke(IpcChannels.OMNITRIX_SUMMON_DIAL_CHANNEL, atCursor),
++    resetDialPosition: () => ipcRenderer.invoke(IpcChannels.OMNITRIX_RESET_DIAL_POSITION_CHANNEL),
++    linkJetray: () => ipcRenderer.invoke(IpcChannels.OMNITRIX_LINK_JETRAY_CHANNEL),
++    unlinkJetray: () => ipcRenderer.invoke(IpcChannels.OMNITRIX_UNLINK_JETRAY_CHANNEL),
++    testJetrayLink: () => ipcRenderer.invoke("omnitrix:test-jetray-link"),
++    chooseOpenDesignApp: () => ipcRenderer.invoke("omnitrix:choose-open-design-app"),
++    getStatus: () => ipcRenderer.invoke(IpcChannels.OMNITRIX_GET_STATUS_CHANNEL),
++    captureClips: (items) => ipcRenderer.invoke("omnitrix:clips", "capture", items),
++    readClips: (ids) => ipcRenderer.invoke("omnitrix:clips", "read", ids),
++    listClips: () => ipcRenderer.invoke("omnitrix:clips", "list"),
++    updateClip: (action, id) => ipcRenderer.invoke("omnitrix:clips", action, id),
++    attachClips: (action) => ipcRenderer.invoke("omnitrix:clips", "attach", action),
++    completeClipAttachment: (requestId, ok) =>
++      ipcRenderer.send("omnitrix:clip-attached", requestId, ok),
++    onAction: (listener) => {
++      const wrappedListener = (_event: Electron.IpcRendererEvent, action: unknown) => {
++        if (typeof action !== "object" || action === null || !("type" in action)) return;
++        listener(action as DesktopOmnitrixAction);
++      };
++      ipcRenderer.on(IpcChannels.OMNITRIX_ACTION_CHANNEL, wrappedListener);
++      return () => ipcRenderer.removeListener(IpcChannels.OMNITRIX_ACTION_CHANNEL, wrappedListener);
++    },
++  },
+ } satisfies DesktopBridge);
+diff --git a/apps/desktop/vite.config.ts b/apps/desktop/vite.config.ts
+index f4e04317e49246522b63a38979c7184a66b3fda0..7ad1ffad3c4f5e250996f66a22fa96f94433c04f 100644
+--- a/apps/desktop/vite.config.ts
++++ b/apps/desktop/vite.config.ts
+@@ -159,6 +159,14 @@ export default defineConfig({
+       outExtensions: () => ({ js: ".cjs" }),
+       entry: ["src/mac-permission-preload.ts"],
+     },
++    {
++      format: "cjs",
++      outDir: "dist-electron",
++      dts: false,
++      sourcemap: true,
++      outExtensions: () => ({ js: ".cjs" }),
++      entry: ["src/omnitrix-overlay-preload.ts"],
++    },
+   ],
+   test: {
+     // The Windows lane runs workspace suites concurrently; filesystem-heavy
