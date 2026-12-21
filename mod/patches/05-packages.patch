@@ -899,7 +899,7 @@ index 573607abc7e97450425bae03401b3030516b33c1..7b4d49abee2278e0464bd25eea7f0912
    updatedAt: Schema.DateTimeUtc,
    archivedAt: Schema.NullOr(Schema.DateTimeUtc),
 diff --git a/packages/contracts/src/project.ts b/packages/contracts/src/project.ts
-index 80848ba81f55784bce94210b40d475ce60b80f21..90b33684c315ced1275a1ba9e883f66c7dbd0f72 100644
+index 80848ba81f55784bce94210b40d475ce60b80f21..13372e5efb22afc8f802216c8c5b628cd2205a4d 100644
 --- a/packages/contracts/src/project.ts
 +++ b/packages/contracts/src/project.ts
 @@ -517,9 +517,32 @@ export const ProjectWriteFileInput = Schema.Struct({
@@ -935,6 +935,15 @@ index 80848ba81f55784bce94210b40d475ce60b80f21..90b33684c315ced1275a1ba9e883f66c
  export const ProjectWriteFileResult = Schema.Struct({
    relativePath: Schema.NonEmptyString,
  });
+@@ -545,6 +568,8 @@ export type ProjectCreateNewResult = typeof ProjectCreateNewResult.Type;
+ 
+ export const ProjectCreateFromThreadInput = Schema.Struct({
+   threadId: ThreadId,
++  /** The project's name. Defaults to the thread's title. */
++  title: Schema.optionalKey(TrimmedNonEmptyString),
+ });
+ export type ProjectCreateFromThreadInput = typeof ProjectCreateFromThreadInput.Type;
+ 
 diff --git a/packages/contracts/src/providerUsageLimits.ts b/packages/contracts/src/providerUsageLimits.ts
 index 446d4f1f318496b5ec0747b1eac33875d557122e..df9669bdcca448de48f451d25620ccadc5af6822 100644
 --- a/packages/contracts/src/providerUsageLimits.ts
