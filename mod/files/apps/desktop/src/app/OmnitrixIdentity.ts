@@ -104,17 +104,19 @@ function copySqliteDatabase(
 
 export interface OmnitrixDataMigrationResult {
   readonly migrated: boolean;
-  readonly skippedReason?: "same-directory" | "no-source" | "already-migrated" | "destination-populated";
+  /** What the legacy No project folder repair did on this launch. */
+  readonly scratchLink?: LegacyScratchLinkResult;
+  readonly skippedReason?:
+    | "same-directory"
+    | "no-source"
+    | "already-migrated"
+    | "destination-populated";
   readonly copiedEntries: ReadonlyArray<string>;
   readonly errors: ReadonlyArray<string>;
 }
 
-/**
- * One-time copy of existing official T3 Code state (`~/.t3/userdata`) into Omnitrix's isolated
- * state directory (`~/.t3/omnitrix/userdata`). Never modifies the source directory, skips runtime
- * lock files and logs, and writes a marker file so subsequent launches are instant no-ops.
- */
-export function migrateOfficialDataToOmnitrixIfNeeded(input: {
+/** The one-time copy itself. Callers use `migrateOfficialDataToOmnitrixIfNeeded`, which also repairs folder links. */
+function copyOfficialDataToOmnitrixIfNeeded(input: {
   readonly officialStateDir: string;
   readonly omnitrixStateDir: string;
   readonly platform?: NodeJS.Platform | undefined;
@@ -196,4 +198,129 @@ export function migrateOfficialDataToOmnitrixIfNeeded(input: {
   );
 
   return { migrated: true, copiedEntries, errors };
+}
+
+export type LegacyScratchLinkOutcome =
+  /** Nothing to do: no copy from T3 Code, no old No project folder, or the same data folder. */
+  | "not-needed"
+  /** Created the link. */
+  | "linked"
+  /** An empty folder was in the way; replaced it with the link. */
+  | "replaced-empty-folder"
+  /** The link was already in place. */
+  | "already-linked"
+  /** The new folder already holds files, or the link points elsewhere. Nothing was changed. */
+  | "skipped"
+  /** Something went wrong. Nothing was changed that needs undoing. */
+  | "failed";
+
+export interface LegacyScratchLinkResult {
+  readonly outcome: LegacyScratchLinkOutcome;
+  readonly legacyDir: string;
+  readonly linkPath: string;
+  readonly detail?: string;
+}
+
+const SCRATCH_DIR_NAME = "scratch";
+const IGNORABLE_FOLDER_ENTRIES = new Set([".DS_Store"]);
+
+function readMigrationMarker(omnitrixStateDir: string): { readonly preexisting: boolean } | null {
+  try {
+    const raw = fs.readFileSync(
+      path.join(omnitrixStateDir, OMNITRIX_MIGRATION_MARKER_FILE),
+      "utf8",
+    );
+    const parsed = JSON.parse(raw) as { preexisting?: unknown };
+    return { preexisting: parsed.preexisting === true };
+  } catch {
+    return null;
+  }
+}
+
+function lstatOrNull(target: string): fs.Stats | null {
+  try {
+    return fs.lstatSync(target);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Links `<omnitrix base>/scratch` to T3 Code's old `scratch` folder so "No project" is recognised
+ * after the copy. Moves nothing and rewrites no saved paths; deleting the link undoes it. Runs on
+ * every launch, never throws, and leaves a populated new folder alone.
+ */
+export function ensureLegacyScratchLink(input: {
+  readonly officialStateDir: string;
+  readonly omnitrixStateDir: string;
+  readonly platform?: NodeJS.Platform | undefined;
+}): LegacyScratchLinkResult {
+  const officialBase = path.dirname(path.resolve(input.officialStateDir));
+  const omnitrixBase = path.dirname(path.resolve(input.omnitrixStateDir));
+  const legacyDir = path.join(officialBase, SCRATCH_DIR_NAME);
+  const linkPath = path.join(omnitrixBase, SCRATCH_DIR_NAME);
+  const result = (outcome: LegacyScratchLinkOutcome, detail?: string): LegacyScratchLinkResult => ({
+    outcome,
+    legacyDir,
+    linkPath,
+    ...(detail === undefined ? {} : { detail }),
+  });
+
+  try {
+    if (officialBase === omnitrixBase) return result("not-needed");
+    // Only data copied from T3 Code holds paths under the old folder.
+    const marker = readMigrationMarker(path.resolve(input.omnitrixStateDir));
+    if (marker === null || marker.preexisting) return result("not-needed");
+    const legacyStat = lstatOrNull(legacyDir);
+    if (legacyStat === null || !legacyStat.isDirectory()) return result("not-needed");
+
+    const existing = lstatOrNull(linkPath);
+    if (existing === null) {
+      fs.mkdirSync(omnitrixBase, { recursive: true });
+      fs.symlinkSync(legacyDir, linkPath, input.platform === "win32" ? "junction" : "dir");
+      return result("linked");
+    }
+    if (existing.isSymbolicLink()) {
+      const target = path.resolve(path.dirname(linkPath), fs.readlinkSync(linkPath));
+      return target === legacyDir
+        ? result("already-linked")
+        : result("skipped", `The link already points to ${target}.`);
+    }
+    if (!existing.isDirectory()) return result("skipped", "A file is in the way.");
+
+    const entries = fs.readdirSync(linkPath).filter((name) => !IGNORABLE_FOLDER_ENTRIES.has(name));
+    if (entries.length > 0) {
+      return result("skipped", "The folder already holds chats, so it was left as it is.");
+    }
+    for (const name of fs.readdirSync(linkPath))
+      fs.rmSync(path.join(linkPath, name), { force: true });
+    fs.rmdirSync(linkPath);
+    fs.symlinkSync(legacyDir, linkPath, input.platform === "win32" ? "junction" : "dir");
+    return result("replaced-empty-folder");
+  } catch (error) {
+    return result("failed", error instanceof Error ? error.message : String(error));
+  }
+}
+
+/**
+ * Copies T3 Code state into Omnitrix's own data directory the first time, and on every launch makes
+ * sure the old No project folder is still found.
+ */
+export function migrateOfficialDataToOmnitrixIfNeeded(input: {
+  readonly officialStateDir: string;
+  readonly omnitrixStateDir: string;
+  readonly platform?: NodeJS.Platform | undefined;
+}): OmnitrixDataMigrationResult {
+  const copied = copyOfficialDataToOmnitrixIfNeeded(input);
+  const scratchLink = ensureLegacyScratchLink(input);
+  if (scratchLink.outcome === "linked" || scratchLink.outcome === "replaced-empty-folder") {
+    console.info(
+      `[omnitrix] Linked ${scratchLink.linkPath} to ${scratchLink.legacyDir} so No project keeps working.`,
+    );
+  } else if (scratchLink.outcome === "skipped" || scratchLink.outcome === "failed") {
+    console.warn(
+      `[omnitrix] Could not link No project folders (${scratchLink.outcome}): ${scratchLink.detail ?? "no detail"}`,
+    );
+  }
+  return { ...copied, scratchLink };
 }

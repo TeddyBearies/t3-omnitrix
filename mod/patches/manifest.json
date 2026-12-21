@@ -222,13 +222,13 @@
   "addedFiles": [
     {
       "path": "apps/desktop/src/app/OmnitrixIdentity.test.ts",
-      "sha256": "f8db9fed1c28abff49925db750ff93e48ba59bf76989aff3893cce4dffba76da",
-      "bytes": 6435
+      "sha256": "077631bc5d35d8d7eb25fde3338dbb5dc95af1a3c70d0b4f17dc5616a56628e4",
+      "bytes": 11872
     },
     {
       "path": "apps/desktop/src/app/OmnitrixIdentity.ts",
-      "sha256": "a1ec92fe9968ee34b97aa3277b2cc409bd8d12aa0a8e0e2f69036d4af1bbff6d",
-      "bytes": 6836
+      "sha256": "6389462188b2f5bf1db5da372d2feb7f0110f42b6822f777e640823f741e1e7b",
+      "bytes": 11733
     },
     {
       "path": "apps/desktop/src/omnitrix-overlay-preload.ts",

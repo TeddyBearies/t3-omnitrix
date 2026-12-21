@@ -30,6 +30,8 @@
 
 > **Safe & non-destructive:** T3 Omnitrix creates a side-by-side **T3 Omnitrix** app from your official T3 Code install. Your official **T3 Code** app, chats, and projects are **never modified**.
 
+> **No project chats:** if you already used "No project" in T3 Code, T3 Omnitrix finds those chats through a link from `~/.t3/omnitrix/scratch` to `~/.t3/scratch`, so nothing moves. New No project chats started in T3 Omnitrix save their folders in the same place. Delete the link to undo it; your files stay where they are.
+
 ### Step 1 — Install Official T3 Code
 Make sure you already have official **T3 Code** installed on your Mac or Windows PC (and Node.js 20+).
 
