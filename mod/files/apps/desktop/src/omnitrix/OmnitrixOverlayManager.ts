@@ -64,6 +64,12 @@ const resolveJetrayLinkPath = () =>
     t3Home: process.env.T3CODE_HOME,
     joinPath: path.join,
   }).jetrayLinkPath;
+const resolveUpdatePaths = () =>
+  omnitrixPaths({
+    homeDir: os.homedir(),
+    t3Home: process.env.T3CODE_HOME,
+    joinPath: path.join,
+  });
 const NOTCH_DRAWER_HOTKEY = "Alt+Shift+Space";
 /** No global dial hotkey unless the user picks one (Alt+Shift+O typed "Ø" and collided with other apps). */
 const DEFAULT_DIAL_HOTKEY = "";
@@ -1226,6 +1232,19 @@ export function startOmnitrixOverlayManager(input: {
     });
     return result.canceled ? null : (result.filePaths[0] ?? null);
   });
+  Electron.ipcMain.removeHandler("omnitrix:open-update-log");
+  // The renderer never names a path: main resolves the updater's own log, or the folder holding it.
+  Electron.ipcMain.handle("omnitrix:open-update-log", async (event) => {
+    if (!isTrustedMainSender(event)) return false;
+    const { updateLogPath, repackerDir } = resolveUpdatePaths();
+    if (fs.existsSync(updateLogPath)) {
+      return (await Electron.shell.openPath(updateLogPath)) === "";
+    }
+    if (fs.existsSync(repackerDir)) {
+      return (await Electron.shell.openPath(repackerDir)) === "";
+    }
+    return false;
+  });
   Electron.ipcMain.handle("omnitrix:test-jetray-link", async (event) => {
     if (!isTrustedMainSender(event) || !protocolRegistered) return false;
     await Electron.shell.openExternal("t3omnitrix://hub");
@@ -1643,6 +1662,7 @@ export function startOmnitrixOverlayManager(input: {
       Electron.ipcMain.removeHandler("omnitrix:clips");
       Electron.ipcMain.removeHandler("omnitrix:test-jetray-link");
       Electron.ipcMain.removeHandler("omnitrix:choose-open-design-app");
+      Electron.ipcMain.removeHandler("omnitrix:open-update-log");
       Electron.ipcMain.removeListener("omnitrix:clip-attached", onClipAttached);
       for (const finish of clipAttachments.values()) finish(false);
       Electron.ipcMain.removeListener("omnitrix-overlay:request-state", onRequestState);

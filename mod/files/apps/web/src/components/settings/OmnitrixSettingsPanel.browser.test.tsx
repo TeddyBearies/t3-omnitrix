@@ -15,7 +15,7 @@ const state = vi.hoisted(() => ({
     raycastInstalled: false,
   } as OmnitrixFeatureContext,
   applied: [] as OmnitrixFeaturePatch[],
-  update: vi.fn(async () => ({ _tag: "Failure" })),
+  update: vi.fn(async (_action: string) => null as unknown),
 }));
 
 // A real, stateful controller over the registry, without the server or the desktop bridge.
@@ -51,17 +51,11 @@ vi.mock(import("./omnitrix/useOmnitrixSettings"), async () => {
     },
   };
 });
-vi.mock(import("../../state/use-atom-command"), async (original) => {
-  const actual = await original();
-  const { serverEnvironment } = await import("../../state/server");
-  return {
-    ...actual,
-    useAtomCommand: ((command: Parameters<typeof actual.useAtomCommand>[0]) =>
-      command === serverEnvironment.customUpdate
-        ? state.update
-        : actual.useAtomCommand(command)) as never,
-  };
-});
+// The updater talks to the server through the shared update store; answer it here instead.
+vi.mock(import("../../state/omnitrixUpdate"), async (original) => ({
+  ...(await original()),
+  runOmnitrixUpdateAction: ((action: string) => state.update(action)) as never,
+}));
 vi.mock(import("./omnitrix/OmnitrixWheelPlaylistSection"), () => ({
   OmnitrixWheelPlaylistSection: () => <div>wheel playlist</div>,
 }));
@@ -119,10 +113,7 @@ it("opens the updater directly from the About link hash", async () => {
   const confirm = page.getByRole("alertdialog", { name: "Update Omnitrix?" });
   await expect.element(confirm.getByRole("button", { name: "Update both apps" })).toBeVisible();
   await confirm.getByRole("button", { name: "Update Omnitrix only" }).click();
-  expect(state.update).toHaveBeenCalledWith({
-    environmentId: EnvironmentId.make("mac-test"),
-    input: { action: "update-omnitrix" },
-  });
+  expect(state.update).toHaveBeenCalledWith("update-omnitrix");
   await expect.element(screen.getByText("Installed build")).toBeVisible();
   await expect
     .element(screen.getByRole("time"))

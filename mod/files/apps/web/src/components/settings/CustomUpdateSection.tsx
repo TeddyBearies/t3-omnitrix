@@ -1,12 +1,25 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
-import { ExternalLinkIcon, DownloadIcon, RefreshCwIcon } from "lucide-react";
+import {
+  DownloadIcon,
+  ExternalLinkIcon,
+  FileTextIcon,
+  RefreshCwIcon,
+  RotateCcwIcon,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { useStableCallback } from "../../hooks/useStableCallback";
-
-import { serverEnvironment } from "../../state/server";
-import { useAtomCommand } from "../../state/use-atom-command";
+import {
+  readOmnitrixUpdateState,
+  runOmnitrixUpdateAction,
+  useOmnitrixUpdateState,
+} from "../../state/omnitrixUpdate";
+import {
+  officialUpdateOffer,
+  safeOmnitrixReleaseUrl,
+  type OmnitrixUpdateSnapshot,
+} from "../../state/omnitrixUpdate.logic";
+import { watchOmnitrixUpdate } from "../sidebar/omnitrixUpdateLifecycle";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -17,34 +30,22 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SettingsRow } from "./settingsLayout";
 
-interface UpdateSnapshot {
-  readonly officialInstalled: string | null;
-  readonly officialLatest: string | null;
-  readonly omnitrixInstalledTag: string | null;
-  readonly omnitrixInstalledBase: string | null;
-  readonly omnitrixLatestTag: string | null;
-  readonly omnitrixBuiltFor: string | null;
-  readonly releaseRepo: string;
-  readonly officialRunning: boolean;
-  readonly isolatedIdentity?: boolean | undefined;
-  readonly updateRunning: boolean;
-  readonly started: boolean;
-  readonly lastUpdate: {
-    readonly state: string;
-    readonly finishedAt: string | null;
-    readonly summary: string | null;
-    readonly error: string | null;
-    readonly steps: ReadonlyArray<string>;
-  } | null;
-  readonly summary: string;
+/** Opening the page re-checks GitHub unless a check already ran this recently. */
+const RECHECK_AFTER_MS = 10 * 60_000;
+
+const versionLine = (
+  installed: string | null,
+  latest: string | null,
+  missing: string,
+  unknown: string,
+) => `${installed ?? missing} → ${latest ?? unknown}`;
+
+function installedOmnitrixLabel(snapshot: OmnitrixUpdateSnapshot, gt: ReturnType<typeof useGT>) {
+  return snapshot.omnitrixInstalledTag ?? gt("local build");
 }
-
-type UpdateAction = "check" | "update" | "update-omnitrix";
-
-const versionLine = (installed: string | null, latest: string | null) =>
-  `${installed ?? "not installed"} → ${latest ?? "unknown"}`;
 
 export function CustomUpdateSection({
   environmentId,
@@ -52,47 +53,45 @@ export function CustomUpdateSection({
   readonly environmentId: EnvironmentId | null;
 }) {
   const gt = useGT();
-  const runCustomUpdate = useAtomCommand(serverEnvironment.customUpdate, {
-    reportFailure: true,
-  });
-
-  const [busyAction, setBusyAction] = useState<UpdateAction | null>(
-    environmentId === null ? null : "check",
-  );
-  const [snapshot, setSnapshot] = useState<UpdateSnapshot | null>(null);
+  const { snapshot, busy, error, watching } = useOmnitrixUpdateState();
   const [confirming, setConfirming] = useState(false);
-  const runUpdate = useStableCallback(runCustomUpdate);
+  const [confirmingRestore, setConfirmingRestore] = useState(false);
 
-  const handleAction = async (action: UpdateAction) => {
-    if (!environmentId) return;
-    setBusyAction(action);
-    const result = await runUpdate({ environmentId, input: { action } }).finally(() =>
-      setBusyAction(null),
-    );
-    if (result._tag === "Success") setSnapshot(result.value);
-  };
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- checks the remote release feed once when the updater opens
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- checks the remote release feed when the updater opens, unless a recent check already answered
   useEffect(() => {
     if (!environmentId) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    void runUpdate({ environmentId, input: { action: "check" } }, { signal })
-      .then((result) => {
-        if (!signal.aborted && result._tag === "Success") setSnapshot(result.value);
-      })
-      .finally(() => {
-        if (!signal.aborted) setBusyAction(null);
-      });
-    return () => controller.abort();
-  }, [environmentId, runUpdate]);
+    const { checkedAt, busy: inFlight } = readOmnitrixUpdateState();
+    if (inFlight !== null) return;
+    if (checkedAt === null || Date.now() - checkedAt > RECHECK_AFTER_MS) {
+      void runOmnitrixUpdateAction("check");
+    }
+  }, [environmentId]);
+
+  const handleAction = async (action: "check" | "update" | "update-omnitrix" | "rollback") => {
+    const since = Date.now();
+    const result = await runOmnitrixUpdateAction(action);
+    if (action === "check") return;
+    if (result?.started) {
+      void watchOmnitrixUpdate(since);
+      return;
+    }
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title:
+          action === "rollback" ? gt("Could not restore Omnitrix") : gt("Omnitrix did not update"),
+        description:
+          result?.summary || readOmnitrixUpdateState().error || gt("An unexpected error occurred."),
+      }),
+    );
+  };
 
   const last = snapshot?.lastUpdate ?? null;
-  const releaseRepo = snapshot?.releaseRepo;
-  const releaseUrl =
-    releaseRepo && /^[\w.-]+\/[\w.-]+$/.test(releaseRepo)
-      ? `https://github.com/${releaseRepo}/releases`
-      : "https://github.com/TeddyBearies/t3-omnitrix/releases";
+  const updateRunning = snapshot?.updateRunning === true || watching;
+  const starting = busy === "update" || busy === "update-omnitrix" || busy === "rollback";
+  const releaseUrl = safeOmnitrixReleaseUrl(null, snapshot?.releaseRepo, null);
+  const officialOffer = officialUpdateOffer(snapshot);
+  const canOpenLog = typeof window.desktopBridge?.omnitrix?.openUpdateLog === "function";
 
   return (
     <>
@@ -106,28 +105,21 @@ export function CustomUpdateSection({
             <Button
               size="sm"
               variant="outline"
-              disabled={busyAction !== null || environmentId === null}
+              disabled={busy !== null || updateRunning || environmentId === null}
               onClick={() => void handleAction("check")}
             >
-              <RefreshCwIcon
-                className={`size-3.5 ${busyAction === "check" ? "animate-spin" : ""}`}
-              />
-              {busyAction === "check" ? <T>Checking...</T> : <T>Check for updates</T>}
+              <RefreshCwIcon className={`size-3.5 ${busy === "check" ? "animate-spin" : ""}`} />
+              {busy === "check" ? <T>Checking...</T> : <T>Check for updates</T>}
             </Button>
             <Button
               size="sm"
-              disabled={
-                busyAction !== null ||
-                environmentId === null ||
-                snapshot?.started === true ||
-                snapshot?.updateRunning === true
-              }
+              disabled={busy !== null || environmentId === null || updateRunning}
               onClick={() => setConfirming(true)}
             >
               <DownloadIcon className="size-3.5" />
-              {busyAction === "update" || busyAction === "update-omnitrix" ? (
+              {starting ? (
                 <T>Starting...</T>
-              ) : snapshot?.updateRunning ? (
+              ) : updateRunning ? (
                 <T>Updating...</T>
               ) : (
                 <T>Update Omnitrix</T>
@@ -153,7 +145,12 @@ export function CustomUpdateSection({
                 <T>Official T3 Code</T>
               </div>
               <div className="font-mono">
-                {versionLine(snapshot.officialInstalled, snapshot.officialLatest)}
+                {versionLine(
+                  snapshot.officialInstalled,
+                  snapshot.officialLatest,
+                  gt("not installed"),
+                  gt("unknown"),
+                )}
               </div>
             </div>
             <div className="rounded-lg border border-border/60 bg-background/50 px-2.5 py-1.5">
@@ -163,12 +160,37 @@ export function CustomUpdateSection({
                 </T>
               </div>
               <div className="font-mono">
-                {versionLine(snapshot.omnitrixInstalledTag, snapshot.omnitrixLatestTag)}
+                {versionLine(
+                  installedOmnitrixLabel(snapshot, gt),
+                  snapshot.omnitrixLatestTag,
+                  gt("not installed"),
+                  gt("unknown"),
+                )}
                 {snapshot.omnitrixBuiltFor ? ` (T3 ${snapshot.omnitrixBuiltFor})` : ""}
               </div>
             </div>
           </div>
-          <div className="mt-2 text-muted-foreground">{snapshot.summary}</div>
+          {snapshot.summary ? (
+            <div className="mt-2 text-muted-foreground">{snapshot.summary}</div>
+          ) : null}
+          {snapshot.localBuild ? (
+            <div className="mt-2 text-muted-foreground">
+              <T>
+                This is a local build, so it isn't compared with published releases. Updating
+                installs the latest release over it.
+              </T>
+            </div>
+          ) : null}
+          {snapshot.rateLimited ? (
+            <div className="mt-2 text-muted-foreground">
+              <T>GitHub is limiting checks right now, so this is the last result it gave.</T>
+            </div>
+          ) : snapshot.stale ? (
+            <div className="mt-2 text-muted-foreground">
+              <T>Couldn't reach GitHub, so this is the last result it gave.</T>
+            </div>
+          ) : null}
+          {error ? <div className="mt-2 text-destructive">{error}</div> : null}
           {last ? (
             <div
               className={`mt-2 ${last.state === "failed" || last.state === "interrupted" ? "text-destructive" : ""}`}
@@ -186,6 +208,37 @@ export function CustomUpdateSection({
                   Last update: <Var>{last.summary ?? "done"}</Var>
                 </T>
               )}
+            </div>
+          ) : null}
+          {last || snapshot.hasBackup ? (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              {canOpenLog && last ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => void window.desktopBridge?.omnitrix?.openUpdateLog?.()}
+                >
+                  <FileTextIcon className="size-3" />
+                  <T>View update log</T>
+                </Button>
+              ) : null}
+              {snapshot.hasBackup ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={busy !== null || updateRunning}
+                  onClick={() => setConfirmingRestore(true)}
+                >
+                  <RotateCcwIcon className="size-3" />
+                  {snapshot.backupReleaseTag ? (
+                    <T>
+                      Restore <Var>{snapshot.backupReleaseTag}</Var>
+                    </T>
+                  ) : (
+                    <T>Restore previous Omnitrix</T>
+                  )}
+                </Button>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -212,10 +265,9 @@ export function CustomUpdateSection({
                 </T>
               </AlertDialogDescription>
             ) : null}
-            {!snapshot?.isolatedIdentity &&
-            snapshot?.omnitrixBuiltFor &&
-            snapshot.officialLatest &&
-            snapshot.officialLatest !== snapshot.omnitrixBuiltFor ? (
+            {officialOffer.status === "blocked" &&
+            officialOffer.reason === "held" &&
+            snapshot?.omnitrixBuiltFor ? (
               <AlertDialogDescription>
                 <T>
                   Official T3 Code stays on <Var>{snapshot.omnitrixBuiltFor}</Var> to match
@@ -244,6 +296,42 @@ export function CustomUpdateSection({
               }}
             >
               <T>Update Omnitrix only</T>
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
+
+      <AlertDialog open={confirmingRestore} onOpenChange={setConfirmingRestore}>
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {snapshot?.backupReleaseTag ? (
+                <T>
+                  Restore Omnitrix <Var>{snapshot.backupReleaseTag}</Var>?
+                </T>
+              ) : (
+                <T>Restore the previous Omnitrix?</T>
+              )}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              <T>
+                Omnitrix closes, the build the last update replaced comes back, and Omnitrix
+                reopens. Running agents will stop. The build you have now is kept, so you can switch
+                back.
+              </T>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="outline" />}>
+              <T>Cancel</T>
+            </AlertDialogClose>
+            <Button
+              onClick={() => {
+                setConfirmingRestore(false);
+                void handleAction("rollback");
+              }}
+            >
+              <T>Restore</T>
             </Button>
           </AlertDialogFooter>
         </AlertDialogPopup>
