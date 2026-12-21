@@ -5999,6 +5999,64 @@ index 8c542294f4abbbc61be807051da11fe8074711d6..0a025abc8b46005d62974653daf65f8b
    it("restores a renamed scratch project's built-in name and icon", async () => {
      setup();
      state.projects = [{ ...asScratch(state.projects[0]!), faviconPath: null, projectIcon: null }];
+diff --git a/apps/web/src/components/settings/ProjectSettingsPanel.tsx b/apps/web/src/components/settings/ProjectSettingsPanel.tsx
+index 3a2ab9ad62418ef83fd001f207b6f21f9507ce86..da67136c7b3034f99ec1f1ce1619c79e743dc257 100644
+--- a/apps/web/src/components/settings/ProjectSettingsPanel.tsx
++++ b/apps/web/src/components/settings/ProjectSettingsPanel.tsx
+@@ -52,6 +52,7 @@ import {
+   canPickExternalProjectFavicon,
+   ProjectFaviconPickerDialog,
+ } from "./ProjectFaviconPickerDialog";
++import { CheckoutFolderStatus } from "./CheckoutFolderStatus";
+ import { ProjectActionsSettings } from "./ProjectActionsSettings";
+ import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
+ import {
+@@ -439,21 +440,31 @@ function ProjectDetail({
+   // A lone checkout is removed from the Danger section, but it still needs its grouping
+   // rule here so "Keep separate" can be undone.
+   const checkoutControls = (member: SidebarProjectGroupMember) => (
+-    <div className="flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-auto">
+-      <div className="min-w-0 flex-1 @min-[32rem]/settings-row:w-72 @min-[32rem]/settings-row:flex-none">
+-        <CheckoutGroupingSelect member={member} />
++    <div className="flex w-full min-w-0 flex-col items-end gap-1.5">
++      <CheckoutFolderStatus
++        environmentId={member.environmentId}
++        projectId={member.id}
++        workspaceRoot={member.workspaceRoot}
++        canPick={
++          member.environmentId === primaryEnvironmentId && editableIds.has(member.environmentId)
++        }
++      />
++      <div className="flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-auto">
++        <div className="min-w-0 flex-1 @min-[32rem]/settings-row:w-72 @min-[32rem]/settings-row:flex-none">
++          <CheckoutGroupingSelect member={member} />
++        </div>
++        {hasMultipleCheckouts ? (
++          <Button
++            size="sm"
++            variant="outline"
++            disabled={!editableIds.has(member.environmentId)}
++            onClick={() => void removeMembers([member])}
++            aria-label={gt("Remove checkout {path}", { path: member.workspaceRoot })}
++          >
++            {gt("Remove", { $context: "verb, removes a checkout" })}
++          </Button>
++        ) : null}
+       </div>
+-      {hasMultipleCheckouts ? (
+-        <Button
+-          size="sm"
+-          variant="outline"
+-          disabled={!editableIds.has(member.environmentId)}
+-          onClick={() => void removeMembers([member])}
+-          aria-label={gt("Remove checkout {path}", { path: member.workspaceRoot })}
+-        >
+-          {gt("Remove", { $context: "verb, removes a checkout" })}
+-        </Button>
+-      ) : null}
+     </div>
+   );
+   const checkoutChoices = (
 diff --git a/apps/web/src/components/settings/ProviderSettingsPanel.tsx b/apps/web/src/components/settings/ProviderSettingsPanel.tsx
 index 892c9cd219454e5716019e72ceb1a2d1fe999540..bab480ff27d6451a02810d1ec15a37294054407b 100644
 --- a/apps/web/src/components/settings/ProviderSettingsPanel.tsx
