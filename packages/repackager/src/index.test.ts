@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   compareSemver,
   computeAsarHeaderHash,
+  detectT3Installs,
   hasIsolatedOmnitrixIdentity,
   OMNITRIX_BUNDLE_ID,
   OMNITRIX_DISPLAY_NAME,
@@ -12,7 +13,10 @@ import {
   OMNITRIX_IDENTITY_MARKER_FILE,
   patchInfoPlistAsarHash,
   patchInfoPlistIdentity,
+  readOmnitrixIdentityMetadata,
+  resolveExplicitOmnitrixAppPath,
   resolveModpackBaseAppDecision,
+  writeOmnitrixIdentityMarker,
 } from "./index.js";
 
 describe("repackager", () => {
@@ -147,5 +151,86 @@ describe("repackager", () => {
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
+  });
+});
+
+describe("Omnitrix identity metadata", () => {
+  const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "omnitrix-identity-test-"));
+
+  it("records the release a build was made from and reads it back", () => {
+    const dir = tmp();
+    writeOmnitrixIdentityMarker(dir, {
+      releaseTag: "v0.3.2",
+      t3Version: "0.1.11",
+      commit: "abc123",
+      builtAt: "2026-12-18T19:00:00Z",
+    });
+    const app = path.join(dir, "T3 Omnitrix.app");
+    fs.mkdirSync(path.join(app, "Contents", "Resources"), { recursive: true });
+    fs.copyFileSync(
+      path.join(dir, OMNITRIX_IDENTITY_MARKER_FILE),
+      path.join(app, "Contents", "Resources", OMNITRIX_IDENTITY_MARKER_FILE),
+    );
+    expect(readOmnitrixIdentityMetadata(app, "darwin")).toEqual({
+      releaseTag: "v0.3.2",
+      t3Version: "0.1.11",
+      commit: "abc123",
+      builtAt: "2026-12-18T19:00:00Z",
+      recorded: true,
+    });
+    // Everything the marker always said is still there.
+    expect(JSON.parse(fs.readFileSync(path.join(dir, OMNITRIX_IDENTITY_MARKER_FILE), "utf8"))).toMatchObject({
+      app: "t3-omnitrix",
+      bundleId: OMNITRIX_BUNDLE_ID,
+      displayName: OMNITRIX_DISPLAY_NAME,
+      isolatedData: true,
+    });
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("tells a local build (no release) from a build that predates the metadata", () => {
+    const dir = tmp();
+    const read = (meta?: Parameters<typeof writeOmnitrixIdentityMarker>[1]) => {
+      const app = path.join(dir, `app-${Math.random()}`);
+      const resources = path.join(app, "resources");
+      writeOmnitrixIdentityMarker(resources, meta);
+      return readOmnitrixIdentityMetadata(app, "win32");
+    };
+    expect(read({ releaseTag: null, t3Version: "0.1.11", commit: "dev", builtAt: "2026-12-20T00:00:00Z" })).toMatchObject({
+      recorded: true,
+      releaseTag: null,
+    });
+    expect(read()).toMatchObject({ recorded: false, releaseTag: null });
+    expect(readOmnitrixIdentityMetadata(path.join(dir, "missing"), "win32")).toBeNull();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("explicit Omnitrix app path", () => {
+  const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "omnitrix-apppath-test-")));
+
+  it("accepts the running Omnitrix bundle wherever it lives, and detectT3Installs uses it", () => {
+    const dir = tmp();
+    const app = path.join(dir, "Applications", "T3 Omnitrix.app");
+    writeOmnitrixIdentityMarker(path.join(app, "Contents", "Resources"));
+    expect(resolveExplicitOmnitrixAppPath(app, "darwin")).toBe(app);
+    expect(detectT3Installs(path.join(dir, "home"), "darwin", app).omnitrixAppPath).toBe(app);
+    // Without it the default folder is still used.
+    expect(detectT3Installs(path.join(dir, "home"), "darwin").omnitrixAppPath).toBe(
+      path.join(dir, "home", "Applications", "T3 Omnitrix.app"),
+    );
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("refuses anything that is not an Omnitrix app, because an update swaps the path out", () => {
+    const dir = tmp();
+    const official = path.join(dir, "T3 Code.app");
+    fs.mkdirSync(path.join(official, "Contents", "Resources"), { recursive: true });
+    expect(() => resolveExplicitOmnitrixAppPath(official, "darwin")).toThrow(/not a T3 Omnitrix app/);
+    expect(() => resolveExplicitOmnitrixAppPath(path.join(dir, "missing", "T3 Omnitrix.app"), "darwin")).toThrow(
+      /not a T3 Omnitrix app/,
+    );
+    expect(() => resolveExplicitOmnitrixAppPath(path.join(dir, "Documents"), "darwin")).toThrow(/not an app bundle/);
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 });
