@@ -3,8 +3,8 @@
   "t3Version": "0.1.11",
   "baseCommit": "59651c1761f6c63e9b6056839067066968e6a406",
   "sourceRef": "working-tree",
-  "addedFileCount": 199,
-  "modifiedFileCount": 175,
+  "addedFileCount": 202,
+  "modifiedFileCount": 176,
   "excludedPaths": [
     "apps/web/src/components/omnitrix/.omni-shot-collapsed.png",
     "apps/web/src/components/omnitrix/.omni-shot-wheel-open.png"
@@ -74,9 +74,9 @@
     },
     {
       "file": "03-web.patch",
-      "sha256": "55560a41c46b7ed04d5ee8167de59207dcb97b3bac4aca72e07109d976db44bb",
-      "bytes": 1461393,
-      "fileCount": 74,
+      "sha256": "bd453c18b63ced9561bb72a4827d0080d807d5dc5e59bfdfc90e036fdce1f183",
+      "bytes": 1462755,
+      "fileCount": 75,
       "files": [
         "apps/web/index.html",
         "apps/web/src/bootstrap.ts",
@@ -85,6 +85,7 @@
         "apps/web/src/components/ChatMarkdown.tsx",
         "apps/web/src/components/ChatView.tsx",
         "apps/web/src/components/CommandPalette.tsx",
+        "apps/web/src/components/NoActiveThreadState.tsx",
         "apps/web/src/components/ProjectComboboxRow.tsx",
         "apps/web/src/components/Sidebar.browser.test.tsx",
         "apps/web/src/components/Sidebar.tsx",
@@ -438,6 +439,11 @@
       "bytes": 2402
     },
     {
+      "path": "apps/web/src/components/ImportHistoryHint.tsx",
+      "sha256": "352cd199fc8af488b374592a3c229bef017fb86ad9377e10066655bc55fa6b57",
+      "bytes": 2281
+    },
+    {
       "path": "apps/web/src/components/ProjectArtifactsDialog.tsx",
       "sha256": "dfa44180b473eba0f37fe33355811f0ce4acc9973de360cecb0b1543080d38d2",
       "bytes": 46813
@@ -596,6 +602,16 @@
       "path": "apps/web/src/components/import/useEnableImportSource.ts",
       "sha256": "fbcb7ad8065cb3c294e3bd6eb4640929696cdb0781074bf46f6782759af147a5",
       "bytes": 2685
+    },
+    {
+      "path": "apps/web/src/components/importHistoryHint.logic.test.ts",
+      "sha256": "5bc76aec28cd85033e16d10e6f2253e4fc94f56b57769f322df77d78ae087a3a",
+      "bytes": 1247
+    },
+    {
+      "path": "apps/web/src/components/importHistoryHint.logic.ts",
+      "sha256": "ca18eee1243192012d43e1d7cb1f16e73302615dc4d1de248f8885f1b973b88d",
+      "bytes": 724
     },
     {
       "path": "apps/web/src/components/omnitrix/OmnitrixCore.tsx",
