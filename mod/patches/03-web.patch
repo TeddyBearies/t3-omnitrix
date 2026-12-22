@@ -830,7 +830,7 @@ index b99591c92b1127071d98f8d60d1f61d0fbce4904..36c2e4dc9ad9e19379e10f583af5e00e
    it("keeps the viewport in place when showing more settled threads", async () => {
      using stack = new DisposableStack();
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..a255b54bc942b57033abe46031ad2e62d7cfc0de 100644
+index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..c17debe3813de388c7241bb39b381a3536bb216e 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
 @@ -75,8 +75,10 @@ import {
@@ -844,7 +844,7 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..a255b54bc942b57033abe46031ad2e62
    useEffect,
    useLayoutEffect,
    useReducer,
-@@ -125,13 +127,15 @@ import {
+@@ -125,15 +127,18 @@ import {
    useThreadSelectionStore,
  } from "../threadSelectionStore";
  import {
@@ -861,8 +861,11 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..a255b54bc942b57033abe46031ad2e62
 +import { ProjectIconPickerDialog } from "./settings/ProjectIconPickerDialog";
  import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
  import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
++import { SidebarImportChatsButton } from "./import/SidebarImportChatsButton";
  import { registerSettleAndAdvance } from "../settleAndAdvance";
-@@ -165,6 +169,7 @@ import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
+ import { startNewThreadFromContext } from "../lib/chatThreadActions";
+ import { useClientSettings } from "../hooks/useSettings";
+@@ -165,6 +170,7 @@ import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
  import { appAtomRegistry } from "../rpc/atomRegistry";
  import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
  import { openGuestShareDialog } from "./chat/guestShareDialogState";
@@ -870,7 +873,7 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..a255b54bc942b57033abe46031ad2e62
  import {
    buildThreadRouteParams,
    resolveActiveThreadRouteRef,
-@@ -853,9 +858,14 @@ function useSidebarLookups() {
+@@ -853,9 +859,14 @@ function useSidebarLookups() {
    };
  }
  
@@ -887,7 +890,7 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..a255b54bc942b57033abe46031ad2e62
        {props.children}
        {props.isSelected ? (
          <span className="pointer-events-none absolute -right-1 -bottom-1 grid size-3 place-items-center rounded-full bg-primary ring-2 ring-popover">
-@@ -937,7 +947,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -937,7 +948,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      unpinThread,
      confirmAndUnpinThread,
      setThreadAutoSettle,
@@ -895,7 +898,7 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..a255b54bc942b57033abe46031ad2e62
      reorderPinnedThread,
      reorderActiveThread,
      markThreadUnread,
-@@ -1244,6 +1253,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1244,6 +1254,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      setProjectGroupPinned,
      toggleProjectGroupPin,
    } = useProjectPin();
@@ -917,7 +920,7 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..a255b54bc942b57033abe46031ad2e62
    const handleProjectSettings = useStableCallback(
      (
        event: ReactMouseEvent<HTMLElement> | ReactKeyboardEvent<HTMLInputElement>,
-@@ -2657,6 +2681,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2657,6 +2682,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                  projectRef.projectId === thread.projectId,
              ),
            ) ?? null;
@@ -925,7 +928,7 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..a255b54bc942b57033abe46031ad2e62
          const clicked = await settlePromise(() =>
            api.contextMenu.show(
              buildThreadActionMenuItems({
-@@ -2683,7 +2708,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2683,7 +2709,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                canShareWithGuest: appAtomRegistry.get(
                  canShareWithGuestAtom(threadRef.environmentId),
                ),
@@ -937,7 +940,7 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..a255b54bc942b57033abe46031ad2e62
                canRename: !fromSearch,
                supports: {
                  settlement: configLoaded,
-@@ -2766,26 +2794,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2766,26 +2795,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
            case "unpin":
              attemptUnpin(threadRef);
              return;
@@ -966,7 +969,7 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..a255b54bc942b57033abe46031ad2e62
            case "auto-settle:enabled":
            case "auto-settle:disabled": {
              const result = await setThreadAutoSettle(
-@@ -3085,6 +3096,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3085,6 +3097,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                      className="w-[min(18rem,var(--available-width))] overflow-hidden"
                      finalFocus={(closeType) => closeType === "keyboard"}
                    >
@@ -990,7 +993,7 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..a255b54bc942b57033abe46031ad2e62
                      <ComboboxSearchInput
                        aria-label={gt("Search projects")}
                        placeholder={gt("Search projects...")}
-@@ -3153,7 +3181,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3153,7 +3182,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                if (project) handleProjectSettings(event, project);
                              }}
                            >
@@ -1010,7 +1013,7 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..a255b54bc942b57033abe46031ad2e62
                                {project ? (
                                  <ProjectFavicon project={project} className="size-4 shrink-0" />
                                ) : (
-@@ -3170,6 +3209,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3170,6 +3210,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                              ) : null}
                              {project ? (
                                <ProjectRowActions
@@ -1035,7 +1038,17 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..a255b54bc942b57033abe46031ad2e62
                                  pin={
                                    canPinProject(project) ? (
                                      <ProjectPinButton
-@@ -3544,6 +3601,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3347,6 +3405,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+                     <PlusIcon className="-mx-0.5 size-3" />
+                     <T>Add project</T>
+                   </button>
++                  {primaryEnvironmentId ? (
++                    <SidebarImportChatsButton environmentId={primaryEnvironmentId} />
++                  ) : null}
+                 </>
+               ) : scopedProjectGroups.length > 0 ? (
+                 <>
+@@ -3544,6 +3605,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                        ];
                        for (const item of sidebarListItems) {
                          if (item.kind === "thread") {
@@ -1043,7 +1056,7 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..a255b54bc942b57033abe46031ad2e62
                            // Folders draw active rows in their own place below.
                            if (projectFolders !== null && item.section === "active") continue;
                            items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
-@@ -3617,17 +3675,31 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3617,17 +3679,31 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                              break;
                            case "working-header":
                              items.push(
@@ -1086,7 +1099,7 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..a255b54bc942b57033abe46031ad2e62
                              );
                              break;
                            case "snoozed-header":
-@@ -3723,6 +3795,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3723,6 +3799,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
          </SidebarGroup>
        </SidebarContent>
        <SidebarChromeFooter />
@@ -5635,6 +5648,35 @@ index 5c1b4218117fc538b60ea0d9a37f08220f6212f9..d525b7efc43adf155eb0a31d06971bb8
  // Each part of the page is one band: its label on the left, its rows on the right.
  function WelcomeSection({
    title,
+diff --git a/apps/web/src/components/settings/AcpSessionManagementSection.tsx b/apps/web/src/components/settings/AcpSessionManagementSection.tsx
+index 063c57d1681f879199baa407f93d2cde175e3bf9..2fa59f50642a7656499693ac2a13e5855090076c 100644
+--- a/apps/web/src/components/settings/AcpSessionManagementSection.tsx
++++ b/apps/web/src/components/settings/AcpSessionManagementSection.tsx
+@@ -24,6 +24,7 @@ import { m } from "../../i18n/messages";
+ 
+ import { ensureLocalApi } from "../../localApi";
+ import { serverEnvironment } from "../../state/server";
++import { openCommandPalette } from "../../commandPaletteBus";
+ import { useAtomCommand } from "../../state/use-atom-command";
+ import { Button } from "../ui/button";
+ import { Input } from "../ui/input";
+@@ -434,6 +435,16 @@ function InstanceSessionManagement(
+                 {loggingOut ? gt("Logging out") : gt("Log out")}
+               </Button>
+             ) : null}
++            {canList && props.projects.length === 0 ? (
++              <Button
++                type="button"
++                size="sm"
++                variant="outline"
++                onClick={() => openCommandPalette({ open: "add-project" })}
++              >
++                {gt("Add project")}
++              </Button>
++            ) : null}
+             {canList && props.projects.length > 0 ? (
+               <>
+                 <Select
 diff --git a/apps/web/src/components/settings/AddProviderInstanceDialog.tsx b/apps/web/src/components/settings/AddProviderInstanceDialog.tsx
 index cd2edf604458a00e6efddf89f944c272df5205bb..2259e01e686cb0e86d90483f79a2bc9039fed7a1 100644
 --- a/apps/web/src/components/settings/AddProviderInstanceDialog.tsx
