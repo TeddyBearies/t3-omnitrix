@@ -28,6 +28,10 @@ export interface OmnitrixServerModules {
     readonly enabled: boolean;
     readonly autoStartHeadlessDaemon: boolean;
   };
+  readonly appTester: {
+    readonly enabled: boolean;
+    readonly desktopLiveView: boolean;
+  };
   readonly promptEnhancer: { readonly enabled: boolean };
   readonly previewStudio: {
     readonly enabled: boolean;
@@ -81,6 +85,7 @@ export function createDefaultOmnitrixConfig(
       notchHud: { enabled: mod, hideInFullscreen: true, screenShareStealth: false },
       quickChat: { enabled: mod, hotkey: "Alt+Space", screenShareStealth: false },
       openDesignStudio: { enabled: power, autoStartHeadlessDaemon: power },
+      appTester: { enabled: power, desktopLiveView: power },
       promptEnhancer: { enabled: mod },
       previewStudio: { enabled: mod, autoApplyLiveCode: false },
       inlineMediaAndReasoning: { enabled: mod },
@@ -124,6 +129,12 @@ function readFromStorage(): OmnitrixServerConfig {
         openDesignStudio: {
           ...DEFAULT_SNAPSHOT.modules.openDesignStudio,
           ...(parsed.modules.openDesignStudio ?? {}),
+        },
+        appTester: {
+          ...DEFAULT_SNAPSHOT.modules.appTester,
+          enabled: parsed.modules.appTester?.enabled ?? parsed.preset === "full",
+          desktopLiveView:
+            parsed.modules.appTester?.desktopLiveView ?? parsed.preset === "full",
         },
         promptEnhancer: {
           ...DEFAULT_SNAPSHOT.modules.promptEnhancer,
@@ -234,6 +245,7 @@ export function applyLocalOmnitrixPatch(patch: OmnitrixServerConfigPatch): Omnit
               ...current.modules.openDesignStudio,
               ...(patch.modules?.openDesignStudio ?? {}),
             },
+            appTester: { ...current.modules.appTester, ...(patch.modules?.appTester ?? {}) },
             promptEnhancer: {
               ...current.modules.promptEnhancer,
               ...(patch.modules?.promptEnhancer ?? {}),

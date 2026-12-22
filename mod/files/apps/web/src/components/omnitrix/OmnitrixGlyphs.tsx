@@ -31,6 +31,7 @@ export type OmnitrixSlotGlyphId =
   | "promptEnhancer"
   | "openDesignStudio"
   | "previewStudio"
+  | "appTester"
   | "pooledUsage"
   | "settings"
   | "next-waiting"
@@ -698,6 +699,20 @@ export function OmnitrixSlotGlyph({
             strokeLinecap="round"
             style={{ animation: activeAnim ? "omniGlyphScan 1.5s ease-in-out infinite" : "none" }}
           />
+        </svg>
+      );
+
+    case "appTester":
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="12" cy="12" r="7.5" stroke={frame} strokeWidth="1.5" strokeOpacity="0.85" />
+          <path
+            d="M12 3.5V6.5M12 17.5V20.5M3.5 12H6.5M17.5 12H20.5"
+            stroke={frame}
+            strokeWidth="1.6"
+            strokeLinecap="round"
+          />
+          <circle cx="12" cy="12" r="2.6" fill={accent} />
         </svg>
       );
 

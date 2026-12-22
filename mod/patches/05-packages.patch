@@ -137,10 +137,18 @@ index 3759cecbc7c7d1b495d215101412a4ba1e1db4ef..397cb925aec7371ff153f8993904dcbb
    acpRegistryClient,
  ]);
 diff --git a/packages/client-runtime/src/rpc/client.ts b/packages/client-runtime/src/rpc/client.ts
-index 7c8f06cb1f08346d2429497a9f9ac996b0ff4555..106dc9c64b901bf29fad293233ea2ff41e220d53 100644
+index 7c8f06cb1f08346d2429497a9f9ac996b0ff4555..870eb84cd89ba7a47eeb3f8343928de48fa84657 100644
 --- a/packages/client-runtime/src/rpc/client.ts
 +++ b/packages/client-runtime/src/rpc/client.ts
-@@ -83,6 +83,7 @@ export type EnvironmentSubscriptionRpcTag =
+@@ -74,6 +74,7 @@ export type EnvironmentSubscriptionRpcTag =
+   | typeof WS_METHODS.serverGetDatabaseStorage
+   | typeof WS_METHODS.subscribeTerminalMetadata
+   | typeof WS_METHODS.subscribePreviewEvents
++  | typeof WS_METHODS.testerSubscribe
+   | typeof WS_METHODS.subscribeDiscoveredLocalServers
+   | typeof WS_METHODS.subscribeDeviceState
+   | typeof WS_METHODS.subscribeResourceTelemetry
+@@ -83,6 +84,7 @@ export type EnvironmentSubscriptionRpcTag =
    | typeof WS_METHODS.subscribeVcsBranch
    | typeof WS_METHODS.subscribeWorktreeSetup
    | typeof WS_METHODS.subscribeProjectClones
@@ -148,6 +156,43 @@ index 7c8f06cb1f08346d2429497a9f9ac996b0ff4555..106dc9c64b901bf29fad293233ea2ff4
    | typeof WS_METHODS.terminalAttach
    | typeof WS_METHODS.terminalObserve;
  
+diff --git a/packages/client-runtime/src/state/preview.ts b/packages/client-runtime/src/state/preview.ts
+index 6bef0cc6825ab18cb8f1b73896738912ecb02c30..ebd5ae15497197953e4802c2ccfefe8f49c8c287 100644
+--- a/packages/client-runtime/src/state/preview.ts
++++ b/packages/client-runtime/src/state/preview.ts
+@@ -72,6 +72,32 @@ export function createPreviewEnvironmentAtoms<R, E>(
+       tag: WS_METHODS.previewReportProfiles,
+       concurrency: { mode: "latest", key: ({ environmentId }) => environmentId },
+     }),
++    testerRead: createEnvironmentRpcCommand(runtime, {
++      label: "tester:read",
++      tag: WS_METHODS.testerRead,
++    }),
++    testerPreflight: createEnvironmentRpcCommand(runtime, {
++      label: "tester:preflight",
++      tag: WS_METHODS.testerPreflight,
++    }),
++    testerSuggestions: createEnvironmentRpcCommand(runtime, {
++      label: "tester:suggestions",
++      tag: WS_METHODS.testerSuggestions,
++    }),
++    testerEvents: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
++      label: "tester:events",
++      tag: WS_METHODS.testerSubscribe,
++      transform: (stream) => stream.pipe(Stream.rechunk(1)),
++      idleTtlMs: 0,
++    }),
++    testerCommand: createEnvironmentRpcCommand(runtime, {
++      label: "tester:command",
++      tag: WS_METHODS.testerCommand,
++    }),
++    testerEvidence: createEnvironmentRpcCommand(runtime, {
++      label: "tester:evidence",
++      tag: WS_METHODS.testerEvidence,
++    }),
+     stopLocalServer: createEnvironmentRpcCommand(runtime, {
+       label: "environment-data:preview:stop-local-server",
+       tag: WS_METHODS.previewStopLocalServer,
 diff --git a/packages/client-runtime/src/state/projectCommands.ts b/packages/client-runtime/src/state/projectCommands.ts
 index b2930759d5cb8c78f42515d89050d6cca77c6a06..0a8b52ade915f07b24f1b0a2afc7f17360b81648 100644
 --- a/packages/client-runtime/src/state/projectCommands.ts
@@ -224,7 +269,7 @@ index 93e0e36e4fbd44accb21563995304a7490bcd59b..f1da927c9c3effdc159d0e9dbc03cd5e
  export type AgentSessionImportSource = typeof AgentSessionImportSource.Type;
  
 diff --git a/packages/contracts/src/clientRpcPermissions.ts b/packages/contracts/src/clientRpcPermissions.ts
-index 0b6164871a0ad22f652cb7524d031e913782e2ec..02f31455b57674dbb574b2402662ea153a6dc553 100644
+index 0b6164871a0ad22f652cb7524d031e913782e2ec..f3f7c30a62782e03e51810baed2304e706acabe7 100644
 --- a/packages/contracts/src/clientRpcPermissions.ts
 +++ b/packages/contracts/src/clientRpcPermissions.ts
 @@ -1,5 +1,6 @@
@@ -234,7 +279,20 @@ index 0b6164871a0ad22f652cb7524d031e913782e2ec..02f31455b57674dbb574b2402662ea15
  import {
    AuthAccessWriteScope,
    AuthEnvironmentMaintainScope,
-@@ -61,6 +62,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
+@@ -20,6 +21,12 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
+   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
+   [WS_METHODS.previewClose]: AuthPreviewOperateScope,
+   // Stopping a server signals its processes, as closing a terminal does.
++  [WS_METHODS.testerRead]: AuthOrchestrationReadScope,
++  [WS_METHODS.testerPreflight]: AuthOrchestrationReadScope,
++  [WS_METHODS.testerSuggestions]: AuthOrchestrationReadScope,
++  [WS_METHODS.testerSubscribe]: AuthOrchestrationReadScope,
++  [WS_METHODS.testerEvidence]: AuthOrchestrationReadScope,
++  [WS_METHODS.testerCommand]: AuthOrchestrationOperateScope,
+   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
+   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
+   // Restarts the server, as an update does.
+@@ -61,6 +68,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
    [WS_METHODS.projectCloneStart]: AuthSourceControlWriteScope,
    [WS_METHODS.projectCloneCancel]: AuthSourceControlWriteScope,
    [WS_METHODS.projectCloneRetry]: AuthSourceControlWriteScope,
@@ -244,7 +302,7 @@ index 0b6164871a0ad22f652cb7524d031e913782e2ec..02f31455b57674dbb574b2402662ea15
    [WS_METHODS.vcsPull]: AuthSourceControlWriteScope,
    [WS_METHODS.gitRunStackedAction]: AuthSourceControlWriteScope,
    [WS_METHODS.gitPreparePullRequestThread]: AuthSourceControlWriteScope,
-@@ -71,6 +75,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
+@@ -71,6 +81,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
    [WS_METHODS.vcsInit]: AuthSourceControlWriteScope,
  
    // Starts an agent session on this environment that can read its logs and database.
@@ -256,7 +314,7 @@ index 0b6164871a0ad22f652cb7524d031e913782e2ec..02f31455b57674dbb574b2402662ea15
    [WS_METHODS.serverPrepareTriage]: AuthOrchestrationOperateScope,
    [WS_METHODS.scheduledTasksUpsert]: AuthOrchestrationOperateScope,
    [WS_METHODS.scheduledTasksSetEnabled]: AuthOrchestrationOperateScope,
-@@ -91,11 +100,29 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
+@@ -91,11 +106,62 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
  
  const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
  const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
@@ -268,6 +326,39 @@ index 0b6164871a0ad22f652cb7524d031e913782e2ec..02f31455b57674dbb574b2402662ea15
    method: string,
    input: unknown,
  ): readonly AuthEnvironmentScope[] {
++  if (
++    method === WS_METHODS.testerCommand &&
++    typeof input === "object" &&
++    input !== null &&
++    "action" in input
++  ) {
++    const action = input.action;
++    if (typeof action === "object" && action !== null && "_tag" in action) {
++      if (action._tag === "start" && "setup" in action) {
++        const provider =
++          typeof action.setup === "object" && action.setup !== null && "provider" in action.setup
++            ? action.setup.provider
++            : null;
++        const usesWorkspaceExec =
++          provider === "playwright" ||
++          provider === "combined" ||
++          provider === "maestro-ad" ||
++          provider === "mcp-tester" ||
++          provider === "stagehand" ||
++          provider === "cloud-journeys";
++        return [
++          AuthOrchestrationOperateScope,
++          usesWorkspaceExec ? AuthTerminalOperateScope : AuthPreviewOperateScope,
++        ];
++      }
++      if (action._tag === "undoFix" || action._tag === "exportRegression") {
++        return [AuthOrchestrationOperateScope, AuthTerminalOperateScope];
++      }
++      if (action._tag === "takeover" || action._tag === "authProfile") {
++        return [AuthOrchestrationOperateScope, AuthPreviewOperateScope];
++      }
++    }
++  }
 +  if (method === WS_METHODS.providerImportStart && input !== undefined) {
 +    const parsed = decodeProviderImportStart(input);
 +    const hasSuggestions =
@@ -316,7 +407,7 @@ index a7316a9f0482d9ca4bee71beac166341a2e416dd..a1c69c3e8d384553272b0250acc4702e
    desktopAppChannelSwitch: Schema.optionalKey(Schema.Boolean),
    /** Subscribe to command output only when advertised; older servers never send it. */
 diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
-index c005fdd03900df4ef6ee9537ef7f4419209d5b12..24690f7a13905de6c8c52d0b691ca44d3abe8890 100644
+index c005fdd03900df4ef6ee9537ef7f4419209d5b12..1d3ec22067c5a63de6beea013e75eedec2e66d48 100644
 --- a/packages/contracts/src/index.ts
 +++ b/packages/contracts/src/index.ts
 @@ -55,6 +55,7 @@ export * from "./editor.ts";
@@ -327,6 +418,14 @@ index c005fdd03900df4ef6ee9537ef7f4419209d5b12..24690f7a13905de6c8c52d0b691ca44d
  export * from "./assets.ts";
  export * from "./review.ts";
  export * from "./mcpApps.ts";
+@@ -62,6 +63,7 @@ export * from "./browserImport.ts";
+ export * from "./browserProfile.ts";
+ export * from "./device.ts";
+ export * from "./preview.ts";
++export * from "./tester.ts";
+ export * from "./previewAutomation.ts";
+ export * from "./previewCapture.ts";
+ export * from "./usage.ts";
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
 index 77a523c03608f6de2b0b87afbcb5230e53eec38e..96fa1357d6ed653101bc64ca0ad5de108ff2700d 100644
 --- a/packages/contracts/src/ipc.ts
@@ -859,6 +958,21 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..96fa1357d6ed653101bc64ca0ad5de10
  }
  
  /** Renderer callback invoked by Electron with a fresh user gesture before display-media capture. */
+diff --git a/packages/contracts/src/keybindings.ts b/packages/contracts/src/keybindings.ts
+index eda5138b760b9b3d028d89d9b4b7a0c0b7c8075b..945022b3b190c3dbb999c0ced4d407fa6c1cb302 100644
+--- a/packages/contracts/src/keybindings.ts
++++ b/packages/contracts/src/keybindings.ts
+@@ -75,6 +75,10 @@ export const STATIC_KEYBINDING_COMMANDS = [
+   "pullRequest.copyNumber",
+   "diff.toggle",
+   "preview.toggle",
++  "tester.toggle",
++  "tester.runDiffSweep",
++  "tester.takeControl",
++  "tester.stopLoop",
+   "preview.refresh",
+   "preview.focusUrl",
+   "preview.zoomIn",
 diff --git a/packages/contracts/src/model.ts b/packages/contracts/src/model.ts
 index 1a2a519e1abc714aed1498e7e1e3f7492f964371..88dc4258bd46f4265b113beafd57cd5ceb8a7bdb 100644
 --- a/packages/contracts/src/model.ts
@@ -975,10 +1089,29 @@ index 446d4f1f318496b5ec0747b1eac33875d557122e..df9669bdcca448de48f451d25620ccad
  export const ServerProviderResetCreditOption = Schema.Struct({
    creditId: TrimmedNonEmptyString,
 diff --git a/packages/contracts/src/rpc.ts b/packages/contracts/src/rpc.ts
-index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c211f15689 100644
+index 41733dae5641731176842e06382d42ebc9b2644b..5d4bbb3e106ebfcf328ab1186d9bf394683cc02e 100644
 --- a/packages/contracts/src/rpc.ts
 +++ b/packages/contracts/src/rpc.ts
-@@ -37,7 +37,7 @@ import * as Schema from "effect/Schema";
+@@ -34,10 +34,26 @@ import {
+   ChatGptHandoffState,
+ } from "./providerSetup.ts";
+ import * as Schema from "effect/Schema";
++import * as Effect from "effect/Effect";
++import {
++  TesterCommand,
++  TesterCommandResult,
++  TesterError,
++  TesterEvent,
++  TesterEvidence,
++  TesterEvidenceResult,
++  TesterPreflightInput,
++  TesterRead,
++  TesterState,
++  TesterSubscribeInput,
++  TesterSuggestionsInput,
++  TesterSuggestionsResult,
++  ResolvedRunCapabilities,
++} from "./tester.ts";
  import * as Rpc from "effect/rpc/Rpc";
  import * as RpcGroup from "effect/rpc/RpcGroup";
  import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
@@ -987,7 +1120,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
  import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
  import { SecretReference } from "./secretReference.ts";
  import {
-@@ -101,6 +101,21 @@ import {
+@@ -101,6 +117,21 @@ import {
    AgentSessionScanResult,
    AgentSessionScanError,
  } from "./agentSessions.ts";
@@ -1009,7 +1142,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
  import {
    AssetAccessError,
    AssetCreateUrlInput,
-@@ -271,6 +286,8 @@ import {
+@@ -271,6 +302,8 @@ import {
    ProjectListEntriesError,
    ProjectListEntriesInput,
    ProjectListEntriesResult,
@@ -1018,7 +1151,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
    ProjectListIgnoredFilesInput,
    ProjectListIgnoredFilesResult,
    ProjectReadFileError,
-@@ -443,6 +460,7 @@ import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
+@@ -443,6 +476,7 @@ import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
  export const WS_METHODS = {
    projectsListEntries: "projects.listEntries",
    projectsListIgnoredFiles: "projects.listIgnoredFiles",
@@ -1026,7 +1159,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
    projectsReadFile: "projects.readFile",
    projectsSearchContents: "projects.searchContents",
    projectsSearchEntries: "projects.searchEntries",
-@@ -458,6 +476,12 @@ export const WS_METHODS = {
+@@ -458,6 +492,12 @@ export const WS_METHODS = {
    filesystemGetMetadata: "filesystem.getMetadata",
    agentSessionsScan: "agentSessions.scan",
    agentSessionsImport: "agentSessions.import",
@@ -1039,7 +1172,20 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
    assetsCreateUrl: "assets.createUrl",
    assetsPersistChatAttachments: "assets.persistChatAttachments",
    attachmentsCreateUploadUrl: "attachments.createUploadUrl",
-@@ -572,6 +596,11 @@ export const WS_METHODS = {
+@@ -518,6 +558,12 @@ export const WS_METHODS = {
+   previewClearProfile: "preview.clearProfile",
+   previewReportProfiles: "preview.reportProfiles",
+   previewReportStatus: "preview.reportStatus",
++  testerRead: "tester.read",
++  testerPreflight: "tester.preflight",
++  testerSuggestions: "tester.suggestions",
++  testerSubscribe: "tester.subscribe",
++  testerCommand: "tester.command",
++  testerEvidence: "tester.evidence",
+   previewStopLocalServer: "preview.stopLocalServer",
+ 
+   deviceConfigure: "device.configure",
+@@ -572,6 +618,11 @@ export const WS_METHODS = {
    serverRetryResourceTelemetry: "server.retryResourceTelemetry",
    serverCheckOtlpEndpoint: "server.checkOtlpEndpoint",
    serverListTextGeneratorModels: "server.listTextGeneratorModels",
@@ -1051,7 +1197,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
    serverPrepareTriage: "server.prepareTriage",
    serverSignalProcess: "server.signalProcess",
    serverReportClientActivity: "server.reportClientActivity",
-@@ -1058,6 +1087,510 @@ const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGen
+@@ -1058,6 +1109,522 @@ const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGen
    error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
  });
  
@@ -1141,6 +1287,12 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
 +      enabled: Schema.Boolean,
 +      autoStartHeadlessDaemon: Schema.Boolean,
 +    }),
++    appTester: Schema.Struct({
++      enabled: Schema.Boolean,
++      desktopLiveView: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
++    }).pipe(
++      Schema.withDecodingDefaultKey(Effect.succeed({ enabled: false, desktopLiveView: true })),
++    ),
 +    promptEnhancer: Schema.Struct({ enabled: Schema.Boolean }),
 +    previewStudio: Schema.Struct({
 +      enabled: Schema.Boolean,
@@ -1207,6 +1359,12 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
 +            Schema.Struct({
 +              enabled: Schema.optional(Schema.Boolean),
 +              autoStartHeadlessDaemon: Schema.optional(Schema.Boolean),
++            }),
++          ),
++          appTester: Schema.optional(
++            Schema.Struct({
++              enabled: Schema.optional(Schema.Boolean),
++              desktopLiveView: Schema.optional(Schema.Boolean),
 +            }),
 +          ),
 +          promptEnhancer: Schema.optional(
@@ -1562,7 +1720,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
  const WsServerPrepareTriageRpc = Rpc.make(WS_METHODS.serverPrepareTriage, {
    payload: ServerPrepareTriageInput,
    success: ServerPrepareTriageResult,
-@@ -1540,6 +2073,12 @@ const WsProjectsListIgnoredFilesRpc = Rpc.make(WS_METHODS.projectsListIgnoredFil
+@@ -1540,6 +2107,12 @@ const WsProjectsListIgnoredFilesRpc = Rpc.make(WS_METHODS.projectsListIgnoredFil
    error: Schema.Union([ProjectListEntriesError, EnvironmentAuthorizationError]),
  });
  
@@ -1575,7 +1733,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
  const WsProjectsReadFileRpc = Rpc.make(WS_METHODS.projectsReadFile, {
    payload: ProjectReadFileInput,
    success: ProjectReadFileResult,
-@@ -1610,6 +2149,43 @@ const WsAgentSessionsImportRpc = Rpc.make(WS_METHODS.agentSessionsImport, {
+@@ -1610,6 +2183,43 @@ const WsAgentSessionsImportRpc = Rpc.make(WS_METHODS.agentSessionsImport, {
    ]),
  });
  
@@ -1619,7 +1777,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
  const WsAssetsCreateUrlRpc = Rpc.make(WS_METHODS.assetsCreateUrl, {
    payload: AssetCreateUrlInput,
    success: AssetCreateUrlResult,
-@@ -2326,6 +2902,11 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2326,6 +2936,11 @@ export const WsRpcGroup = RpcGroup.make(
    WsServerRetryResourceTelemetryRpc,
    WsServerCheckOtlpEndpointRpc,
    WsServerListTextGeneratorModelsRpc,
@@ -1631,7 +1789,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
    WsServerPrepareTriageRpc,
    WsServerGetUsageSummaryRpc,
    WsServerRefreshUsageRatesRpc,
-@@ -2392,6 +2973,7 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2392,6 +3007,7 @@ export const WsRpcGroup = RpcGroup.make(
    WsSubscribeProjectClonesRpc,
    WsProjectsListEntriesRpc,
    WsProjectsListIgnoredFilesRpc,
@@ -1639,7 +1797,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
    WsProjectsReadFileRpc,
    WsProjectsSearchContentsRpc,
    WsProjectsSearchEntriesRpc,
-@@ -2405,6 +2987,12 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2405,6 +3021,12 @@ export const WsRpcGroup = RpcGroup.make(
    WsFilesystemGetMetadataRpc,
    WsAgentSessionsScanRpc,
    WsAgentSessionsImportRpc,
@@ -1652,6 +1810,44 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
    WsAssetsCreateUrlRpc,
    WsAssetsPersistChatAttachmentsRpc,
    WsAttachmentsCreateUploadUrlRpc,
+@@ -2450,6 +3072,37 @@ export const WsRpcGroup = RpcGroup.make(
+   WsPreviewReportProfilesRpc,
+   WsPreviewReportStatusRpc,
+   WsSubscribePreviewEventsRpc,
++  Rpc.make(WS_METHODS.testerRead, {
++    payload: TesterRead,
++    success: TesterState,
++    error: Schema.Union([TesterError, EnvironmentAuthorizationError]),
++  }),
++  Rpc.make(WS_METHODS.testerPreflight, {
++    payload: TesterPreflightInput,
++    success: ResolvedRunCapabilities,
++    error: Schema.Union([TesterError, EnvironmentAuthorizationError]),
++  }),
++  Rpc.make(WS_METHODS.testerSuggestions, {
++    payload: TesterSuggestionsInput,
++    success: TesterSuggestionsResult,
++    error: Schema.Union([TesterError, EnvironmentAuthorizationError]),
++  }),
++  Rpc.make(WS_METHODS.testerSubscribe, {
++    payload: TesterSubscribeInput,
++    success: TesterEvent,
++    error: Schema.Union([TesterError, EnvironmentAuthorizationError]),
++    stream: true,
++  }),
++  Rpc.make(WS_METHODS.testerCommand, {
++    payload: TesterCommand,
++    success: TesterCommandResult,
++    error: Schema.Union([TesterError, EnvironmentAuthorizationError]),
++  }),
++  Rpc.make(WS_METHODS.testerEvidence, {
++    payload: TesterEvidence,
++    success: Schema.NullOr(TesterEvidenceResult),
++    error: Schema.Union([TesterError, EnvironmentAuthorizationError]),
++  }),
+   WsPreviewStopLocalServerRpc,
+   WsSubscribeDiscoveredLocalServersRpc,
+   WsDeviceConfigureRpc,
 diff --git a/packages/contracts/src/server.ts b/packages/contracts/src/server.ts
 index f074b8f6a3e4611ba19dd7339ab7e7438a6c1e85..fa76e27ef7e50d24f70b07dad9147e626b60fc93 100644
 --- a/packages/contracts/src/server.ts
@@ -2202,6 +2398,18 @@ index 1a32540b920c8b22181ea4b9617fc8c224b567bb..7456d9385c4d08941adc946718ed7704
      "./filePreview": {
        "types": "./src/filePreview.ts",
        "import": "./src/filePreview.ts"
+diff --git a/packages/shared/src/keybindings.ts b/packages/shared/src/keybindings.ts
+index 9a67264d8bd1fb2a3e315bd33acefe8f8e915af8..3219403319f45605f83a3366776ced231f5e74f0 100644
+--- a/packages/shared/src/keybindings.ts
++++ b/packages/shared/src/keybindings.ts
+@@ -76,6 +76,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
+   { key: "mod+shift+t", command: "view.reopenClosed" },
+   { key: "mod+d", command: "diff.toggle", when: "!terminalFocus" },
+   { key: "mod+shift+j", command: "preview.toggle" },
++  { key: "mod+alt+y", command: "tester.toggle", when: "!terminalFocus" },
+   { key: "mod+r", command: "preview.refresh", when: "previewFocus" },
+   { key: "mod+l", command: "preview.focusUrl", when: "previewFocus" },
+   { key: "mod+=", command: "preview.zoomIn", when: "previewFocus" },
 diff --git a/packages/shared/src/serverSettings.ts b/packages/shared/src/serverSettings.ts
 index 023c6eb74333e5d5b73cf4900b490f81c377615a..10a9a0347bd5f706699a7e4e38b45c54139058b6 100644
 --- a/packages/shared/src/serverSettings.ts

@@ -22,6 +22,10 @@ export interface OmnitrixServerModules {
     readonly enabled: boolean;
     readonly autoStartHeadlessDaemon: boolean;
   };
+  readonly appTester: {
+    readonly enabled: boolean;
+    readonly desktopLiveView: boolean;
+  };
   readonly promptEnhancer: { readonly enabled: boolean };
   readonly previewStudio: {
     readonly enabled: boolean;
@@ -159,6 +163,7 @@ export type OmnitrixServerConfigPatch = {
               readonly autoStartHeadlessDaemon?: boolean | undefined;
             }
           | undefined;
+        readonly appTester?: { readonly enabled?:boolean | undefined } | undefined;
         readonly promptEnhancer?: { readonly enabled?: boolean | undefined } | undefined;
         readonly previewStudio?:
           | {
@@ -205,6 +210,7 @@ export function createDefaultOmnitrixServerConfig(
       notchHud: { enabled: mod, hideInFullscreen: true, screenShareStealth: false },
       quickChat: { enabled: mod, hotkey: "Alt+Space", screenShareStealth: false },
       openDesignStudio: { enabled: power, autoStartHeadlessDaemon: power },
+      appTester: { enabled: power, desktopLiveView: power },
       promptEnhancer: { enabled: mod },
       previewStudio: { enabled: mod, autoApplyLiveCode: false },
       inlineMediaAndReasoning: { enabled: mod },
@@ -371,6 +377,13 @@ function normalizeOmnitrixServerConfig(raw: unknown): OmnitrixServerConfig {
           def.modules.openDesignStudio.autoStartHeadlessDaemon,
         ),
       },
+      appTester: {
+        enabled: asBool(asObj(m.appTester).enabled, def.modules.appTester.enabled),
+        desktopLiveView: asBool(
+          asObj(m.appTester).desktopLiveView,
+          def.modules.appTester.desktopLiveView,
+        ),
+      },
       promptEnhancer: { enabled: asBool(pe["enabled"], def.modules.promptEnhancer.enabled) },
       previewStudio: {
         enabled: asBool(ps["enabled"], def.modules.previewStudio.enabled),
@@ -481,6 +494,12 @@ export function updateOmnitrixServerConfig(
               autoStartHeadlessDaemon:
                 patch.modules?.openDesignStudio?.autoStartHeadlessDaemon ??
                 current.modules.openDesignStudio.autoStartHeadlessDaemon,
+            },
+            appTester: {
+              enabled: patch.modules?.appTester?.enabled ?? current.modules.appTester.enabled,
+              desktopLiveView:
+                patch.modules?.appTester?.desktopLiveView ??
+                current.modules.appTester.desktopLiveView,
             },
             promptEnhancer: {
               enabled:

@@ -244,7 +244,7 @@ index 44bca4bf208908636d3a471a5485dd6a0470bd25..41626ce3525d98c567a27ca703399005
    "POST",
    `${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/*`,
 diff --git a/apps/server/src/observability/RpcInstrumentation.ts b/apps/server/src/observability/RpcInstrumentation.ts
-index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..9bc6ff609ed1021dc32e6b37a3442a41b5916221 100644
+index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..c4fecc2aa5d0ec94ea0dad90de938c19c8c5151b 100644
 --- a/apps/server/src/observability/RpcInstrumentation.ts
 +++ b/apps/server/src/observability/RpcInstrumentation.ts
 @@ -92,6 +92,11 @@ const RPC_AGGREGATES = {
@@ -280,6 +280,19 @@ index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..9bc6ff609ed1021dc32e6b37a3442a41
    [WS_METHODS.assetsCreateUrl]: "workspace",
    [WS_METHODS.assetsPersistChatAttachments]: "orchestration",
    [WS_METHODS.attachmentsCreateUploadUrl]: "workspace",
+@@ -232,6 +244,12 @@ const RPC_AGGREGATES = {
+   [WS_METHODS.previewReportStatus]: "preview",
+   [WS_METHODS.subscribePreviewEvents]: "preview",
+   [WS_METHODS.subscribeDiscoveredLocalServers]: "preview",
++  [WS_METHODS.testerRead]: "preview",
++  [WS_METHODS.testerPreflight]: "preview",
++  [WS_METHODS.testerSuggestions]: "preview",
++  [WS_METHODS.testerSubscribe]: "preview",
++  [WS_METHODS.testerEvidence]: "preview",
++  [WS_METHODS.testerCommand]: "preview",
+   [WS_METHODS.previewStopLocalServer]: "preview",
+   [WS_METHODS.deviceConfigure]: "device",
+   [WS_METHODS.deviceTestHost]: "device",
 diff --git a/apps/server/src/orchestration-v2/EventSink.ts b/apps/server/src/orchestration-v2/EventSink.ts
 index 3f6744e576edd2060e7ab2e7562a8081719a8eaa..60406e073fa85fd8428de9e37353288c44067f8b 100644
 --- a/apps/server/src/orchestration-v2/EventSink.ts
@@ -821,6 +834,132 @@ index 1996aa2e11646eba1ff4a8bfd1c29131a1b90d92..9c6f53dfeede2687b8a337ec1c7cdb2c
    openCodeClient,
    piClient,
    acpRegistryClient,
+diff --git a/apps/server/src/preview/ServerBrowser.ts b/apps/server/src/preview/ServerBrowser.ts
+index 0a0dad06fb50d252f7b757cbe506aafb1be7e20c..87b6c496728199279aa4c0dd5c88f7714785a695 100644
+--- a/apps/server/src/preview/ServerBrowser.ts
++++ b/apps/server/src/preview/ServerBrowser.ts
+@@ -211,6 +211,8 @@ export class ServerBrowserLaunchError extends Schema.TaggedError<ServerBrowserLa
+   }
+ }
+ 
++import type { ServerBrowserTesterHandle } from "../tester/types.ts";
++
+ export type ServerBrowserViewerOutput =
+   | {
+       readonly _tag: "frame";
+@@ -270,6 +272,11 @@ export type ProfileReporter = (input: PreviewReportProfilesInput) => Effect.Effe
+ export class ServerBrowser extends Context.Service<
+   ServerBrowser,
+   {
++    readonly openTester?: (
++      threadId: ThreadId,
++      owner: string,
++      opts?: { readonly width?: number; readonly height?: number; readonly browserProfileId?: string },
++    ) => Promise<ServerBrowserTesterHandle>;
+     readonly attachViewer: (input: {
+       readonly threadId: string;
+       readonly tabId: string;
+@@ -1047,7 +1054,7 @@ const make = Effect.gen(function* () {
+   };
+ 
+   const desktopRenders = (snapshot: PreviewSessionSnapshot) =>
+-    desktopChannel.available && !snapshot.headless
++    desktopChannel.available && !snapshot.headless && !snapshot.automationOwner?.startsWith("tester:")
+       ? runPromise(
+           Effect.gen(function* () {
+             const key = { threadId: snapshot.threadId, tabId: snapshot.tabId };
+@@ -3536,6 +3543,39 @@ const make = Effect.gen(function* () {
+     });
+ 
+   return ServerBrowser.of({
++    async openTester(threadId, owner, opts) {
++      const agent = "tester:" + owner;
++      const width = opts?.width ?? 1280;
++      const height = opts?.height ?? 800;
++      const tab = await runPromise(
++        openTab({
++          threadId,
++          automationOwner: agent,
++          runtime: "server",
++          reveal: false,
++          ...(opts?.browserProfileId
++            ? { profileId: BrowserProfileId.make(opts.browserProfileId) }
++            : {}),
++          viewport: { _tag: "freeform", width, height },
++        }),
++      );
++      let closing: Promise<void> | undefined;
++      let owned = true;
++      return {
++        tabId: tab.tabId,
++        page: tab.page,
++        act: (work) => (owned ? tab.control.agent(agent, () => work(tab.page)) : work(tab.page)),
++        observe: (work) => tab.control.observe(() => work(tab.page)),
++        releaseAgentOwnership: () => {
++          owned = false;
++        },
++        invalidateRefs: async () => {
++          ServerBrowserPage.invalidateRefs(tab.page);
++        },
++        close: () =>
++          (closing ??= runPromise(manager.close({ threadId, tabId: tab.tabId })).then(() => {})),
++      };
++    },
+     attachViewer,
+     clearProfile,
+     profileReporter,
+diff --git a/apps/server/src/preview/ServerBrowserStream.test.ts b/apps/server/src/preview/ServerBrowserStream.test.ts
+index d49724c978900f671b53378ece5908459f01b861..cf37b3f3af80131c5b930f3d4cb85101c1352730 100644
+--- a/apps/server/src/preview/ServerBrowserStream.test.ts
++++ b/apps/server/src/preview/ServerBrowserStream.test.ts
+@@ -101,6 +101,7 @@ it.effect.each([
+       ack: Effect.sync(() => acked.resolve()),
+     });
+     const browser = ServerBrowser.ServerBrowser.of({
++      openTester: async () => { throw new Error('Unexpected Tester launch'); },
+       clearProfile: () => Effect.void,
+       profileReporter: Effect.succeed(() => Effect.void),
+       openDownload: () => Effect.succeedNone,
+@@ -177,6 +178,7 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
+       ack: Effect.sync(() => void released.push(id)),
+     });
+     const browser = ServerBrowser.ServerBrowser.of({
++      openTester: async () => { throw new Error('Unexpected Tester launch'); },
+       clearProfile: () => Effect.void,
+       profileReporter: Effect.succeed(() => Effect.void),
+       openDownload: () => Effect.succeedNone,
+@@ -257,6 +259,7 @@ it.effect.each([
+     const auth = makeAuth(testCase.scopes, testCase.error);
+     let attachments = 0;
+     const browser = ServerBrowser.ServerBrowser.of({
++      openTester: async () => { throw new Error('Unexpected Tester launch'); },
+       clearProfile: () => Effect.void,
+       profileReporter: Effect.succeed(() => Effect.void),
+       openDownload: () => Effect.succeedNone,
+@@ -298,6 +301,7 @@ it.effect("serves a tab's download only to an authorized session", () =>
+     yield* fs.writeFileString(path, "report contents");
+     const requests: Array<unknown> = [];
+     const browser = ServerBrowser.ServerBrowser.of({
++      openTester: async () => { throw new Error('Unexpected Tester launch'); },
+       clearProfile: () => Effect.void,
+       profileReporter: Effect.succeed(() => Effect.void),
+       openDownload: (input) =>
+@@ -346,6 +350,7 @@ it.effect("passes uploaded files to the page's open picker and needs operate sco
+   Effect.gen(function* () {
+     const answers: Array<{ chooserId: string; files: Array<{ name: string; text: string }> }> = [];
+     const browser = ServerBrowser.ServerBrowser.of({
++      openTester: async () => { throw new Error('Unexpected Tester launch'); },
+       clearProfile: () => Effect.void,
+       profileReporter: Effect.succeed(() => Effect.void),
+       openDownload: () => Effect.succeedNone,
+@@ -415,6 +420,7 @@ it.effect.each([
+ ])("tells viewers the command that sets up the host ($need)", ({ error, need }) =>
+   Effect.gen(function* () {
+     const browser = ServerBrowser.ServerBrowser.of({
++      openTester: async () => { throw new Error('Unexpected Tester launch'); },
+       clearProfile: () => Effect.void,
+       profileReporter: Effect.succeed(() => Effect.void),
+       openDownload: () => Effect.succeedNone,
 diff --git a/apps/server/src/project/AgentSessionImporter.ts b/apps/server/src/project/AgentSessionImporter.ts
 index 0f8736986a2dfc4a7c00c6b87294e9f42767cf42..663119fcb264adf2d319b421a6b2794a49088552 100644
 --- a/apps/server/src/project/AgentSessionImporter.ts
@@ -3584,17 +3723,29 @@ index c96497c76a2c3f86de29ea35a31648ec896cc336..35933c4ea0c405db0391e6e0769adc2c
    Layer.mock(SourceControlDiscovery.SourceControlDiscovery)({}),
    Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
 diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
-index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f070056a021 100644
+index 7b4c232b92680e2d8f80199b61bfa58484f28d05..4e6b76402ce928e9bbf9ce944388e5085ffad855 100644
 --- a/apps/server/src/ws.ts
 +++ b/apps/server/src/ws.ts
-@@ -1,4 +1,6 @@
+@@ -1,4 +1,10 @@
++import { TesterService } from "./tester/TesterService.ts";
++import { createWsTesterHostBridge } from "./tester/wsHostBridge.ts";
++import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
++import { TesterError, type TesterEvent } from "@t3tools/contracts";
  import { OrchestrationDispatchCommandError } from "@t3tools/contracts";
 +import { inspectOpenDesignStudio } from "@t3tools/provider-open-design/server";
 +import { OpenDesignSettings } from "@t3tools/provider-open-design/settings";
  // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
  import * as NodeCrypto from "node:crypto";
  import * as HostProcess from "@t3tools/shared/HostProcess";
-@@ -22,16 +24,31 @@ import * as Queue from "effect/Queue";
+@@ -9,6 +15,7 @@ import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
+ import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
+ import * as PeerLinks from "./peer/PeerLinks.ts";
+ 
++import * as Clock from "effect/Clock";
+ import * as DateTime from "effect/DateTime";
+ import * as Duration from "effect/Duration";
+ import * as Base64 from "effect/encoding/Base64";
+@@ -22,16 +29,31 @@ import * as Queue from "effect/Queue";
  import * as Ref from "effect/Ref";
  import * as Schema from "effect/Schema";
  import * as Stream from "effect/Stream";
@@ -3626,7 +3777,16 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f07
    type AuthEnvironmentScope,
    type ScheduledTaskListResult,
    AuthSessionId,
-@@ -286,6 +303,8 @@ import {
+@@ -46,7 +68,7 @@ import {
+   type OrchestrationV2Command,
+   type GitActionProgressEvent,
+   type GitManagerServiceError,
+-  type MessageId,
++  MessageId,
+   type AcpRegistryDeleteSessionInput,
+   type AcpRegistryDisableProviderInput,
+   type AcpRegistryListProvidersInput,
+@@ -286,6 +308,8 @@ import {
  } from "@t3tools/shared/usageLimits";
  import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
  import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
@@ -3635,7 +3795,15 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f07
  import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
  import { requestUrl } from "./requestUrl.ts";
  
-@@ -1524,6 +1543,7 @@ export const layerWsRpc = (
+@@ -1436,6 +1460,7 @@ export const layerWsRpc = (
+   serverBrowser: ServerBrowser.ServerBrowser["Service"],
+   reportProfiles: ServerBrowser.ProfileReporter,
+   settingsClient: { readonly secretReferences: boolean },
++  sharedTester?:TesterService,
+ ) =>
+   Layer.effectContext(
+     Effect.gen(function* () {
+@@ -1524,6 +1549,7 @@ export const layerWsRpc = (
        const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
        const agentSessionScanner = yield* AgentSessionScanner.AgentSessionScanner;
        const agentSessionImporter = yield* AgentSessionImporter.AgentSessionImporter;
@@ -3643,7 +3811,90 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f07
        const checkpointDiffQuery = yield* CheckpointDiffQuery.CheckpointDiffQuery;
        const nativeChildWork = yield* NativeChildWorkQuery.NativeChildWorkQuery;
        const keybindings = yield* Keybindings.Keybindings;
-@@ -2747,6 +2767,361 @@ export const layerWsRpc = (
+@@ -1553,6 +1579,82 @@ export const layerWsRpc = (
+       const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
+       const npmRelease = yield* NpmRelease.NpmRelease;
+       const config = yield* ServerConfig.ServerConfig;
++      const checkpointStoreOpt = yield* Effect.serviceOption(CheckpointStore.CheckpointStore);
++      const tester =
++        sharedTester ??
++        new TesterService(
++          config.stateDir,
++          () => readOmnitrixServerConfig(config.stateDir).modules.appTester.enabled,
++        );
++      const testerError = (error: unknown) =>
++        new TesterError({
++          detail: error instanceof Error ? error.message : "Tester could not complete this request.",
++        });
++      const testerThread = (id: ThreadId) =>
++        threadManagement.getThreadShell(id).pipe(
++          Effect.mapError(testerError),
++          Effect.filterOrFail(
++            (t): t is NonNullable<typeof t> => t !== null,
++            () => new TesterError({ detail: "Thread unavailable." }),
++          ),
++        );
++      const makeTesterHost = Effect.fn("makeTesterHost")(function* (threadId: ThreadId) {
++        const t = yield* testerThread(threadId);
++        const project = yield* projectService.getById(t.projectId).pipe(Effect.mapError(testerError));
++        if (Option.isNone(project)) {
++          return yield* new TesterError({ detail: "Project unavailable." });
++        }
++        const cwd = t.worktreePath ?? project.value.workspaceRoot;
++        const runEffect = Effect.runPromiseWith(yield* Effect.context<never>());
++        return createWsTesterHostBridge({
++          cwd,
++          workspaceRoot: project.value.workspaceRoot,
++          worktreePath: t.worktreePath,
++          projectId: t.projectId,
++          threadId,
++          modelSelection: t.modelSelection,
++          desktopLiveAvailable:
++            config.mode === "desktop" &&
++            readOmnitrixServerConfig(config.stateDir).modules.appTester.desktopLiveView,
++          managesProviders: currentSession.scopes.includes(AuthProvidersManageScope),
++          serverBrowser,
++          portDiscovery,
++          deviceService,
++          checkpointStore: checkpointStoreOpt,
++          serverSettings,
++          providerInstances,
++          runEffect: (eff, signal) => runEffect(eff, signal ? { signal } : undefined),
++          getThreadStatus: (id) =>
++            runEffect(
++              threadManagement.getThreadShell(id).pipe(
++                Effect.map((shell) => ({
++                  activeRunId: shell?.activeRunId ?? null,
++                  pendingRequestCount: shell?.pendingRuntimeRequest ? 1 : 0,
++                })),
++                Effect.orElseSucceed(() => ({ activeRunId: null, pendingRequestCount: 0 })),
++              ),
++            ),
++            dispatchMessage: (msg) =>
++              runEffect(
++                startup.enqueueCommand(
++                  ThreadMessageIntake.dispatchCommand(
++                    {
++                      type: "message.dispatch",
++                      threadId: msg.threadId,
++                      commandId: msg.commandId,
++                      messageId: msg.messageId,
++                      text: msg.text,
++                      attachments: [],
++                      dispatchMode: { type: "queue_after_active" },
++                      createdBy: "user",
++                      creationSource: "web",
++                    },
++                    { managesProviders: msg.managesProviders },
++                  ).pipe(Effect.provide(intakeContext)),
++                ),
++              ).then(() => {}),
++          });
++        });
+       const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
+       const storageCleanup = yield* StorageCleanup.StorageCleanup;
+       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
+@@ -2747,6 +2849,363 @@ export const layerWsRpc = (
          [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
          [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
          [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
@@ -3950,8 +4201,10 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f07
 +        [WS_METHODS.serverOmnitrixConfigUpdate]: Effect.fn("server.omnitrixConfigUpdate")(
 +          function* (input) {
 +            const homeDir = yield* HostProcess.HomeDirectory;
++            const updated=updateOmnitrixServerConfig(input.patch,config.stateDir);
++            if(!updated.modules.appTester.enabled) yield* Effect.promise(()=>tester.shutdown());
 +            return {
-+              config: updateOmnitrixServerConfig(input.patch, config.stateDir),
++              config: updated,
 +              helper: readOmnitrixHelperStatus(homeDir),
 +            };
 +          },
@@ -4005,7 +4258,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f07
          [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
          [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
          [WS_METHODS.serverReportClientActivity]: (input, metadata) =>
-@@ -3012,6 +3387,17 @@ export const layerWsRpc = (
+@@ -3012,6 +3471,17 @@ export const layerWsRpc = (
                  }),
              ),
            ),
@@ -4023,7 +4276,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f07
          [WS_METHODS.projectsReadFile]: (input) =>
            workspaceFileSystem.readFile(input).pipe(
              Effect.mapError(
-@@ -3067,6 +3453,17 @@ export const layerWsRpc = (
+@@ -3067,6 +3537,17 @@ export const layerWsRpc = (
          [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,
          [WS_METHODS.agentSessionsImport]: (input) =>
            agentSessionImporter.importRecentAgentThreads(input),
@@ -4041,15 +4294,96 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f07
          [WS_METHODS.assetsCreateUrl]:
            /* Request instrumentation already owns the span; keep this helper in that context. */
            Effect.fnUntraced(function* (input) {
-@@ -3611,6 +4008,7 @@ export const layer = Layer.unwrap(
+@@ -3287,6 +3768,67 @@ export const layerWsRpc = (
+               (unsubscribe) => Effect.sync(unsubscribe),
+             ),
+           ),
++        [WS_METHODS.testerRead]: Effect.fn("tester.read")(function* (input) {
++          const host = yield* makeTesterHost(input.threadId);
++          return yield* Effect.tryPromise({
++            try: async () => tester.readState(input.threadId, host.projectId, await host.probeContext()),
++            catch: testerError,
++          });
++        }),
++        [WS_METHODS.testerPreflight]: Effect.fn("tester.preflight")(function* (input) {
++          const host = yield* makeTesterHost(input.threadId);
++          return yield* Effect.tryPromise({
++            try: async () => tester.preflight(input.setup, await host.probeContext()),
++            catch: testerError,
++          });
++        }),
++        [WS_METHODS.testerSuggestions]: Effect.fn("tester.suggestions")(function* (input) {
++          const host = yield* makeTesterHost(input.threadId);
++          return yield* Effect.tryPromise({
++            try: () => tester.suggestions(host),
++            catch: testerError,
++          });
++        }),
++        [WS_METHODS.testerSubscribe]: (input) =>
++          Stream.callback<TesterEvent, TesterError>((queue) =>
++            Effect.gen(function* () {
++              const host = yield* makeTesterHost(input.threadId);
++              const initial = yield* Effect.tryPromise({
++                try: async () =>
++                  tester.readState(input.threadId, host.projectId, await host.probeContext()),
++                catch: testerError,
++              });
++              const nowMs = yield* Clock.currentTimeMillis;
++              yield* Queue.offer(queue, {
++                threadId: input.threadId,
++                sessionId: initial.activeRunId ?? "snapshot",
++                seq: initial.runs[0]?.eventSeq ?? 0,
++                at: nowMs,
++                kind: "snapshot",
++                state: initial,
++              });
++              const unsubscribe = tester.subscribe(
++                input.threadId,
++                (event) => {
++                  void Queue.offerUnsafe(queue, event);
++                },
++                input.afterSeq,
++              );
++              yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
++            }),
++          ),
++        [WS_METHODS.testerEvidence]: (input) =>
++          Effect.try({
++            try: () => tester.readEvidence(input.threadId, input.runId, input.seq),
++            catch: testerError,
++          }),
++        [WS_METHODS.testerCommand]: Effect.fn("tester.command")(function* (input) {
++          const host = yield* makeTesterHost(input.threadId);
++          return yield* Effect.tryPromise({
++            try: () => tester.command(input, host),
++            catch: testerError,
++          });
++        }),
+         [WS_METHODS.previewOpen]: (input) => previewManager.open(input),
+         [WS_METHODS.previewResize]: (input) => previewManager.resize(input),
+         [WS_METHODS.previewAdjust]: (input) => previewManager.adjust(input),
+@@ -3609,8 +4151,12 @@ export const WS_RPC_SERVER_OPTIONS = {
+ export const layer = Layer.unwrap(
+   Effect.gen(function* () {
      const serverBrowser = yield* ServerBrowser.ServerBrowser;
++    const testerConfig=yield* ServerConfig.ServerConfig;
++    const sharedTester=new TesterService(testerConfig.stateDir,()=>readOmnitrixServerConfig(testerConfig.stateDir).modules.appTester.enabled);
++    yield* Effect.addFinalizer(()=>Effect.promise(()=>sharedTester.shutdown()));
      const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
      const npmRelease = yield* NpmRelease.NpmRelease;
 +    const providerImport = yield* ProviderImportService.ProviderImportService;
      const pullRequests = yield* PullRequestService.PullRequestService;
      const issues = yield* IssueService.IssueService;
      const threadIssues = yield* ThreadIssueService.ThreadIssueService;
-@@ -3701,6 +4099,9 @@ export const layer = Layer.unwrap(
+@@ -3693,6 +4239,7 @@ export const layer = Layer.unwrap(
+               serverBrowser,
+               reportProfiles,
+               readSettingsClient(url.value),
++              sharedTester,
+             ).pipe(
+               Layer.provideMerge(RpcSerialization.layerJson),
+               // Handler-context reporters see only request defects, not server-wide defects.
+@@ -3701,6 +4248,9 @@ export const layer = Layer.unwrap(
                Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
                Layer.provide(ProviderMaintenanceRunner.layer),
                Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
@@ -4059,7 +4393,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..0a11bb22052b092c5cbe7fbdc93f3f07
                Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
                // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
                Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
-@@ -3771,4 +4172,12 @@ export const layer = Layer.unwrap(
+@@ -3771,4 +4321,12 @@ export const layer = Layer.unwrap(
        ),
      );
    }),

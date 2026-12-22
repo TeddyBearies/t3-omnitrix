@@ -5,6 +5,7 @@ export type ServerModuleId =
   | "notchHud"
   | "quickChat"
   | "openDesignStudio"
+  | "appTester"
   | "promptEnhancer"
   | "previewStudio"
   | "inlineMediaAndReasoning"
@@ -39,6 +40,10 @@ export interface OmnitrixServerModules {
   openDesignStudio: {
     enabled: boolean;
     autoStartHeadlessDaemon: boolean;
+  };
+  appTester: {
+    enabled: boolean;
+    desktopLiveView: boolean;
   };
   promptEnhancer: {
     enabled: boolean;
@@ -306,6 +311,17 @@ export const OMNITRIX_MODULE_CATALOG: readonly OmnitrixModuleDescriptor[] = [
     accent: "indigo",
   },
   {
+    id: "appTester",
+    scope: "server",
+    category: "ai-studio",
+    name: "App Tester",
+    tagline: "Watch AI & Playwright test your app beside chat",
+    description:
+      "Run AI vision sweeps, Playwright suites, and multi-loop bug-to-fix workflows with live viewing, takeover, and safe undo.",
+    canDisable: true,
+    accent: "emerald",
+  },
+  {
     id: "promptEnhancer",
     scope: "server",
     category: "ai-studio",
@@ -419,6 +435,7 @@ export function createDefaultServerConfig(
         enabled: powerEnabled,
         autoStartHeadlessDaemon: powerEnabled,
       },
+      appTester: { enabled: powerEnabled, desktopLiveView: powerEnabled },
       promptEnhancer: { enabled: modEnabled },
       previewStudio: { enabled: modEnabled, autoApplyLiveCode: false },
       inlineMediaAndReasoning: { enabled: modEnabled },
@@ -646,6 +663,13 @@ export function normalizeServerConfig(raw: unknown): OmnitrixServerConfig {
           def.modules.openDesignStudio.autoStartHeadlessDaemon,
         ),
       },
+      appTester: {
+        enabled: asBool(asObj(m.appTester).enabled, def.modules.appTester.enabled),
+        desktopLiveView: asBool(
+          asObj(m.appTester).desktopLiveView,
+          def.modules.appTester.desktopLiveView,
+        ),
+      },
       promptEnhancer: {
         enabled: asBool(pe.enabled, def.modules.promptEnhancer.enabled),
       },
@@ -862,6 +886,10 @@ export function applyServerConfigPatch(
     openDesignStudio: {
       ...current.modules.openDesignStudio,
       ...(patch.modules?.openDesignStudio ?? {}),
+    },
+    appTester: {
+      ...current.modules.appTester,
+      ...(patch.modules?.appTester ?? {}),
     },
     promptEnhancer: {
       ...current.modules.promptEnhancer,

@@ -117,6 +117,7 @@ export interface OmnitrixWatchCommandDriver {
   readonly openCommandPalette: () => void;
   readonly openQuickChat: (threadId?: string, environmentId?: string) => void;
   readonly openArtifacts: () => void;
+  readonly openTester?: (() => void) | undefined;
   readonly openUsage: (manage: boolean) => void;
   readonly openPullRequests: () => void;
   readonly openSettings: () => void;
@@ -1272,6 +1273,23 @@ export function buildOmnitrixWatchPods(input: {
                 );
                 flashCoreToast(ok ? "ok" : "warn", ok ? "Stopped" : "Failed");
                 showStatus(ok ? "Run stopped" : "Stop failed", ok ? "ok" : "warn");
+              },
+            },
+          ]
+        : []),
+      ...(commands.openTester
+        ? [
+            {
+              id: "tool:app-tester",
+              label: "App Tester",
+              category: "Workspace" as const,
+              description: "Watch Vision AI & Playwright test this app beside chat.",
+              glyphId: "appTester" as const,
+              kind: "leaf" as const,
+              engageCue: "OPEN",
+              onEngage: () => {
+                closeDial();
+                commands.openTester?.();
               },
             },
           ]
