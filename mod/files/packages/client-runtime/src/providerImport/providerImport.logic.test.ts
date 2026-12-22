@@ -13,6 +13,7 @@ import {
   computeSelectionTotals,
   computeSmartDefaultProjectSelection,
   filterProjectsByActiveSources,
+  selectMostRecentPaths,
   hasDetectedMigrationData,
   hasUnifiedProviderImportCapability,
   partitionImportSources,
@@ -176,6 +177,69 @@ describe("providerImport.logic", () => {
     });
   });
 
+  it("pre-selects a project that already exists only when it has new chats, and never a mirror folder", () => {
+    const hasNew = makeProject({
+      path: "/work/has-new",
+      alreadyImported: true,
+      projectId: "p1" as never,
+    });
+    const upToDate = makeProject({
+      path: "/work/up-to-date",
+      alreadyImported: true,
+      projectId: "p2" as never,
+      sources: [
+        {
+          instanceId: claudeId,
+          driver: claudeDriver,
+          chatCount: 4,
+          newChatCount: 0,
+          resumability: "native",
+        },
+      ],
+      newThreadCount: 0,
+    });
+    const mirror = makeProject({ path: "/home/.codex/.chatgpt-projects/g-p-1", mirror: true });
+    const rows = filterProjectsByActiveSources([hasNew, upToDate, mirror], null);
+    expect(computeSmartDefaultProjectSelection(rows, NOW).selectedPaths).toEqual(["/work/has-new"]);
+  });
+
+  it("offers the most recent folders that still have chats to bring in", () => {
+    const newest = makeProject({ path: "/work/newest", lastActiveAt: "2026-09-14T10:00:00.000Z" });
+    const middle = makeProject({ path: "/work/middle", lastActiveAt: "2026-08-01T10:00:00.000Z" });
+    const oldest = makeProject({ path: "/work/oldest", lastActiveAt: "2026-01-01T10:00:00.000Z" });
+    const mirror = makeProject({
+      path: "/home/.codex/.chatgpt-projects/g-p-1",
+      mirror: true,
+      lastActiveAt: "2026-09-15T10:00:00.000Z",
+    });
+    const nothingNew = makeProject({
+      path: "/work/nothing-new",
+      lastActiveAt: "2026-09-15T09:00:00.000Z",
+      sources: [
+        {
+          instanceId: claudeId,
+          driver: claudeDriver,
+          chatCount: 4,
+          newChatCount: 0,
+          resumability: "native",
+        },
+      ],
+    });
+    const rows = filterProjectsByActiveSources([oldest, mirror, middle, nothingNew, newest], null);
+    expect(selectMostRecentPaths(rows, 2)).toEqual(["/work/newest", "/work/middle"]);
+    expect(selectMostRecentPaths(rows)).toEqual(["/work/newest", "/work/middle", "/work/oldest"]);
+  });
+
+  it("counts archived projects that importing will restore", () => {
+    const archived = makeProject({ path: "/work/old", alreadyImported: true, archived: true });
+    const live = makeProject({ path: "/work/live", alreadyImported: true });
+    const rows = filterProjectsByActiveSources([archived, live], null);
+    expect(
+      computeSelectionTotals(rows, new Set(["/work/old", "/work/live"])).archivedProjectCount,
+    ).toBe(1);
+    expect(computeSelectionTotals(rows, new Set(["/work/live"])).archivedProjectCount).toBe(0);
+  });
+
   it("partitions sources cleanly into ready, disabled-detected, blocked, probe, and shared-home duplicates", () => {
     const partitioned = partitionImportSources([
       makeSource({ instanceId: claudeId, driver: claudeDriver, status: "ready" }),
@@ -230,6 +294,7 @@ describe("providerImport.logic", () => {
     expect(computeSelectionTotals(rows, selected)).toEqual({
       projectCount: 1,
       newProjectCount: 1,
+      archivedProjectCount: 0,
       chatCount: 5,
       newChatCount: 4,
       hasNativeResume: true,

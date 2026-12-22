@@ -11,6 +11,7 @@ import {
 } from "@t3tools/shared/omnitrixPaths";
 import {
   detectOmnitrixIdentity,
+  ensureLegacyScratchLink,
   migrateOfficialDataToOmnitrixIfNeeded,
 } from "./OmnitrixIdentity.ts";
 
@@ -68,7 +69,10 @@ describe("detectOmnitrixIdentity", () => {
       }),
     ).toBe(false);
 
-    fs.writeFileSync(path.join(resourcesDir, OMNITRIX_IDENTITY_MARKER_FILE), '{"app":"t3-omnitrix"}');
+    fs.writeFileSync(
+      path.join(resourcesDir, OMNITRIX_IDENTITY_MARKER_FILE),
+      '{"app":"t3-omnitrix"}',
+    );
     expect(
       detectOmnitrixIdentity({
         appPath: path.join(resourcesDir, "app.asar"),
@@ -159,5 +163,135 @@ describe("migrateOfficialDataToOmnitrixIfNeeded", () => {
     expect(second.migrated).toBe(false);
     expect(second.skippedReason).toBe("already-migrated");
     expect(fs.readFileSync(path.join(omnitrix, "settings.json"), "utf8")).toBe('{"theme":"light"}');
+  });
+});
+
+describe("ensureLegacyScratchLink", () => {
+  /** A T3 Code home with a used No project folder, copied into Omnitrix once. */
+  function makeCopiedHome(options?: {
+    readonly preexisting?: boolean;
+    readonly withLegacy?: boolean;
+  }) {
+    const root = makeTempDir("omnitrix-scratch-link-");
+    const officialStateDir = path.join(root, "userdata");
+    const omnitrixStateDir = path.join(root, "omnitrix", "userdata");
+    fs.mkdirSync(officialStateDir, { recursive: true });
+    fs.mkdirSync(omnitrixStateDir, { recursive: true });
+    const legacyDir = path.join(root, "scratch");
+    if (options?.withLegacy !== false) {
+      fs.mkdirSync(path.join(legacyDir, "2026-11-19-first-chat-abc12345"), { recursive: true });
+      fs.writeFileSync(
+        path.join(legacyDir, "2026-11-19-first-chat-abc12345", "notes.md"),
+        "keep me",
+      );
+    }
+    fs.writeFileSync(
+      path.join(omnitrixStateDir, OMNITRIX_MIGRATION_MARKER_FILE),
+      JSON.stringify({
+        migratedAt: "2026-12-17T16:26:48.000Z",
+        preexisting: options?.preexisting === true,
+      }),
+    );
+    return {
+      root,
+      officialStateDir,
+      omnitrixStateDir,
+      legacyDir,
+      linkPath: path.join(root, "omnitrix", "scratch"),
+    };
+  }
+
+  it("links the new No project folder to the old one without touching any chat folder", () => {
+    const home = makeCopiedHome();
+    const result = ensureLegacyScratchLink(home);
+    expect(result.outcome).toBe("linked");
+    expect(fs.lstatSync(home.linkPath).isSymbolicLink()).toBe(true);
+    expect(fs.realpathSync(home.linkPath)).toBe(fs.realpathSync(home.legacyDir));
+    expect(
+      fs.readFileSync(
+        path.join(home.linkPath, "2026-11-19-first-chat-abc12345", "notes.md"),
+        "utf8",
+      ),
+    ).toBe("keep me");
+    expect(fs.readdirSync(home.legacyDir)).toEqual(["2026-11-19-first-chat-abc12345"]);
+  });
+
+  it("is a no-op on the next launch", () => {
+    const home = makeCopiedHome();
+    expect(ensureLegacyScratchLink(home).outcome).toBe("linked");
+    expect(ensureLegacyScratchLink(home).outcome).toBe("already-linked");
+  });
+
+  it("repairs someone who was already broken by the first copy, because the marker already exists", () => {
+    const home = makeCopiedHome();
+    const viaMigrate = migrateOfficialDataToOmnitrixIfNeeded(home);
+    expect(viaMigrate.skippedReason).toBe("already-migrated");
+    expect(viaMigrate.scratchLink?.outcome).toBe("linked");
+  });
+
+  it("replaces an empty folder that is in the way", () => {
+    const home = makeCopiedHome();
+    fs.mkdirSync(home.linkPath);
+    fs.writeFileSync(path.join(home.linkPath, ".DS_Store"), "");
+    expect(ensureLegacyScratchLink(home).outcome).toBe("replaced-empty-folder");
+    expect(fs.lstatSync(home.linkPath).isSymbolicLink()).toBe(true);
+  });
+
+  it("leaves a folder that already holds chats exactly as it is", () => {
+    const home = makeCopiedHome();
+    fs.mkdirSync(path.join(home.linkPath, "2026-12-18-new-chat-def67890"), { recursive: true });
+    const result = ensureLegacyScratchLink(home);
+    expect(result.outcome).toBe("skipped");
+    expect(fs.lstatSync(home.linkPath).isSymbolicLink()).toBe(false);
+    expect(fs.readdirSync(home.linkPath)).toEqual(["2026-12-18-new-chat-def67890"]);
+  });
+
+  it("leaves a link that points somewhere else alone", () => {
+    const home = makeCopiedHome();
+    const elsewhere = path.join(home.root, "elsewhere");
+    fs.mkdirSync(elsewhere);
+    fs.mkdirSync(path.dirname(home.linkPath), { recursive: true });
+    fs.symlinkSync(elsewhere, home.linkPath, "dir");
+    const result = ensureLegacyScratchLink(home);
+    expect(result.outcome).toBe("skipped");
+    expect(fs.readlinkSync(home.linkPath)).toBe(elsewhere);
+  });
+
+  it("does nothing for a fresh install, a user with no old No project folder, or data that was not copied", () => {
+    const fresh = makeCopiedHome({ withLegacy: false });
+    expect(ensureLegacyScratchLink(fresh).outcome).toBe("not-needed");
+    expect(fs.existsSync(fresh.linkPath)).toBe(false);
+
+    const notCopied = makeCopiedHome({ preexisting: true });
+    expect(ensureLegacyScratchLink(notCopied).outcome).toBe("not-needed");
+    expect(fs.existsSync(notCopied.linkPath)).toBe(false);
+
+    const noMarker = makeCopiedHome();
+    fs.rmSync(path.join(noMarker.omnitrixStateDir, OMNITRIX_MIGRATION_MARKER_FILE));
+    expect(ensureLegacyScratchLink(noMarker).outcome).toBe("not-needed");
+  });
+
+  it("does nothing when both apps share one data folder", () => {
+    const root = makeTempDir("omnitrix-scratch-shared-");
+    const stateDir = path.join(root, "userdata");
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.mkdirSync(path.join(root, "scratch"));
+    expect(
+      ensureLegacyScratchLink({ officialStateDir: stateDir, omnitrixStateDir: stateDir }).outcome,
+    ).toBe("not-needed");
+  });
+
+  it("reports a failure instead of throwing, and changes nothing", () => {
+    const home = makeCopiedHome();
+    fs.chmodSync(path.dirname(home.linkPath), 0o500);
+    try {
+      const result = ensureLegacyScratchLink(home);
+      expect(result.outcome).toBe("failed");
+      expect(result.detail).toBeTruthy();
+      expect(fs.existsSync(home.linkPath)).toBe(false);
+      expect(fs.readdirSync(home.legacyDir)).toEqual(["2026-11-19-first-chat-abc12345"]);
+    } finally {
+      fs.chmodSync(path.dirname(home.linkPath), 0o700);
+    }
   });
 });

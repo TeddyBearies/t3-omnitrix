@@ -176,7 +176,9 @@ export function computeSmartDefaultProjectSelection(
   const cutoffMs = nowMs - RECENT_PROJECT_WINDOW_MS;
   const selectedPaths = rows
     .filter((row) => {
-      if (row.project.alreadyImported) return false;
+      if (row.project.mirror) return false;
+      // A project that is already here only needs its new chats; nothing new means nothing to pick.
+      if (row.project.alreadyImported) return row.newChatCount > 0;
       if (!row.project.git) return false;
       if (row.chatCount < DEFAULT_SELECTION_MIN_THREADS) return false;
       if (row.project.lastActiveAt === null) return false;
@@ -191,6 +193,28 @@ export function computeSmartDefaultProjectSelection(
     selectedPaths,
     isLowYield: rows.length > 0 && selectedPaths.length === 0,
   };
+}
+
+export const RECENT_SELECTION_COUNT = 5;
+
+/**
+ * The most recently active folders that still have chats to bring in, for a person who finds the
+ * default selection empty. Mirror folders are skipped because nobody works in them.
+ */
+export function selectMostRecentPaths(
+  rows: ReadonlyArray<FilteredProjectRow>,
+  count: number = RECENT_SELECTION_COUNT,
+): ReadonlyArray<string> {
+  return rows
+    .filter((row) => !row.project.mirror && row.newChatCount > 0)
+    .toSorted((left, right) => {
+      const leftMs = left.project.lastActiveAt === null ? 0 : Date.parse(left.project.lastActiveAt);
+      const rightMs =
+        right.project.lastActiveAt === null ? 0 : Date.parse(right.project.lastActiveAt);
+      return (Number.isFinite(rightMs) ? rightMs : 0) - (Number.isFinite(leftMs) ? leftMs : 0);
+    })
+    .slice(0, count)
+    .map((row) => row.project.path);
 }
 
 export function buildProviderImportStartPayload(input: {
@@ -269,6 +293,8 @@ export function computeSelectionTotals(
 ): {
   readonly projectCount: number;
   readonly newProjectCount: number;
+  /** Archived projects that importing will bring back. */
+  readonly archivedProjectCount: number;
   readonly chatCount: number;
   readonly newChatCount: number;
   readonly hasPortableHandoff: boolean;
@@ -276,6 +302,7 @@ export function computeSelectionTotals(
 } {
   let projectCount = 0;
   let newProjectCount = 0;
+  let archivedProjectCount = 0;
   let chatCount = 0;
   let newChatCount = 0;
   let hasPortableHandoff = false;
@@ -285,6 +312,7 @@ export function computeSelectionTotals(
     if (!selectedPaths.has(row.project.path)) continue;
     projectCount += 1;
     if (!row.project.alreadyImported) newProjectCount += 1;
+    if (row.project.archived === true) archivedProjectCount += 1;
     const explicitSessions = selectedSessionIdsByPath?.get(row.project.path);
     if (explicitSessions !== undefined && explicitSessions.size > 0) {
       chatCount += explicitSessions.size;
@@ -302,6 +330,7 @@ export function computeSelectionTotals(
   return {
     projectCount,
     newProjectCount,
+    archivedProjectCount,
     chatCount,
     newChatCount,
     hasPortableHandoff,

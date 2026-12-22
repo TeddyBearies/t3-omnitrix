@@ -70,6 +70,8 @@ With the matching T3 Code version installed, run this in PowerShell. Open Omnitr
 irm https://raw.githubusercontent.com/TeddyBearies/t3-omnitrix/main/install.ps1 | iex
 ```
 
+> **No project chats:** if you already used "No project" in T3 Code, T3 Omnitrix finds those chats through a link from `~/.t3/omnitrix/scratch` to `~/.t3/scratch`, so nothing moves. New No project chats started in T3 Omnitrix save their folders in the same place. Delete the link to undo it; your files stay where they are.
+
 ## Try it
 
 1. **Pick a setup.** Go to **Settings → Omnitrix → Overview** and choose **Essentials**, **Everything** or **Plain T3**. [Compare them below.](#pick-a-setup)

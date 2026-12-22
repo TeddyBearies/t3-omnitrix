@@ -711,6 +711,32 @@ index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..eee4e26f30aeb328387f0560e80fa2dc
    if (activeThreadKey !== null && supportsThreadFind) {
      actionItems.push({
        kind: "action",
+diff --git a/apps/web/src/components/NoActiveThreadState.tsx b/apps/web/src/components/NoActiveThreadState.tsx
+index 00838ac76e2c101949613c6da4c567f82370cb77..2c09b7801ed2c0319129367bfb74b9faf53a8589 100644
+--- a/apps/web/src/components/NoActiveThreadState.tsx
++++ b/apps/web/src/components/NoActiveThreadState.tsx
+@@ -3,8 +3,11 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
+ import { SidebarInset } from "./ui/sidebar";
+ import { isElectron } from "../env";
+ import { WorkspacePageHeader } from "./WorkspacePageHeader";
++import { ImportHistoryHint } from "./ImportHistoryHint";
++import { usePrimaryEnvironmentId } from "../state/environments";
+ 
+ export function NoActiveThreadState() {
++  const primaryEnvironmentId = usePrimaryEnvironmentId();
+   return (
+     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
+@@ -32,6 +35,9 @@ export function NoActiveThreadState() {
+                 <T>Select an existing thread or create a new one to get started.</T>
+               </EmptyDescription>
+             </EmptyHeader>
++            {primaryEnvironmentId ? (
++              <ImportHistoryHint environmentId={primaryEnvironmentId} />
++            ) : null}
+           </div>
+         </Empty>
+       </div>
 diff --git a/apps/web/src/components/ProjectComboboxRow.tsx b/apps/web/src/components/ProjectComboboxRow.tsx
 index 0ecc4ece2d0c22889694e468f5221a92d4b279aa..a174fb1d46dfb2a63864d4768cfe22462896cb5a 100644
 --- a/apps/web/src/components/ProjectComboboxRow.tsx
@@ -824,7 +850,7 @@ index b99591c92b1127071d98f8d60d1f61d0fbce4904..36c2e4dc9ad9e19379e10f583af5e00e
    it("keeps the viewport in place when showing more settled threads", async () => {
      using stack = new DisposableStack();
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..e7a224bfe85e061249fd6465c9be755465acfac8 100644
+index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..c17debe3813de388c7241bb39b381a3536bb216e 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
 @@ -75,8 +75,10 @@ import {
@@ -838,7 +864,14 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..e7a224bfe85e061249fd6465c9be7554
    useEffect,
    useLayoutEffect,
    useReducer,
-@@ -131,7 +133,9 @@ import {
+@@ -125,15 +127,18 @@ import {
+   useThreadSelectionStore,
+ } from "../threadSelectionStore";
+ import {
+-  canTurnThreadIntoProject,
++  threadProjectPromotion,
+   useAcknowledgeThreadWoke,
+   useThreadActions,
  } from "../hooks/useThreadActions";
  import { useHandleNewThread } from "../hooks/useHandleNewThread";
  import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
@@ -848,8 +881,19 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..e7a224bfe85e061249fd6465c9be7554
 +import { ProjectIconPickerDialog } from "./settings/ProjectIconPickerDialog";
  import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
  import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
++import { SidebarImportChatsButton } from "./import/SidebarImportChatsButton";
  import { registerSettleAndAdvance } from "../settleAndAdvance";
-@@ -853,9 +857,14 @@ function useSidebarLookups() {
+ import { startNewThreadFromContext } from "../lib/chatThreadActions";
+ import { useClientSettings } from "../hooks/useSettings";
+@@ -165,6 +170,7 @@ import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
+ import { appAtomRegistry } from "../rpc/atomRegistry";
+ import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
+ import { openGuestShareDialog } from "./chat/guestShareDialogState";
++import { openTurnIntoProjectDialog } from "./turnIntoProjectDialogState";
+ import {
+   buildThreadRouteParams,
+   resolveActiveThreadRouteRef,
+@@ -853,9 +859,14 @@ function useSidebarLookups() {
    };
  }
  
@@ -866,7 +910,15 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..e7a224bfe85e061249fd6465c9be7554
        {props.children}
        {props.isSelected ? (
          <span className="pointer-events-none absolute -right-1 -bottom-1 grid size-3 place-items-center rounded-full bg-primary ring-2 ring-popover">
-@@ -1244,6 +1253,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -937,7 +948,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+     unpinThread,
+     confirmAndUnpinThread,
+     setThreadAutoSettle,
+-    turnThreadIntoProject,
+     reorderPinnedThread,
+     reorderActiveThread,
+     markThreadUnread,
+@@ -1244,6 +1254,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      setProjectGroupPinned,
      toggleProjectGroupPin,
    } = useProjectPin();
@@ -888,7 +940,56 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..e7a224bfe85e061249fd6465c9be7554
    const handleProjectSettings = useStableCallback(
      (
        event: ReactMouseEvent<HTMLElement> | ReactKeyboardEvent<HTMLInputElement>,
-@@ -3085,6 +3109,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2657,6 +2682,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+                 projectRef.projectId === thread.projectId,
+             ),
+           ) ?? null;
++        const promotion = threadProjectPromotion(threadRef);
+         const clicked = await settlePromise(() =>
+           api.contextMenu.show(
+             buildThreadActionMenuItems({
+@@ -2683,7 +2709,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+               canShareWithGuest: appAtomRegistry.get(
+                 canShareWithGuestAtom(threadRef.environmentId),
+               ),
+-              canTurnIntoProject: canTurnThreadIntoProject(threadRef),
++              canTurnIntoProject: promotion === "available",
++              ...(promotion === "shared-folder"
++                ? { turnIntoProjectBlockedReason: "shared-folder" as const }
++                : {}),
+               canRename: !fromSearch,
+               supports: {
+                 settlement: configLoaded,
+@@ -2766,26 +2795,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+           case "unpin":
+             attemptUnpin(threadRef);
+             return;
+-          case "turn-into-project": {
+-            const result = await turnThreadIntoProject(threadRef);
+-            if (result._tag === "Success") {
+-              toastManager.add({
+-                type: "success",
+-                title: gt("Project created"),
+-                description: thread.title,
+-              });
+-            } else if (!isAtomCommandInterrupted(result)) {
+-              const error = squashAtomCommandFailure(result);
+-              toastManager.add(
+-                stackedThreadToast({
+-                  type: "error",
+-                  title: gt("Could not turn thread into a project"),
+-                  description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+-                }),
+-              );
+-            }
++          case "turn-into-project":
++            openTurnIntoProjectDialog(threadRef);
+             return;
+-          }
+           case "auto-settle:enabled":
+           case "auto-settle:disabled": {
+             const result = await setThreadAutoSettle(
+@@ -3085,6 +3097,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                      className="w-[min(18rem,var(--available-width))] overflow-hidden"
                      finalFocus={(closeType) => closeType === "keyboard"}
                    >
@@ -912,7 +1013,7 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..e7a224bfe85e061249fd6465c9be7554
                      <ComboboxSearchInput
                        aria-label={gt("Search projects")}
                        placeholder={gt("Search projects...")}
-@@ -3153,7 +3194,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3153,7 +3182,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                if (project) handleProjectSettings(event, project);
                              }}
                            >
@@ -932,7 +1033,7 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..e7a224bfe85e061249fd6465c9be7554
                                {project ? (
                                  <ProjectFavicon project={project} className="size-4 shrink-0" />
                                ) : (
-@@ -3170,6 +3222,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3170,6 +3210,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                              ) : null}
                              {project ? (
                                <ProjectRowActions
@@ -957,7 +1058,17 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..e7a224bfe85e061249fd6465c9be7554
                                  pin={
                                    canPinProject(project) ? (
                                      <ProjectPinButton
-@@ -3544,6 +3614,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3347,6 +3405,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+                     <PlusIcon className="-mx-0.5 size-3" />
+                     <T>Add project</T>
+                   </button>
++                  {primaryEnvironmentId ? (
++                    <SidebarImportChatsButton environmentId={primaryEnvironmentId} />
++                  ) : null}
+                 </>
+               ) : scopedProjectGroups.length > 0 ? (
+                 <>
+@@ -3544,6 +3605,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                        ];
                        for (const item of sidebarListItems) {
                          if (item.kind === "thread") {
@@ -965,7 +1076,7 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..e7a224bfe85e061249fd6465c9be7554
                            // Folders draw active rows in their own place below.
                            if (projectFolders !== null && item.section === "active") continue;
                            items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
-@@ -3617,17 +3688,31 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3617,17 +3679,31 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                              break;
                            case "working-header":
                              items.push(
@@ -1008,7 +1119,7 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..e7a224bfe85e061249fd6465c9be7554
                              );
                              break;
                            case "snoozed-header":
-@@ -3723,6 +3808,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3723,6 +3799,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
          </SidebarGroup>
        </SidebarContent>
        <SidebarChromeFooter />
@@ -5557,6 +5668,35 @@ index 5c1b4218117fc538b60ea0d9a37f08220f6212f9..d525b7efc43adf155eb0a31d06971bb8
  // Each part of the page is one band: its label on the left, its rows on the right.
  function WelcomeSection({
    title,
+diff --git a/apps/web/src/components/settings/AcpSessionManagementSection.tsx b/apps/web/src/components/settings/AcpSessionManagementSection.tsx
+index 063c57d1681f879199baa407f93d2cde175e3bf9..2fa59f50642a7656499693ac2a13e5855090076c 100644
+--- a/apps/web/src/components/settings/AcpSessionManagementSection.tsx
++++ b/apps/web/src/components/settings/AcpSessionManagementSection.tsx
+@@ -24,6 +24,7 @@ import { m } from "../../i18n/messages";
+ 
+ import { ensureLocalApi } from "../../localApi";
+ import { serverEnvironment } from "../../state/server";
++import { openCommandPalette } from "../../commandPaletteBus";
+ import { useAtomCommand } from "../../state/use-atom-command";
+ import { Button } from "../ui/button";
+ import { Input } from "../ui/input";
+@@ -434,6 +435,16 @@ function InstanceSessionManagement(
+                 {loggingOut ? gt("Logging out") : gt("Log out")}
+               </Button>
+             ) : null}
++            {canList && props.projects.length === 0 ? (
++              <Button
++                type="button"
++                size="sm"
++                variant="outline"
++                onClick={() => openCommandPalette({ open: "add-project" })}
++              >
++                {gt("Add project")}
++              </Button>
++            ) : null}
+             {canList && props.projects.length > 0 ? (
+               <>
+                 <Select
 diff --git a/apps/web/src/components/settings/AddProviderInstanceDialog.tsx b/apps/web/src/components/settings/AddProviderInstanceDialog.tsx
 index cd2edf604458a00e6efddf89f944c272df5205bb..2259e01e686cb0e86d90483f79a2bc9039fed7a1 100644
 --- a/apps/web/src/components/settings/AddProviderInstanceDialog.tsx
@@ -5947,6 +6087,64 @@ index 8c542294f4abbbc61be807051da11fe8074711d6..0a025abc8b46005d62974653daf65f8b
    it("restores a renamed scratch project's built-in name and icon", async () => {
      setup();
      state.projects = [{ ...asScratch(state.projects[0]!), faviconPath: null, projectIcon: null }];
+diff --git a/apps/web/src/components/settings/ProjectSettingsPanel.tsx b/apps/web/src/components/settings/ProjectSettingsPanel.tsx
+index 3a2ab9ad62418ef83fd001f207b6f21f9507ce86..da67136c7b3034f99ec1f1ce1619c79e743dc257 100644
+--- a/apps/web/src/components/settings/ProjectSettingsPanel.tsx
++++ b/apps/web/src/components/settings/ProjectSettingsPanel.tsx
+@@ -52,6 +52,7 @@ import {
+   canPickExternalProjectFavicon,
+   ProjectFaviconPickerDialog,
+ } from "./ProjectFaviconPickerDialog";
++import { CheckoutFolderStatus } from "./CheckoutFolderStatus";
+ import { ProjectActionsSettings } from "./ProjectActionsSettings";
+ import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
+ import {
+@@ -439,21 +440,31 @@ function ProjectDetail({
+   // A lone checkout is removed from the Danger section, but it still needs its grouping
+   // rule here so "Keep separate" can be undone.
+   const checkoutControls = (member: SidebarProjectGroupMember) => (
+-    <div className="flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-auto">
+-      <div className="min-w-0 flex-1 @min-[32rem]/settings-row:w-72 @min-[32rem]/settings-row:flex-none">
+-        <CheckoutGroupingSelect member={member} />
++    <div className="flex w-full min-w-0 flex-col items-end gap-1.5">
++      <CheckoutFolderStatus
++        environmentId={member.environmentId}
++        projectId={member.id}
++        workspaceRoot={member.workspaceRoot}
++        canPick={
++          member.environmentId === primaryEnvironmentId && editableIds.has(member.environmentId)
++        }
++      />
++      <div className="flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-auto">
++        <div className="min-w-0 flex-1 @min-[32rem]/settings-row:w-72 @min-[32rem]/settings-row:flex-none">
++          <CheckoutGroupingSelect member={member} />
++        </div>
++        {hasMultipleCheckouts ? (
++          <Button
++            size="sm"
++            variant="outline"
++            disabled={!editableIds.has(member.environmentId)}
++            onClick={() => void removeMembers([member])}
++            aria-label={gt("Remove checkout {path}", { path: member.workspaceRoot })}
++          >
++            {gt("Remove", { $context: "verb, removes a checkout" })}
++          </Button>
++        ) : null}
+       </div>
+-      {hasMultipleCheckouts ? (
+-        <Button
+-          size="sm"
+-          variant="outline"
+-          disabled={!editableIds.has(member.environmentId)}
+-          onClick={() => void removeMembers([member])}
+-          aria-label={gt("Remove checkout {path}", { path: member.workspaceRoot })}
+-        >
+-          {gt("Remove", { $context: "verb, removes a checkout" })}
+-        </Button>
+-      ) : null}
+     </div>
+   );
+   const checkoutChoices = (
 diff --git a/apps/web/src/components/settings/ProviderSettingsPanel.tsx b/apps/web/src/components/settings/ProviderSettingsPanel.tsx
 index 892c9cd219454e5716019e72ceb1a2d1fe999540..bab480ff27d6451a02810d1ec15a37294054407b 100644
 --- a/apps/web/src/components/settings/ProviderSettingsPanel.tsx
@@ -6479,6 +6677,82 @@ index 87c3a43a598ebe30b332ee6740a6101b83d0b27a..9bcecce6a5493cdc7e29dd61bbca83d3
              if (await installLocal(reportLocalError)) return;
              clearSavedUpdateEverythingResult();
            }
+diff --git a/apps/web/src/components/threadActionMenu.logic.test.ts b/apps/web/src/components/threadActionMenu.logic.test.ts
+index 0c13e765131ccea86ef54aa5a2f9a787955d3e2b..a730e25c374c5b3924cf6ddfaef5e9cc90c18f02 100644
+--- a/apps/web/src/components/threadActionMenu.logic.test.ts
++++ b/apps/web/src/components/threadActionMenu.logic.test.ts
+@@ -75,6 +75,32 @@ describe("buildThreadActionMenuItems", () => {
+     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
+   });
+ 
++  it("explains why turning into a project is unavailable instead of hiding it", () => {
++    const running = buildThreadActionMenuItems({
++      ...baseState,
++      isRunning: true,
++      canTurnIntoProject: true,
++    }).find((item) => item.id === "turn-into-project");
++    expect(running?.label).toContain("stop this chat first");
++
++    const shared = buildThreadActionMenuItems({
++      ...baseState,
++      turnIntoProjectBlockedReason: "shared-folder",
++    }).find((item) => item.id === "turn-into-project");
++    expect(shared?.disabled).toBe(true);
++    expect(shared?.label).toContain("shared folder");
++
++    const ready = buildThreadActionMenuItems({ ...baseState, canTurnIntoProject: true }).find(
++      (item) => item.id === "turn-into-project",
++    );
++    expect(ready?.disabled).toBeFalsy();
++    expect(ready?.label).toBe("Turn into project…");
++
++    expect(
++      buildThreadActionMenuItems(baseState).some((item) => item.id === "turn-into-project"),
++    ).toBe(false);
++  });
++
+   it("disables only rename where no inline title editor exists", () => {
+     const items = buildThreadActionMenuItems({ ...baseState, canRename: false });
+     expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(["rename"]);
+diff --git a/apps/web/src/components/threadActionMenu.logic.ts b/apps/web/src/components/threadActionMenu.logic.ts
+index dc2d7687a2be6055d04e5a177170cf5127db31e4..eb79899fcef0d55d4030872f9d7d11f45c42ecc0 100644
+--- a/apps/web/src/components/threadActionMenu.logic.ts
++++ b/apps/web/src/components/threadActionMenu.logic.ts
+@@ -123,6 +123,8 @@ export interface ThreadActionMenuState {
+   readonly canShareWithGuest?: boolean;
+   /** A No project thread with its own folder, on a server that can promote it. */
+   readonly canTurnIntoProject?: boolean;
++  /** A No project thread that cannot be promoted, shown greyed out so the reason is visible. */
++  readonly turnIntoProjectBlockedReason?: "shared-folder";
+ }
+ 
+ /** Local navigation, read markers, and copying remain available to read-only clients. */
+@@ -238,12 +240,23 @@ export function buildThreadActionMenuItems(
+       ? [
+           {
+             id: "turn-into-project" as const,
+-            label: resolve(msg("Turn into project")),
++            label: state.isRunning
++              ? resolve(msg("Turn into project (stop this chat first)"))
++              : resolve(msg("Turn into project…")),
+             icon: "folder-plus",
+             disabled: state.isRunning,
+           },
+         ]
+-      : []),
++      : state.turnIntoProjectBlockedReason === "shared-folder"
++        ? [
++            {
++              id: "turn-into-project" as const,
++              label: resolve(msg("Turn into project (this chat uses the shared folder)")),
++              icon: "folder-plus",
++              disabled: true,
++            },
++          ]
++        : []),
+     ...(state.supports.autoSettleOptOut
+       ? [
+           {
 diff --git a/apps/web/src/components/ui/combobox.tsx b/apps/web/src/components/ui/combobox.tsx
 index f26862cdfb40ac14b1dc33d0226e8a2e97bbf2fb..1bae8562b3fa2d040f5ce194aee03b655a894ea1 100644
 --- a/apps/web/src/components/ui/combobox.tsx
@@ -8446,6 +8720,147 @@ index 64a81e20a53e4c097382dcb3e75b948cf038f61c..6fccd21f50cd24d8fb7c7b1072e4c621
  export const WINDOW_OPTIONS = [
    { days: 1, label: msg("Past 24h"), command: "usage.period.day" },
    { days: 7, label: msg("7 days"), command: "usage.period.week" },
+diff --git a/apps/web/src/hooks/useThreadActionMenu.test.ts b/apps/web/src/hooks/useThreadActionMenu.test.ts
+index 3c8255b04c088a5ec87abaf133e742f42aeb9a33..2cf0b59914c9fcc6b3757e0a603e9630fbd5a106 100644
+--- a/apps/web/src/hooks/useThreadActionMenu.test.ts
++++ b/apps/web/src/hooks/useThreadActionMenu.test.ts
+@@ -119,7 +119,7 @@ vi.mock("./useSettings", () => ({
+     }),
+ }));
+ vi.mock("./useThreadActions", () => ({
+-  canTurnThreadIntoProject: () => false,
++  threadProjectPromotion: () => "unavailable",
+   useThreadActions: () =>
+     Object.fromEntries(
+       [
+diff --git a/apps/web/src/hooks/useThreadActionMenu.ts b/apps/web/src/hooks/useThreadActionMenu.ts
+index 4e5914d078c5799534d4e6234268cf57831b6f45..fe61d32b772243fb23c665fb78019ce2d3be2ed6 100644
+--- a/apps/web/src/hooks/useThreadActionMenu.ts
++++ b/apps/web/src/hooks/useThreadActionMenu.ts
+@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+ import { requestCustomSnooze } from "../components/CustomSnoozeDialog";
+ import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
++import { openTurnIntoProjectDialog } from "../components/turnIntoProjectDialogState";
+ import {
+   type AtomCommandResult,
+   isAtomCommandInterrupted,
+@@ -50,7 +51,7 @@ import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+ import { useCopyToClipboard } from "./useCopyToClipboard";
+ import { useNewThreadHandler } from "./useHandleNewThread";
+ import { useClientSettings } from "./useSettings";
+-import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
++import { threadProjectPromotion, useThreadActions } from "./useThreadActions";
+ 
+ function failureToast(title: string, error: unknown) {
+   toastManager.add(
+@@ -90,7 +91,6 @@ export function useThreadActionMenu(input: {
+     archiveThread,
+     deleteThread,
+     markThreadUnread,
+-    turnThreadIntoProject,
+   } = useThreadActions();
+   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
+     reportFailure: false,
+@@ -138,6 +138,7 @@ export function useThreadActionMenu(input: {
+       };
+       const isRegeneratingTitle = thread.titleRegeneration != null;
+       const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
++      const promotion = threadProjectPromotion(threadRef);
+       const items = buildThreadActionMenuItems({
+         canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
+         canFind: onFind !== undefined,
+@@ -153,7 +154,10 @@ export function useThreadActionMenu(input: {
+         supports,
+         snoozePresets,
+         canShareWithGuest,
+-        canTurnIntoProject: canTurnThreadIntoProject(threadRef),
++        canTurnIntoProject: promotion === "available",
++        ...(promotion === "shared-folder"
++          ? { turnIntoProjectBlockedReason: "shared-folder" as const }
++          : {}),
+       });
+       const clicked = await settlePromise(() => api.contextMenu.show(items, position));
+       if (clicked._tag === "Failure" || clicked.value === null) return;
+@@ -273,22 +277,9 @@ export function useThreadActionMenu(input: {
+         case "share-guest":
+           openGuestShareDialog(threadRef);
+           return;
+-        case "turn-into-project": {
+-          const result = await turnThreadIntoProject(threadRef);
+-          if (result._tag === "Success") {
+-            toastManager.add({
+-              type: "success",
+-              title: m(msg("Project created")),
+-              description: thread.title,
+-            });
+-          } else if (!isAtomCommandInterrupted(result)) {
+-            failureToast(
+-              m(msg("Could not turn thread into a project")),
+-              squashAtomCommandFailure(result),
+-            );
+-          }
++        case "turn-into-project":
++          openTurnIntoProjectDialog(threadRef);
+           return;
+-        }
+         case "copy-path": {
+           const workspacePath = thread.worktreePath ?? projectCwd;
+           if (!workspacePath) {
+diff --git a/apps/web/src/hooks/useThreadActions.ts b/apps/web/src/hooks/useThreadActions.ts
+index 2a591127044d129955e6e44b00f55da81c001cc4..33d312b7e2bb600cef53c3e7367f1c5883e10739 100644
+--- a/apps/web/src/hooks/useThreadActions.ts
++++ b/apps/web/src/hooks/useThreadActions.ts
+@@ -273,18 +273,31 @@ function clearDeletedThreadPanelState(ref: ScopedThreadRef) {
+   usePreviewMiniPlayerStore.getState().removeThread(ref);
+ }
+ 
+-/** A No project thread that already has its own folder, on a server that can promote it. */
+-export function canTurnThreadIntoProject(threadRef: ScopedThreadRef): boolean {
++export type ThreadProjectPromotion =
++  /** A No project chat with its own folder, on a server that can promote it. */
++  | "available"
++  /** A No project chat that shares the common folder, so it cannot become a project. */
++  | "shared-folder"
++  | "unavailable";
++
++export function threadProjectPromotion(threadRef: ScopedThreadRef): ThreadProjectPromotion {
+   const thread = readThreadShell(threadRef);
+   const config = appAtomRegistry.get(environmentServerConfigsAtom).get(threadRef.environmentId);
+-  if (!thread?.worktreePath || config?.environment.capabilities.threadProjectFromScratch !== true) {
+-    return false;
++  if (!thread || config?.environment.capabilities.threadProjectFromScratch !== true) {
++    return "unavailable";
+   }
+   const project = readProject({
+     environmentId: threadRef.environmentId,
+     projectId: thread.projectId,
+   });
+-  return project !== null && isScratchProject(project, config.scratchWorkspaceRoot);
++  if (project === null || !isScratchProject(project, config.scratchWorkspaceRoot)) {
++    return "unavailable";
++  }
++  return thread.worktreePath ? "available" : "shared-folder";
++}
++
++export function canTurnThreadIntoProject(threadRef: ScopedThreadRef): boolean {
++  return threadProjectPromotion(threadRef) === "available";
+ }
+ 
+ function threadOperationFailure(target: ScopedThreadRef) {
+@@ -1061,10 +1074,10 @@ export function useThreadActions() {
+     reorderActiveThread,
+     markThreadUnread,
+     setThreadAutoSettle,
+-    turnThreadIntoProject: (target: ScopedThreadRef) =>
++    turnThreadIntoProject: (target: ScopedThreadRef, title?: string) =>
+       createProjectFromThread({
+         environmentId: target.environmentId,
+-        input: { threadId: target.threadId },
++        input: { threadId: target.threadId, ...(title === undefined ? {} : { title }) },
+       }),
+   };
+ }
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
 index 5439ee39688eade31897af144b50a5f5383f290e..629e3447b8a40c3332a7a57aba43c1cc9611084b 100644
 --- a/apps/web/src/i18n/translations/de.json
@@ -31195,10 +31610,18 @@ index 0392f9245940654f09cff807eddff5719a3dcabf..cc2ed31ef02b1d943d884639369be314
    ChatSettingsProjectsRoute: ChatSettingsProjectsRoute,
    ChatSettingsProvidersRoute: ChatSettingsProvidersRoute,
 diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
-index 3cbef77306c8e7404433cb5f957a7aca8288fc66..1db2c6bc50230086ac7091467b05926a97ac96a3 100644
+index 3cbef77306c8e7404433cb5f957a7aca8288fc66..3db458bf85351b6c321ec45d5cc215a8eded1775 100644
 --- a/apps/web/src/routes/__root.tsx
 +++ b/apps/web/src/routes/__root.tsx
-@@ -33,6 +33,8 @@ import { DesktopWebLinkCoordinator } from "../components/desktop/DesktopWebLinkC
+@@ -19,6 +19,7 @@ import { AppSidebarLayout } from "../components/AppSidebarLayout";
+ import { CommandPalette } from "../components/CommandPalette";
+ import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
+ import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
++import { TurnIntoProjectDialogHost } from "../components/TurnIntoProjectDialog";
+ import { UseInAnotherAppDialogHost } from "../components/mcp/UseInAnotherAppDialog";
+ import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
+ import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
+@@ -33,6 +34,8 @@ import { DesktopWebLinkCoordinator } from "../components/desktop/DesktopWebLinkC
  import { RunningThreadKeepAlive } from "../components/desktop/RunningThreadKeepAlive";
  import { ReopenClosedViewShortcut } from "../components/ReopenClosedViewShortcut";
  import { ProjectCloneToastCoordinator } from "../components/ProjectCloneToastCoordinator";
@@ -31207,7 +31630,15 @@ index 3cbef77306c8e7404433cb5f957a7aca8288fc66..1db2c6bc50230086ac7091467b05926a
  import { ConnectDeviceApprovalCoordinator } from "../components/ConnectDeviceApprovalCoordinator";
  import { ChatGptWelcomeCoordinator } from "../components/settings/ChatGptWelcomeCoordinator";
  import { ThemeEditorHost } from "../components/settings/ThemeEditorHost";
-@@ -237,7 +239,9 @@ function RootRouteBranch() {
+@@ -201,6 +204,7 @@ function RootRouteBranch() {
+       <ConfirmDialogHost />
+       <CustomSnoozeDialogHost />
+       <GuestShareDialogHost />
++      <TurnIntoProjectDialogHost />
+       <ProjectCloneToastCoordinator />
+       <ConnectDeviceApprovalCoordinator />
+       <AddProjectToMachineDialogHost />
+@@ -237,7 +241,9 @@ function RootRouteBranch() {
            {appShell}
          </FirstRunGate>
        )}

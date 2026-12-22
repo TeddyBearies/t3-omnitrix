@@ -5,6 +5,7 @@ import {
   buildProviderImportStartPayload,
   computeSelectionTotals,
   computeSmartDefaultProjectSelection,
+  selectMostRecentPaths,
   filterProjectsByActiveSources,
   hasImportableHistory,
   isImportJobActive,
@@ -365,6 +366,11 @@ export function ProviderImportFlow({
 
   const selectAllProjects = () => {
     setSelectedPaths(new Set(rows.map((row) => row.project.path)));
+    setSelectedSessionIdsByPath(new Map());
+  };
+
+  const selectRecentProjects = () => {
+    setSelectedPaths(new Set(selectMostRecentPaths(rows)));
     setSelectedSessionIdsByPath(new Map());
   };
 
@@ -1035,6 +1041,11 @@ export function ProviderImportFlow({
                 >
                   <T>Choose projects</T>
                 </Button>
+                {selectMostRecentPaths(rows).length > 0 ? (
+                  <Button size="xs" variant="outline" onClick={selectRecentProjects}>
+                    <T>Pick the most recent</T>
+                  </Button>
+                ) : null}
                 <Button size="xs" onClick={selectAllProjects}>
                   <T>Select all</T>
                 </Button>
@@ -1051,6 +1062,14 @@ export function ProviderImportFlow({
                       )
                     : gt("No projects selected for import")}
                 </p>
+                {totals.archivedProjectCount > 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    {gt(
+                      "{count, plural, one {Brings back {count} archived project.} other {Brings back {count} archived projects.}}",
+                      { count: totals.archivedProjectCount },
+                    )}
+                  </p>
+                ) : null}
                 <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                   {readySourceNames.length > 0 ? <span>{readySourceNames.join(" · ")}</span> : null}
                   {totals.hasNativeResume ? (
@@ -1196,6 +1215,28 @@ export function ProviderImportFlow({
                                 {row.project.alreadyImported ? (
                                   <Badge variant="outline" size="sm">
                                     <T>In workspace</T>
+                                  </Badge>
+                                ) : null}
+                                {row.project.archived === true ? (
+                                  <Badge
+                                    variant="outline"
+                                    size="sm"
+                                    title={gt(
+                                      "Importing brings this project back from the archive.",
+                                    )}
+                                  >
+                                    <T>Archived</T>
+                                  </Badge>
+                                ) : null}
+                                {row.project.mirror === true ? (
+                                  <Badge
+                                    variant="outline"
+                                    size="sm"
+                                    title={gt(
+                                      "This folder only mirrors an app's own storage. Your code is probably somewhere else.",
+                                    )}
+                                  >
+                                    <T>Mirror folder</T>
                                   </Badge>
                                 ) : null}
                               </div>
