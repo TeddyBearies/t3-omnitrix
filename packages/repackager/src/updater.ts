@@ -1,4 +1,5 @@
 import * as childProcess from "node:child_process";
+import { fetchWithRetry } from "./net.js";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -234,7 +235,7 @@ export async function fetchLatestRelease(
   opts: { readonly paths?: UpdaterPaths; readonly fetchImpl?: FetchLike } = {},
 ): Promise<ReleaseLookup> {
   const paths = opts.paths ?? updaterPaths();
-  const doFetch = opts.fetchImpl ?? fetch;
+  const doFetch = opts.fetchImpl ?? fetchWithRetry;
   const url = `https://api.github.com/repos/${repo}/releases/latest`;
   const cache = readGithubCache(paths);
   const cached = cache.releases[url];
@@ -280,7 +281,7 @@ export async function fetchLatestRelease(
   return { release, rateLimited: false, stale: false };
 }
 
-async function getText(url: string, doFetch: FetchLike = fetch): Promise<string | null> {
+async function getText(url: string, doFetch: FetchLike = fetchWithRetry): Promise<string | null> {
   try {
     const res = await doFetch(url, { headers: { "User-Agent": GITHUB_HEADERS["User-Agent"] }, redirect: "follow" });
     return res.ok ? (await res.text()).trim() : null;
@@ -607,7 +608,7 @@ export async function checkForUpdates(
   opts: { readonly appPath?: string | null; readonly paths?: UpdaterPaths; readonly fetchImpl?: FetchLike } = {},
 ): Promise<UpdateCheck> {
   const paths = opts.paths ?? updaterPaths();
-  const doFetch = opts.fetchImpl ?? fetch;
+  const doFetch = opts.fetchImpl ?? fetchWithRetry;
   const installs = detectT3Installs(os.homedir(), process.platform, opts.appPath);
   const [official, omnitrix] = await Promise.all([
     fetchLatestRelease(OFFICIAL_REPO, { paths, fetchImpl: doFetch }),
@@ -783,8 +784,13 @@ export async function updateEverything(opts: {
     const downloads = path.join(paths.workDir, "downloads", tag);
     const archive = path.join(downloads, "t3-omnitrix-modpack.tar.gz");
     step(`Downloading Omnitrix ${tag}`);
-    const expected = (await getText(`${base}/t3-omnitrix-modpack.sha256`))?.split(/\s+/)[0]?.toLowerCase();
-    if (!expected) throw new Error(`Release ${tag} has no t3-omnitrix-modpack.sha256, so it can't be verified.`);
+    const checksum = await fetchWithRetry(`${base}/t3-omnitrix-modpack.sha256`).catch((error: unknown) => {
+      const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
+      throw new Error(`Couldn't reach GitHub to verify ${tag}: ${cause instanceof Error ? cause.message : String(cause)}`);
+    });
+    if (checksum.status === 404) throw new Error(`Release ${tag} has no t3-omnitrix-modpack.sha256, so it can't be verified.`);
+    if (!checksum.ok) throw new Error(`GitHub answered ${checksum.status} while verifying ${tag}. Try again in a moment.`);
+    const expected = (await checksum.text()).trim().split(/\s+/)[0]!.toLowerCase();
     if (!fs.existsSync(archive) || fileHash(archive, "sha256", "hex") !== expected) {
       downloadFile(`${base}/t3-omnitrix-modpack.tar.gz`, archive);
       step("Verifying checksum");
@@ -854,6 +860,8 @@ export async function updateEverything(opts: {
         buildMeta,
         workDir: paths.workDir,
       });
+      // Checked before anything is quit, so a bad build never replaces a working app.
+      runExec("codesign", ["--verify", "--deep", "--strict", staged]);
       step("Restarting Omnitrix");
       await quitMacApp(installs.omnitrixAppPath);
       swapBundle(staged, installs.omnitrixAppPath, backupAppPathFor(paths, installs.omnitrixAppPath));

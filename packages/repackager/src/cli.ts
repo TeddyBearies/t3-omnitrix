@@ -1,4 +1,5 @@
 import * as childProcess from "node:child_process";
+import { fetchWithRetry } from "./net.js";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -6,12 +7,14 @@ import * as path from "node:path";
 import * as url from "node:url";
 import { omnitrixPaths, readDeviceConfig, readServerConfig } from "@t3-omnitrix/config/node";
 import {
+  ASAR_ACTION,
   buildMacDragWatcher,
   detectT3Installs,
   type OmnitrixBuildMetadata,
   repackMacAppFromDists,
   repackWinAppFromDists,
   resolveModpackBaseAppDecision,
+  runBundledAsar,
   runExec,
   verifySourceFeatures,
 } from "./index.js";
@@ -91,7 +94,7 @@ async function downloadFile(url: string, destPath: string, showProgress: boolean
     return;
   }
   // Fallback to native fetch if curl is unavailable
-  const response = await fetch(url, { redirect: "follow" });
+  const response = await fetchWithRetry(url, { redirect: "follow" });
   if (!response.ok) {
     throw new Error(`Download failed (${response.status} ${response.statusText}): ${url}`);
   }
@@ -101,7 +104,7 @@ async function downloadFile(url: string, destPath: string, showProgress: boolean
 
 async function downloadTextOptional(url: string): Promise<string | null> {
   try {
-    const response = await fetch(url, { redirect: "follow" });
+    const response = await fetchWithRetry(url, { redirect: "follow" });
     if (!response.ok) return null;
     return (await response.text()).trim();
   } catch {
@@ -277,8 +280,15 @@ async function installFromModPack(params: {
 }
 
 async function main() {
+  // The in-app updater runs this on Omnitrix's own Electron, whose fs treats app.asar as a folder.
+  // Repacking has to read and write the archive itself.
+  (process as NodeJS.Process & { noAsar?: boolean }).noAsar = true;
   const args = process.argv.slice(2);
   const action = args[0];
+  if (action === ASAR_ACTION) {
+    await runBundledAsar(args.slice(1));
+    return;
+  }
   if (!action || action.startsWith("-")) {
     // Never fall through to a default: an install overwrites the app.
     console.log(

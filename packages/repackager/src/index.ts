@@ -618,12 +618,29 @@ export function runExec(
   return (res.stdout ?? "").trim();
 }
 
+export const ASAR_ACTION = "__asar";
+
+/** `extract <archive> <dir>` or `pack <dir> <archive> [--unpack <glob>]`, as the asar CLI takes them. */
+export async function runBundledAsar(args: readonly string[]): Promise<void> {
+  const asar = (await import("@electron/asar")).default;
+  const [command, from, to, flag, glob] = args;
+  if (command === "extract" && from && to) asar.extractAll(from, to);
+  else if (command === "pack" && from && to) {
+    await asar.createPackageWithOptions(from, to, flag === "--unpack" && glob ? { unpack: glob } : {});
+  } else throw new Error(`Unknown asar command: ${args.join(" ")}`);
+}
+
 export function runAsar(
   asarRunner: { kind: "bin"; path: string } | { kind: "npx" },
   asarArgs: string[],
 ): string {
   if (asarRunner.kind === "bin") {
     return runExec(process.execPath, [asarRunner.path, ...asarArgs]);
+  }
+  // The packaged repacker carries asar itself, so updating needs no Node, npm or network for it.
+  const self = process.argv[1];
+  if (self?.endsWith("omnitrix-repack.mjs")) {
+    return runExec(process.execPath, [self, ASAR_ACTION, ...asarArgs]);
   }
   const npxCmd = process.platform === "win32" ? "npx.cmd" : "npx";
   return runExec(npxCmd, ["--yes", "@electron/asar@3.4.1", ...asarArgs]);
