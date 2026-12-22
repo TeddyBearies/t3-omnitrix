@@ -242,8 +242,8 @@
     },
     {
       "path": "apps/desktop/src/omnitrix/chromastoneBundle.generated.ts",
-      "sha256": "1df993cff57e29646ed257225e6d402923ace25cb80ac75053628dd8b9b7e9e2",
-      "bytes": 126128
+      "sha256": "3d9a1a94916cacec9245b530d50a0bae8229f3741b53630a4d542174f40fbf84",
+      "bytes": 128424
     },
     {
       "path": "apps/desktop/src/omnitrix/chromastoneInstaller.test.ts",
