@@ -12,6 +12,7 @@ import * as ServerConfig from "../config.ts";
 import { updateOmnitrixServerConfig } from "../omnitrixConfig.ts";
 import {
   createPkcePair,
+  describeOAuthHttpFailure,
   ExternalMcpService,
   makeWithOptions,
   parseMcpJsonOrSsePayload,
@@ -345,5 +346,26 @@ describe("ExternalMcpService", () => {
     } finally {
       NodeFS.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("describeOAuthHttpFailure", () => {
+  it("reports a server outage without echoing the maintenance page", () => {
+    const html = "<!DOCTYPE html><html><head><title>Offline for Maintenance</title></head></html>";
+    const message = describeOAuthHttpFailure("OAuth client registration failed", 503, html);
+    expect(message).toContain("unavailable right now (HTTP 503)");
+    expect(message).not.toContain("<");
+  });
+
+  it("keeps a short plain-text reason for client errors", () => {
+    expect(describeOAuthHttpFailure("Token request failed", 400, '{"error":"invalid_grant"}')).toBe(
+      'Token request failed (400): {"error":"invalid_grant"}',
+    );
+  });
+
+  it("drops an HTML body on a client error", () => {
+    expect(describeOAuthHttpFailure("Token request failed", 404, "<html>nope</html>")).toBe(
+      "Token request failed (404).",
+    );
   });
 });

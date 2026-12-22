@@ -35,7 +35,10 @@ describe("brainstormPrompts", () => {
   it("builds deterministic sanitized snapshot paths under artifacts/", () => {
     const fixedDate = new Date(2026, 11, 20, 9, 5, 3);
     expect(
-      buildBrainstormSnapshotFilename("https://www.magicpath.ai/projects/checkout_v2?tab=1", fixedDate),
+      buildBrainstormSnapshotFilename(
+        "https://www.magicpath.ai/projects/checkout_v2?tab=1",
+        fixedDate,
+      ),
     ).toBe("artifacts/brainstorm-checkout-v2-20261220-090503.png");
     expect(buildBrainstormSnapshotFilename("https://www.magicpath.ai/", fixedDate)).toBe(
       "artifacts/brainstorm-www-magicpath-ai-20261220-090503.png",

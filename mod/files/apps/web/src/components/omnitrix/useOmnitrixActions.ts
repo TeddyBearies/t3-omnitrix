@@ -60,6 +60,7 @@ import type {
   OmnitrixRingFrame,
   OmnitrixStatusTone,
 } from "./omnitrixWheelTypes";
+import { openBrainstormForThread } from "~/components/brainstorm/brainstormPopupStore";
 
 export { assertAllBuiltInHandlersCovered, type BuiltInActionHandlerMap };
 
@@ -460,24 +461,9 @@ export function useOmnitrixActions(params: UseOmnitrixActionsParams) {
       openArtifacts: () => {
         openArtifactsModal();
       },
-      openBrainstorm: () => {
-        const targetRef =
-          shownThreadRef ??
-          (threads[0]
-            ? { environmentId: threads[0].environmentId, threadId: threads[0].id }
-            : null);
-        if (!targetRef) {
-          void navigate({ to: "/settings/omnitrix", hash: "omnitrix-brainstorm" });
-          return;
-        }
-        useRightPanelStore.getState().open(targetRef, "brainstorm");
-        if (!shownThreadRef) {
-          void navigate({
-            to: "/$environmentId/$threadId",
-            params: buildThreadRouteParams(targetRef),
-          });
-        }
-      },
+      ...(shownThreadRef
+        ? { openBrainstorm: () => openBrainstormForThread(shownThreadRef) }
+        : {}),
       openUsage: (manage) => {
         void navigate({
           to: "/usage",
@@ -579,22 +565,18 @@ export function useOmnitrixActions(params: UseOmnitrixActionsParams) {
             ...(projectId ? { targetProjectId: projectId } : {}),
           }),
         ),
-      sendClipToBrainstorm: (clipId) => {
-        const targetRef =
-          shownThreadRef ??
-          (threads[0]
-            ? { environmentId: threads[0].environmentId, threadId: threads[0].id }
-            : null);
-        if (!targetRef) return;
-        useBrainstormStore.getState().setPendingAction({ kind: "drop-clip", clipId });
-        useRightPanelStore.getState().open(targetRef, "brainstorm");
-        if (!shownThreadRef) {
-          void navigate({
-            to: "/$environmentId/$threadId",
-            params: buildThreadRouteParams(targetRef),
-          });
-        }
-      },
+      ...(shownThreadRef
+        ? {
+            sendClipToBrainstorm: (clipId: string) => {
+              useBrainstormStore.getState().setPendingAction({
+                kind: "drop-clip",
+                threadRef: shownThreadRef,
+                clipId,
+              });
+              openBrainstormForThread(shownThreadRef);
+            },
+          }
+        : {}),
     };
 
     return buildOmnitrixWatchPods({

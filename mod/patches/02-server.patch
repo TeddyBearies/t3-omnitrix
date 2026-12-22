@@ -244,6 +244,36 @@ index 44bca4bf208908636d3a471a5485dd6a0470bd25..74eece13ee8560b048ab809ad54df551
  export const layerAttachmentUploadRoute = HttpRouter.add(
    "POST",
    `${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/*`,
+diff --git a/apps/server/src/mcp/McpHttpServer.ts b/apps/server/src/mcp/McpHttpServer.ts
+index d7bea75493b73bd26e68947a98e760fb87242221..a26975a40d5567a6822d4a213765ed571294c903 100644
+--- a/apps/server/src/mcp/McpHttpServer.ts
++++ b/apps/server/src/mcp/McpHttpServer.ts
+@@ -61,6 +61,8 @@ import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
+ import { ThemeToolkit } from "./toolkits/theme/tools.ts";
+ import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
+ import { ProjectToolkit } from "./toolkits/project/tools.ts";
++import { BrainstormToolkit } from "./toolkits/brainstorm/tools.ts";
++import * as BrainstormHandlers from "./toolkits/brainstorm/handlers.ts";
+ import * as ProjectHandlers from "./toolkits/project/handlers.ts";
+ import { AttachmentToolkit } from "./toolkits/attachment/tools.ts";
+ import * as AttachmentHandlers from "./toolkits/attachment/handlers.ts";
+@@ -1353,6 +1355,8 @@ const layerThemeToolkit = toolkitRegistration(ThemeToolkit, ThemeHandlers.layer)
+   Layer.provide(ThreadCommandExecutor.layer),
+ );
+ 
++const layerBrainstormToolkit = toolkitRegistration(BrainstormToolkit, BrainstormHandlers.layer);
++
+ export const layerProjectRegistration = toolkitRegistration(ProjectToolkit, ProjectHandlers.layer);
+ 
+ export const layerAttachmentToolkit = toolkitRegistration(
+@@ -1427,6 +1431,7 @@ export const layerTools = Layer.mergeAll(
+   layerDeviceToolkit,
+   layerHtmlToolkit,
+   layerMessageToolkit,
++  layerBrainstormToolkit,
+ );
+ 
+ const layerToolExposure = Layer.effect(
 diff --git a/apps/server/src/mcp/McpSessionRegistry.ts b/apps/server/src/mcp/McpSessionRegistry.ts
 index 9a7142cea3dfa296daae309be5bc13e459e36d9c..d5720ec6ae8f57925bc010e1aeddb55a59ad4e5b 100644
 --- a/apps/server/src/mcp/McpSessionRegistry.ts
@@ -311,10 +341,10 @@ index 9a7142cea3dfa296daae309be5bc13e459e36d9c..d5720ec6ae8f57925bc010e1aeddb55a
          },
        };
 diff --git a/apps/server/src/observability/RpcInstrumentation.ts b/apps/server/src/observability/RpcInstrumentation.ts
-index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..8b039d904f9f787e66b3edd2c04b44fd5fa0d0c0 100644
+index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..403eaf890ea395c108c1eb2893450efc8aa065a5 100644
 --- a/apps/server/src/observability/RpcInstrumentation.ts
 +++ b/apps/server/src/observability/RpcInstrumentation.ts
-@@ -92,6 +92,16 @@ const RPC_AGGREGATES = {
+@@ -92,12 +92,28 @@ const RPC_AGGREGATES = {
    [WS_METHODS.serverRetryResourceTelemetry]: "server",
    [WS_METHODS.serverCheckOtlpEndpoint]: "server",
    [WS_METHODS.serverListTextGeneratorModels]: "server",
@@ -331,7 +361,19 @@ index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..8b039d904f9f787e66b3edd2c04b44fd
    [WS_METHODS.serverPrepareTriage]: "server",
    [WS_METHODS.serverGetUsageSummary]: "server",
    [WS_METHODS.serverRefreshUsageRates]: "server",
-@@ -173,6 +183,7 @@ const RPC_AGGREGATES = {
+   [WS_METHODS.serverSignalProcess]: "server",
+   [WS_METHODS.serverReportClientActivity]: "server",
+   [WS_METHODS.scheduledTasksSubscribe]: "scheduledTasks",
++  [WS_METHODS.brainstormSubscribe]: "server",
++  [WS_METHODS.brainstormSaveCanvas]: "server",
++  [WS_METHODS.brainstormSetProjectThread]: "server",
++  [WS_METHODS.brainstormEditDoc]: "server",
++  [WS_METHODS.brainstormSaveAsset]: "server",
++  [WS_METHODS.brainstormReadAsset]: "server",
+   [WS_METHODS.scheduledTasksUpsert]: "scheduledTasks",
+   [WS_METHODS.scheduledTasksSetEnabled]: "scheduledTasks",
+   [WS_METHODS.scheduledTasksDelete]: "scheduledTasks",
+@@ -173,6 +189,7 @@ const RPC_AGGREGATES = {
    [WS_METHODS.subscribeProjectClones]: "source-control",
    [WS_METHODS.projectsListEntries]: "workspace",
    [WS_METHODS.projectsListIgnoredFiles]: "workspace",
@@ -339,7 +381,7 @@ index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..8b039d904f9f787e66b3edd2c04b44fd
    [WS_METHODS.projectsReadFile]: "workspace",
    [WS_METHODS.projectsSearchContents]: "workspace",
    [WS_METHODS.projectsSearchEntries]: "workspace",
-@@ -185,6 +196,12 @@ const RPC_AGGREGATES = {
+@@ -185,6 +202,12 @@ const RPC_AGGREGATES = {
    [WS_METHODS.filesystemGetMetadata]: "workspace",
    [WS_METHODS.agentSessionsScan]: "workspace",
    [WS_METHODS.agentSessionsImport]: "workspace",
@@ -733,7 +775,7 @@ index 088b4d386d1772a91dad54a55ca9a32ad47d57e5..75f9f2031f7cb316a3ff903aa5232f45
          (effect, input) =>
            effect.pipe(
 diff --git a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
-index d423d0c2ea6754950afd79ba29436af8ba5af814..de7955e9f097f06659540875049953a8ed940ab9 100644
+index d423d0c2ea6754950afd79ba29436af8ba5af814..37fe4c6cdc88f7314d616f049c8fc0b0b730c929 100644
 --- a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
 +++ b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
 @@ -1,4 +1,6 @@
@@ -743,7 +785,23 @@ index d423d0c2ea6754950afd79ba29436af8ba5af814..de7955e9f097f06659540875049953a8
  import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
  import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
  import {
-@@ -285,6 +287,7 @@ export const layer: Layer.Layer<
+@@ -40,6 +42,7 @@ import {
+ import { withTurnStartReservation, withWorkspaceLease } from "../workspace/workspaceLease.ts";
+ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+ import * as ProjectService from "../project/ProjectService.ts";
++import * as BrainstormTurnNote from "../brainstorm/brainstormTurnNote.ts";
+ import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
+ import * as ServerSettings from "../serverSettings.ts";
+ import { makeRestoreMissingWorktree } from "../workspace/restoreMissingWorktree.ts";
+@@ -278,6 +281,7 @@ export const layer: Layer.Layer<
+     const fileSystem = yield* FileSystem.FileSystem;
+     const path = yield* Path.Path;
+     const projects = yield* ProjectService.ProjectService;
++    const withCanvasNote = yield* BrainstormTurnNote.make(projects);
+     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
+     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+@@ -285,6 +289,7 @@ export const layer: Layer.Layer<
      const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
      const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
      const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
@@ -751,7 +809,7 @@ index d423d0c2ea6754950afd79ba29436af8ba5af814..de7955e9f097f06659540875049953a8
  
      // Build draining callbacks outside startup scope so they cannot retain full thread history.
      const makeRunControls = (input: {
-@@ -803,6 +806,30 @@ export const layer: Layer.Layer<
+@@ -803,6 +808,30 @@ export const layer: Layer.Layer<
            return;
          }
        }
@@ -782,6 +840,28 @@ index d423d0c2ea6754950afd79ba29436af8ba5af814..de7955e9f097f06659540875049953a8
        const recreateResult = yield* Effect.result(restoreMissingWorktree(projection.thread));
        if (recreateResult._tag === "Failure") {
          if (input.willRetry === true) return yield* recreateResult.failure;
+@@ -986,12 +1015,15 @@ export const layer: Layer.Layer<
+       });
+       let effectiveHandoffs = handoffs;
+       let resumeFellBack = false;
+-      const userText = withMessageSenderNote(
+-        providerMessage,
+-        projectComposerContextForProvider({
+-          text: providerMessage.text,
+-          records: providerMessage.context?.records ?? [],
+-        }),
++      const userText = yield* withCanvasNote(
++        projection.thread,
++        withMessageSenderNote(
++          providerMessage,
++          projectComposerContextForProvider({
++            text: providerMessage.text,
++            records: providerMessage.context?.records ?? [],
++          }),
++        ),
+       );
+       // Native goal commands go verbatim; handoff history waits a turn.
+       const goalDriver =
 diff --git a/apps/server/src/orchestration-v2/RunExecutionService.test.ts b/apps/server/src/orchestration-v2/RunExecutionService.test.ts
 index bbac6607820d8f7f0c846e5d1a82b6191a610701..18753b865ac5de705d2a0d0780e7fb95f7c7156f 100644
 --- a/apps/server/src/orchestration-v2/RunExecutionService.test.ts
@@ -3056,6 +3136,17 @@ index 43f57bb99a77726035ea29955a7ae2ecd13ea81e..f9d2cb5c48d8dd86b879e4a3cbd2caa2
      const providersRef = yield* Ref.make<ReadonlyArray<ServerProvider>>(
        bootProviders.map((provider) => classifyCompatibility(provider, initialManifest)),
      );
+diff --git a/apps/server/src/provider/agentContextBudget.json b/apps/server/src/provider/agentContextBudget.json
+index 5f44bd54c29f80a03924948a3ecf8c23803daa8c..95b306f095d255fe97cae2880ef4192593a9d40f 100644
+--- a/apps/server/src/provider/agentContextBudget.json
++++ b/apps/server/src/provider/agentContextBudget.json
+@@ -1,5 +1,5 @@
+ {
+   "claudeSystemAppendBytes": 6245,
+   "codexAdditionalContextBytes": 7639,
+-  "mcpToolListJsonBytes": 57321
++  "mcpToolListJsonBytes": 59130
+ }
 diff --git a/apps/server/src/provider/antigravityUsageLimits.test.ts b/apps/server/src/provider/antigravityUsageLimits.test.ts
 index eec70e2e44fcee8c66fce006c69ce63880aa3172..2a6bd140902fe986cd1b29f1a261230abc814f78 100644
 --- a/apps/server/src/provider/antigravityUsageLimits.test.ts
@@ -3443,7 +3534,7 @@ index ba1263ef704bbc22a5e9b079bd5552b87a388869..2e6960ec86108a41265000ad00fb5721
  
  function scopedWindow(
 diff --git a/apps/server/src/server.ts b/apps/server/src/server.ts
-index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..fb0a7ff4f147402c806c0b025dd665107bf9c0f0 100644
+index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..0555c5875eaa24843d6700cb0ecbc8c080d77e88 100644
 --- a/apps/server/src/server.ts
 +++ b/apps/server/src/server.ts
 @@ -88,6 +88,8 @@ import * as SecretResolver from "./secrets/SecretResolver.ts";
@@ -3480,13 +3571,11 @@ index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..fb0a7ff4f147402c806c0b025dd66510
      ServerHttp.layerAttachmentUploadRoute,
      GuestHttp.layer,
      DeviceHubProxy.layer,
-@@ -1362,14 +1368,20 @@ const layerMakeServer = Layer.unwrap(
+@@ -1362,14 +1368,18 @@ const layerMakeServer = Layer.unwrap(
        HeapSnapshot.layer,
      );
  
-+    const layerExternalMcp = ExternalMcpService.layer.pipe(
-+      Layer.provide(ServerSecretStore.layer),
-+    );
++    const layerExternalMcp = ExternalMcpService.layer.pipe(Layer.provide(ServerSecretStore.layer));
 +
      return layerServerApplication.pipe(
        Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
@@ -3787,7 +3876,7 @@ index c96497c76a2c3f86de29ea35a31648ec896cc336..35933c4ea0c405db0391e6e0769adc2c
    Layer.mock(SourceControlDiscovery.SourceControlDiscovery)({}),
    Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
 diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
-index 7b4c232b92680e2d8f80199b61bfa58484f28d05..8d7aea5d08fe5b2c566d4c1e192dc348f2df6c56 100644
+index 7b4c232b92680e2d8f80199b61bfa58484f28d05..a514fd904e1eb3fdf6e72142019ebe5cde113b7d 100644
 --- a/apps/server/src/ws.ts
 +++ b/apps/server/src/ws.ts
 @@ -1,4 +1,6 @@
@@ -3843,7 +3932,15 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..8d7aea5d08fe5b2c566d4c1e192dc348
  import { RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
  
  import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
-@@ -286,6 +306,8 @@ import {
+@@ -127,6 +147,7 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
+ import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
+ import * as DocumentText from "./provider/DocumentText.ts";
+ import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
++import * as BrainstormRpc from "./brainstorm/brainstormRpc.ts";
+ import * as SecretRequests from "./secrets/SecretRequests.ts";
+ import * as GuestShareService from "./guest/GuestShareService.ts";
+ import {
+@@ -286,6 +307,8 @@ import {
  } from "@t3tools/shared/usageLimits";
  import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
  import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
@@ -3852,7 +3949,15 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..8d7aea5d08fe5b2c566d4c1e192dc348
  import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
  import { requestUrl } from "./requestUrl.ts";
  
-@@ -1524,6 +1546,7 @@ export const layerWsRpc = (
+@@ -1457,6 +1480,7 @@ export const layerWsRpc = (
+       const scratchThreadPromotion = yield* ScratchThreadPromotion.ScratchThreadPromotion;
+       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
+       const threadSearch = yield* ThreadSearch.ThreadSearch;
++      const brainstorm = yield* BrainstormRpc.make(projectService);
+ 
+       const providerSessionsV2 = yield* ProviderSessionManager.ProviderSessionManagerV2;
+       const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
+@@ -1524,6 +1548,7 @@ export const layerWsRpc = (
        const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
        const agentSessionScanner = yield* AgentSessionScanner.AgentSessionScanner;
        const agentSessionImporter = yield* AgentSessionImporter.AgentSessionImporter;
@@ -3860,7 +3965,20 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..8d7aea5d08fe5b2c566d4c1e192dc348
        const checkpointDiffQuery = yield* CheckpointDiffQuery.CheckpointDiffQuery;
        const nativeChildWork = yield* NativeChildWorkQuery.NativeChildWorkQuery;
        const keybindings = yield* Keybindings.Keybindings;
-@@ -2747,6 +2770,420 @@ export const layerWsRpc = (
+@@ -2338,6 +2363,12 @@ export const layerWsRpc = (
+           providerSessionManager.subscribePromptSuggestion(input.threadId),
+         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
+           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
++        [WS_METHODS.brainstormSubscribe]: (input) => brainstorm.subscribe(input),
++        [WS_METHODS.brainstormSaveCanvas]: (input) => brainstorm.saveCanvas(input),
++        [WS_METHODS.brainstormSetProjectThread]: (input) => brainstorm.setProjectThread(input),
++        [WS_METHODS.brainstormEditDoc]: (input) => brainstorm.editDoc(input),
++        [WS_METHODS.brainstormSaveAsset]: (input) => brainstorm.saveAsset(input),
++        [WS_METHODS.brainstormReadAsset]: (input) => brainstorm.readAsset(input),
+         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
+         [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
+           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
+@@ -2747,6 +2778,420 @@ export const layerWsRpc = (
          [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
          [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
          [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
@@ -4281,7 +4399,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..8d7aea5d08fe5b2c566d4c1e192dc348
          [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
          [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
          [WS_METHODS.serverReportClientActivity]: (input, metadata) =>
-@@ -3012,6 +3449,17 @@ export const layerWsRpc = (
+@@ -3012,6 +3457,17 @@ export const layerWsRpc = (
                  }),
              ),
            ),
@@ -4299,7 +4417,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..8d7aea5d08fe5b2c566d4c1e192dc348
          [WS_METHODS.projectsReadFile]: (input) =>
            workspaceFileSystem.readFile(input).pipe(
              Effect.mapError(
-@@ -3067,6 +3515,17 @@ export const layerWsRpc = (
+@@ -3067,6 +3523,17 @@ export const layerWsRpc = (
          [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,
          [WS_METHODS.agentSessionsImport]: (input) =>
            agentSessionImporter.importRecentAgentThreads(input),
@@ -4317,7 +4435,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..8d7aea5d08fe5b2c566d4c1e192dc348
          [WS_METHODS.assetsCreateUrl]:
            /* Request instrumentation already owns the span; keep this helper in that context. */
            Effect.fnUntraced(function* (input) {
-@@ -3611,6 +4070,7 @@ export const layer = Layer.unwrap(
+@@ -3611,6 +4078,7 @@ export const layer = Layer.unwrap(
      const serverBrowser = yield* ServerBrowser.ServerBrowser;
      const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
      const npmRelease = yield* NpmRelease.NpmRelease;
@@ -4325,7 +4443,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..8d7aea5d08fe5b2c566d4c1e192dc348
      const pullRequests = yield* PullRequestService.PullRequestService;
      const issues = yield* IssueService.IssueService;
      const threadIssues = yield* ThreadIssueService.ThreadIssueService;
-@@ -3701,6 +4161,9 @@ export const layer = Layer.unwrap(
+@@ -3701,6 +4169,9 @@ export const layer = Layer.unwrap(
                Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
                Layer.provide(ProviderMaintenanceRunner.layer),
                Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
@@ -4335,7 +4453,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..8d7aea5d08fe5b2c566d4c1e192dc348
                Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
                // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
                Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
-@@ -3771,4 +4234,12 @@ export const layer = Layer.unwrap(
+@@ -3771,4 +4242,12 @@ export const layer = Layer.unwrap(
        ),
      );
    }),

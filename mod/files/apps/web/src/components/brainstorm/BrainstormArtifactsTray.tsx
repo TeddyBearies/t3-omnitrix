@@ -74,9 +74,9 @@ interface BrainstormArtifactsTrayProps {
   readonly refreshNonce?: number;
   readonly onClose: () => void;
   readonly onDropArtifact: (project: Project, item: ArtifactItem) => void;
-  readonly onIdeateArtifact: (project: Project, item: ArtifactItem) => void;
+  readonly onIdeateArtifact?: ((project: Project, item: ArtifactItem) => void) | undefined;
   readonly onDropClip: (clip: DesktopOmnitrixClip) => void;
-  readonly onClipToChat: (clip: DesktopOmnitrixClip) => void;
+  readonly onClipToChat?: ((clip: DesktopOmnitrixClip) => void) | undefined;
 }
 
 export function BrainstormArtifactsTray({
@@ -239,7 +239,7 @@ export function BrainstormArtifactsTray({
           <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
             {project === null ? (
               <p className="p-3 text-center text-[11px] text-muted-foreground">
-                Open a project thread to browse workspace artifacts.
+                Open a project to browse workspace artifacts.
               </p>
             ) : isLoading && filteredArtifacts.length === 0 ? (
               <div className="flex items-center justify-center gap-1.5 p-4 text-[11px] text-muted-foreground">
@@ -259,7 +259,7 @@ export function BrainstormArtifactsTray({
                     item={item}
                     busy={busyKey === `artifact:${item.path}`}
                     onDrop={() => onDropArtifact(project, item)}
-                    onIdeate={() => onIdeateArtifact(project, item)}
+                    onIdeate={onIdeateArtifact && (() => onIdeateArtifact(project, item))}
                   />
                 ))}
               </ul>
@@ -285,7 +285,7 @@ export function BrainstormArtifactsTray({
                     clip={clip}
                     busy={busyKey === `clip:${clip.id}`}
                     onDrop={() => onDropClip(clip)}
-                    onToChat={() => onClipToChat(clip)}
+                    onToChat={onClipToChat && (() => onClipToChat(clip))}
                   />
                 ))}
               </ul>
@@ -308,13 +308,17 @@ function TrayArtifactRow({
   readonly item: ArtifactItem;
   readonly busy: boolean;
   readonly onDrop: () => void;
-  readonly onIdeate: () => void;
+  readonly onIdeate?: (() => void) | undefined;
 }) {
   const asset = useAssetUrlState(
     item.isImage ? project.environmentId : null,
-    item.isImage ? { _tag: "draft-workspace-file", cwd: project.workspaceRoot, path: item.path } : null,
+    item.isImage
+      ? { _tag: "draft-workspace-file", cwd: project.workspaceRoot, path: item.path }
+      : null,
   );
-  const drag = useNativeFileDrag(project.environmentId, () => fullWorkspacePath(project, item.path));
+  const drag = useNativeFileDrag(project.environmentId, () =>
+    fullWorkspacePath(project, item.path),
+  );
   const Icon = artifactCategoryIcon(item.category);
   const canDrag = drag.draggable === true;
 
@@ -346,9 +350,7 @@ function TrayArtifactRow({
           <div className="truncate text-[11px] font-medium text-foreground" title={item.path}>
             {item.name}
           </div>
-          <div className="truncate text-[10px] text-muted-foreground">
-            {item.folder || "Root"}
-          </div>
+          <div className="truncate text-[10px] text-muted-foreground">{item.folder || "Root"}</div>
         </div>
       </div>
 
@@ -360,18 +362,24 @@ function TrayArtifactRow({
             onClick={onDrop}
             className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 hover:bg-amber-500/20 disabled:opacity-50 dark:text-amber-300"
           >
-            {busy ? <Loader2Icon className="size-2.5 animate-spin" /> : <ImageIcon className="size-2.5" />}
+            {busy ? (
+              <Loader2Icon className="size-2.5 animate-spin" />
+            ) : (
+              <ImageIcon className="size-2.5" />
+            )}
             <span>Drop on Canvas</span>
           </button>
         ) : null}
-        <button
-          type="button"
-          onClick={onIdeate}
-          className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-border/70 bg-background px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:bg-accent"
-        >
-          <SparklesIcon className="size-2.5" />
-          <span>Ideate</span>
-        </button>
+        {onIdeate ? (
+          <button
+            type="button"
+            onClick={onIdeate}
+            className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-border/70 bg-background px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:bg-accent"
+          >
+            <SparklesIcon className="size-2.5" />
+            <span>Ideate</span>
+          </button>
+        ) : null}
       </div>
     </li>
   );
@@ -386,7 +394,7 @@ function TrayClipRow({
   readonly clip: DesktopOmnitrixClip;
   readonly busy: boolean;
   readonly onDrop: () => void;
-  readonly onToChat: () => void;
+  readonly onToChat?: (() => void) | undefined;
 }) {
   const isImageClip =
     clip.kind === "image" ||
@@ -428,18 +436,24 @@ function TrayClipRow({
             onClick={onDrop}
             className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 hover:bg-amber-500/20 disabled:opacity-50 dark:text-amber-300"
           >
-            {busy ? <Loader2Icon className="size-2.5 animate-spin" /> : <ImageIcon className="size-2.5" />}
+            {busy ? (
+              <Loader2Icon className="size-2.5 animate-spin" />
+            ) : (
+              <ImageIcon className="size-2.5" />
+            )}
             <span>Drop on Canvas</span>
           </button>
         ) : null}
-        <button
-          type="button"
-          onClick={onToChat}
-          className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-border/70 bg-background px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:bg-accent"
-        >
-          <SendIcon className="size-2.5" />
-          <span>To Chat</span>
-        </button>
+        {onToChat ? (
+          <button
+            type="button"
+            onClick={onToChat}
+            className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-border/70 bg-background px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:bg-accent"
+          >
+            <SendIcon className="size-2.5" />
+            <span>To Chat</span>
+          </button>
+        ) : null}
       </div>
     </li>
   );

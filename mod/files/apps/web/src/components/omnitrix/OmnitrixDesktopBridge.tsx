@@ -91,6 +91,7 @@ import {
   readOmnitrixNotchPrefs,
   useOmnitrixNotchPrefs,
 } from "./notchPreferences";
+import { openBrainstormForThread } from "~/components/brainstorm/brainstormPopupStore";
 
 export function OmnitrixDesktopBridge() {
   const omnitrixConfig = useOmnitrixConfig();
@@ -337,8 +338,7 @@ export function OmnitrixDesktopBridge() {
       threadId: topQuestionThread.id,
       threadTitle: topQuestionThread.title || "Waiting thread",
       requestId: first.requestId,
-      responseCapability:
-        first.responseCapability === "not_resumable" ? "not_resumable" : "live",
+      responseCapability: first.responseCapability === "not_resumable" ? "not_resumable" : "live",
       dismissible: first.dismissible,
       questions: first.questions.map((q) => ({
         id: q.id,
@@ -428,11 +428,11 @@ export function OmnitrixDesktopBridge() {
     );
     return Boolean(
       match &&
-        resolveArtifactsScope(
-          match,
-          currentShell,
-          serverConfigs.get(match.environmentId)?.scratchWorkspaceRoot,
-        ),
+      resolveArtifactsScope(
+        match,
+        currentShell,
+        serverConfigs.get(match.environmentId)?.scratchWorkspaceRoot,
+      ),
     );
   }, [projects, currentShell, serverConfigs]);
 
@@ -840,26 +840,9 @@ export function OmnitrixDesktopBridge() {
         return;
       }
       if (action.type === "open-brainstorm") {
-        if (!readOmnitrixConfig().modules.brainstorm.enabled) {
-          void navigate({ to: "/settings/omnitrix", hash: "omnitrix-brainstorm" });
-          return;
-        }
-        const activeShown = shownThreadRefCurrent.current;
-        const target =
-          activeShown ??
-          (threadsRef.current[0]
-            ? scopeThreadRef(threadsRef.current[0].environmentId, threadsRef.current[0].id)
-            : null);
-        if (!target) {
-          void navigate({ to: "/settings/omnitrix", hash: "omnitrix-brainstorm" });
-          return;
-        }
-        useRightPanelStore.getState().open(target, "brainstorm");
-        if (!activeShown) {
-          void navigate({
-            to: "/$environmentId/$threadId",
-            params: buildThreadRouteParams(target),
-          });
+        const threadRef = shownThreadRefCurrent.current;
+        if (threadRef && readOmnitrixConfig().modules.brainstorm.enabled) {
+          openBrainstormForThread(threadRef);
         }
         return;
       }
@@ -1432,40 +1415,18 @@ export function OmnitrixDesktopBridge() {
             openCommandPalette();
           }
         } else if (action.actionId === "brainstorm") {
-          const activeShown = shownThreadRefCurrent.current;
-          const target =
-            activeShown ??
-            (threadsRef.current[0]
-              ? scopeThreadRef(threadsRef.current[0].environmentId, threadsRef.current[0].id)
-              : null);
-          if (!readOmnitrixConfig().modules.brainstorm.enabled || !target) {
-            void navigate({ to: "/settings/omnitrix", hash: "omnitrix-brainstorm" });
-          } else {
-            useRightPanelStore.getState().open(target, "brainstorm");
-            if (!activeShown) {
-              void navigate({
-                to: "/$environmentId/$threadId",
-                params: buildThreadRouteParams(target),
-              });
-            }
+          const threadRef = shownThreadRefCurrent.current;
+          if (threadRef && readOmnitrixConfig().modules.brainstorm.enabled) {
+            openBrainstormForThread(threadRef);
           }
         } else if (action.actionId.startsWith("brainstorm-clip:")) {
           const clipId = action.actionId.slice("brainstorm-clip:".length);
-          const activeShown = shownThreadRefCurrent.current;
-          const target =
-            activeShown ??
-            (threadsRef.current[0]
-              ? scopeThreadRef(threadsRef.current[0].environmentId, threadsRef.current[0].id)
-              : null);
-          if (clipId && target && readOmnitrixConfig().modules.brainstorm.enabled) {
-            useBrainstormStore.getState().setPendingAction({ kind: "drop-clip", clipId });
-            useRightPanelStore.getState().open(target, "brainstorm");
-            if (!activeShown) {
-              void navigate({
-                to: "/$environmentId/$threadId",
-                params: buildThreadRouteParams(target),
-              });
-            }
+          const threadRef = shownThreadRefCurrent.current;
+          if (clipId && threadRef && readOmnitrixConfig().modules.brainstorm.enabled) {
+            useBrainstormStore
+              .getState()
+              .setPendingAction({ kind: "drop-clip", threadRef, clipId });
+            openBrainstormForThread(threadRef);
           }
         } else if (
           action.actionId === "artifacts" ||

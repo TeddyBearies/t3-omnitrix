@@ -143,11 +143,7 @@ export function BrainstormBrowserHost() {
 
   // Electron destroys a moved webview's guest, so render in deterministic key order.
   const orderedSlots = liveBoardSlots.toSorted((left, right) =>
-    left.runtimeTabId < right.runtimeTabId
-      ? -1
-      : left.runtimeTabId > right.runtimeTabId
-        ? 1
-        : 0,
+    left.runtimeTabId < right.runtimeTabId ? -1 : left.runtimeTabId > right.runtimeTabId ? 1 : 0,
   );
 
   return (
@@ -349,6 +345,7 @@ function BrainstormWebviewInstance(props: {
         zIndex: presentation.zIndex,
         cornerRadius: presentation.cornerRadius,
       })}
+      className="fixed overflow-hidden bg-background"
       data-brainstorm-viewport={runtimeTabId}
     >
       <webview

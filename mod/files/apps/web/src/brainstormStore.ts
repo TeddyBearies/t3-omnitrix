@@ -1,4 +1,10 @@
-import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts";
+import {
+  DEFAULT_BROWSER_PROFILE_ID,
+  type EnvironmentId,
+  type ProjectId,
+  type ScopedThreadRef,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -16,6 +22,7 @@ import {
   type BrainstormBoardTab,
   type BrainstormProjectBoardsState,
 } from "./components/brainstorm/brainstormBoards";
+import { parseScopeKey, readScope } from "./components/brainstorm/brainstormScopes";
 import { resolveStorage } from "./lib/storage";
 
 export {
@@ -37,7 +44,7 @@ export const MAX_LIVE_BRAINSTORM_WEBVIEWS = 3;
 export type BrainstormSessionMode = "dedicated" | "shared";
 export type BrainstormTrayTab = "artifacts" | "clips";
 
-export type BrainstormPendingAction =
+export type BrainstormPendingAction = { readonly threadRef: ScopedThreadRef } & (
   | {
       readonly kind: "drop-artifact";
       readonly environmentId: string;
@@ -49,7 +56,8 @@ export type BrainstormPendingAction =
   | {
       readonly kind: "drop-clip";
       readonly clipId: string;
-    };
+    }
+);
 
 export interface LiveBrainstormBoardSlot {
   readonly runtimeTabId: string;
@@ -123,7 +131,39 @@ function makeBoardId(kind: BrainstormBoardKind): string {
   return `${kind}-${Date.now().toString(36)}-${boardSequence}`;
 }
 
+export interface BrainstormProjectTarget {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+}
+
 interface BrainstormStoreState {
+  /** Projects whose canvases are kept in step with their server this session. */
+  readonly watchedProjects: Readonly<Record<string, BrainstormProjectTarget>>;
+  readonly loadedProjects: Readonly<Record<string, boolean>>;
+  readonly projectThreadByProjectKey: Readonly<Record<string, ThreadId>>;
+  /** Chats that are looking at the project canvas instead of their own. */
+  readonly viewingProjectByThreadKey: Readonly<Record<string, boolean>>;
+  readonly watchProject: (projectKey: string, target: BrainstormProjectTarget) => void;
+  readonly applySavedCanvases: (
+    projectKey: string,
+    canvases: Readonly<Record<string, BrainstormProjectBoardsState | null>>,
+    projectThreadId: ThreadId | null,
+  ) => void;
+  readonly setProjectThread: (projectKey: string, threadId: ThreadId) => void;
+  readonly setViewingProject: (threadKey: string, viewing: boolean) => void;
+  readonly setAttached: (chatKey: string, attached: boolean, title: string) => void;
+  /** Gives a chat its first board of its own. */
+  readonly startChatCanvas: (chatKey: string, title: string) => void;
+  /** Puts a board on another level, optionally leaving it where it was too. */
+  readonly transferBoard: (
+    fromKey: string,
+    toKey: string,
+    boardId: string,
+    options: { readonly keep: boolean; readonly title?: string },
+  ) => void;
+  /** The "how to use this" card on the board was closed. */
+  readonly stepsHidden: boolean;
+  readonly setStepsHidden: (hidden: boolean) => void;
   readonly sessionMode: BrainstormSessionMode;
   readonly urlByProjectKey: Readonly<Record<string, string>>;
   readonly boardsByProjectKey: Readonly<Record<string, BrainstormProjectBoardsState>>;
@@ -134,10 +174,7 @@ interface BrainstormStoreState {
   readonly pendingAction: BrainstormPendingAction | null;
   readonly setSessionMode: (mode: BrainstormSessionMode) => void;
   readonly setProjectUrl: (projectKey: string, url: string) => void;
-  readonly markBoardActive: (
-    projectKey: string,
-    protectedKeys?: ReadonlySet<string>,
-  ) => void;
+  readonly markBoardActive: (projectKey: string, protectedKeys?: ReadonlySet<string>) => void;
   readonly markBoardSlotActive: (
     slot: LiveBrainstormBoardSlot,
     protectedRuntimeIds?: ReadonlySet<string>,
@@ -159,7 +196,7 @@ interface BrainstormStoreState {
   readonly setTrayOpen: (open: boolean) => void;
   readonly setTrayTab: (tab: BrainstormTrayTab) => void;
   readonly setPendingAction: (action: BrainstormPendingAction | null) => void;
-  readonly consumePendingAction: () => BrainstormPendingAction | null;
+  readonly consumePendingAction: (threadRef: ScopedThreadRef) => BrainstormPendingAction | null;
 }
 
 const BRAINSTORM_STORAGE_KEY = "t3code:omnitrix-brainstorm:v1";
@@ -167,6 +204,94 @@ const BRAINSTORM_STORAGE_KEY = "t3code:omnitrix-brainstorm:v1";
 export const useBrainstormStore = create<BrainstormStoreState>()(
   persist(
     (set, get) => ({
+      watchedProjects: {},
+      loadedProjects: {},
+      projectThreadByProjectKey: {},
+      viewingProjectByThreadKey: {},
+      stepsHidden: false,
+      setStepsHidden: (stepsHidden) => set({ stepsHidden }),
+      watchProject: (projectKey, target) =>
+        set((state) =>
+          state.watchedProjects[projectKey]
+            ? state
+            : { watchedProjects: { ...state.watchedProjects, [projectKey]: target } },
+        ),
+      applySavedCanvases: (projectKey, canvases, projectThreadId) =>
+        set((state) => {
+          const boards = { ...state.boardsByProjectKey };
+          for (const [scopeKey, canvas] of Object.entries(canvases)) {
+            if (canvas) boards[scopeKey] = canvas;
+            else delete boards[scopeKey];
+          }
+          const threads = { ...state.projectThreadByProjectKey };
+          if (projectThreadId) threads[projectKey] = projectThreadId;
+          return {
+            boardsByProjectKey: boards,
+            projectThreadByProjectKey: threads,
+            loadedProjects: { ...state.loadedProjects, [projectKey]: true },
+          };
+        }),
+      setProjectThread: (projectKey, threadId) =>
+        set((state) => ({
+          projectThreadByProjectKey: { ...state.projectThreadByProjectKey, [projectKey]: threadId },
+        })),
+      setViewingProject: (threadKey, viewing) =>
+        set((state) => ({
+          viewingProjectByThreadKey: { ...state.viewingProjectByThreadKey, [threadKey]: viewing },
+        })),
+      setAttached: (chatKey, attached, title) =>
+        set((state) => ({
+          boardsByProjectKey: {
+            ...state.boardsByProjectKey,
+            [chatKey]: {
+              ...readScope(state.boardsByProjectKey, state.urlByProjectKey, chatKey),
+              attached,
+              title: title.slice(0, 200),
+            },
+          },
+        })),
+      startChatCanvas: (chatKey, title) => {
+        get().addBoard(chatKey, { kind: "magicpath", title: "MagicPath" });
+        get().setAttached(chatKey, true, title);
+      },
+      transferBoard: (fromKey, toKey, boardId, options) =>
+        set((state) => {
+          const from = readScope(state.boardsByProjectKey, state.urlByProjectKey, fromKey);
+          const board = from.boards.find((entry) => entry.id === boardId);
+          if (!board || fromKey === toKey) return state;
+          // A project canvas nobody has saved yet must not gain the blank default beside it.
+          const to =
+            state.boardsByProjectKey[toKey] ??
+            (state.urlByProjectKey[toKey]
+              ? readScope(state.boardsByProjectKey, state.urlByProjectKey, toKey)
+              : { boards: [], activeBoardId: "" });
+          const same = to.boards.find((entry) => entry.url === board.url);
+          const titles = new Set(to.boards.map((entry) => entry.title));
+          let title = board.title;
+          for (let index = 2; titles.has(title); index += 1) title = `${board.title} ${index}`;
+          const added = same ?? { ...board, id: makeBoardId(board.kind), title };
+          const next = { ...state.boardsByProjectKey };
+          next[toKey] = {
+            ...to,
+            boards: same ? to.boards : [...to.boards, added],
+            activeBoardId: added.id,
+            ...(parseScopeKey(toKey).threadId === null || options.title === undefined
+              ? {}
+              : { attached: to.attached ?? true, title: options.title.slice(0, 200) }),
+          };
+          const isChat = parseScopeKey(fromKey).threadId !== null;
+          // The project always keeps one board; a chat may give up its last.
+          if (!options.keep && (isChat || from.boards.length > 1)) {
+            const remaining = from.boards.filter((entry) => entry.id !== boardId);
+            next[fromKey] = {
+              ...from,
+              boards: remaining,
+              activeBoardId:
+                from.activeBoardId === boardId ? (remaining[0]?.id ?? "") : from.activeBoardId,
+            };
+          }
+          return { boardsByProjectKey: next };
+        }),
       sessionMode: "dedicated",
       urlByProjectKey: {},
       boardsByProjectKey: {},
@@ -179,7 +304,7 @@ export const useBrainstormStore = create<BrainstormStoreState>()(
         set({ sessionMode, liveProjectKeys: [], liveBoardSlots: [] }),
       setProjectUrl: (projectKey, url) => {
         const state = get();
-        const projectBoards = resolveProjectBoards(
+        const projectBoards = readScope(
           state.boardsByProjectKey,
           state.urlByProjectKey,
           projectKey,
@@ -189,7 +314,7 @@ export const useBrainstormStore = create<BrainstormStoreState>()(
       },
       markBoardActive: (projectKey, protectedKeys) => {
         const state = get();
-        const projectBoards = resolveProjectBoards(
+        const projectBoards = readScope(
           state.boardsByProjectKey,
           state.urlByProjectKey,
           projectKey,
@@ -213,18 +338,13 @@ export const useBrainstormStore = create<BrainstormStoreState>()(
         })),
       addBoard: (projectKey, input) => {
         const state = get();
-        const current = resolveProjectBoards(
-          state.boardsByProjectKey,
-          state.urlByProjectKey,
-          projectKey,
-        );
+        const current = readScope(state.boardsByProjectKey, state.urlByProjectKey, projectKey);
         const normalizedUrl =
           normalizeBrainstormUrlForKind(
             input.url ?? BRAINSTORM_BOARD_PROVIDERS[input.kind].defaultUrl,
             input.kind,
           ) ?? BRAINSTORM_BOARD_PROVIDERS[input.kind].defaultUrl;
-        const baseTitle =
-          input.title?.trim() || deriveBoardTitleFromUrl(normalizedUrl, input.kind);
+        const baseTitle = input.title?.trim() || deriveBoardTitleFromUrl(normalizedUrl, input.kind);
         const existingTitles = new Set(current.boards.map((board) => board.title));
         let title = baseTitle;
         for (let index = 2; existingTitles.has(title); index += 1) {
@@ -237,6 +357,7 @@ export const useBrainstormStore = create<BrainstormStoreState>()(
           url: normalizedUrl,
         };
         const nextProjectState: BrainstormProjectBoardsState = {
+          ...current,
           boards: [...current.boards, nextBoard],
           activeBoardId: nextBoard.id,
         };
@@ -258,11 +379,7 @@ export const useBrainstormStore = create<BrainstormStoreState>()(
       },
       selectBoard: (projectKey, boardId) => {
         set((state) => {
-          const current = resolveProjectBoards(
-            state.boardsByProjectKey,
-            state.urlByProjectKey,
-            projectKey,
-          );
+          const current = readScope(state.boardsByProjectKey, state.urlByProjectKey, projectKey);
           const target = current.boards.find((board) => board.id === boardId);
           if (!target) return state;
           const nextSlot: LiveBrainstormBoardSlot = {
@@ -275,7 +392,7 @@ export const useBrainstormStore = create<BrainstormStoreState>()(
             boardsByProjectKey: {
               ...state.boardsByProjectKey,
               [projectKey]: {
-                boards: current.boards,
+                ...current,
                 activeBoardId: target.id,
               },
             },
@@ -286,11 +403,7 @@ export const useBrainstormStore = create<BrainstormStoreState>()(
       },
       updateBoardUrl: (projectKey, boardId, rawUrl) => {
         set((state) => {
-          const current = resolveProjectBoards(
-            state.boardsByProjectKey,
-            state.urlByProjectKey,
-            projectKey,
-          );
+          const current = readScope(state.boardsByProjectKey, state.urlByProjectKey, projectKey);
           const target = current.boards.find((board) => board.id === boardId);
           if (!target) return state;
           const normalized = normalizeBrainstormUrlForKind(rawUrl, target.kind);
@@ -302,8 +415,8 @@ export const useBrainstormStore = create<BrainstormStoreState>()(
             boardsByProjectKey: {
               ...state.boardsByProjectKey,
               [projectKey]: {
+                ...current,
                 boards: updatedBoards,
-                activeBoardId: current.activeBoardId,
               },
             },
             ...(boardId === DEFAULT_MAGICPATH_BOARD_ID
@@ -316,20 +429,16 @@ export const useBrainstormStore = create<BrainstormStoreState>()(
         const trimmed = title.trim();
         if (!trimmed) return;
         set((state) => {
-          const current = resolveProjectBoards(
-            state.boardsByProjectKey,
-            state.urlByProjectKey,
-            projectKey,
-          );
+          const current = readScope(state.boardsByProjectKey, state.urlByProjectKey, projectKey);
           if (!current.boards.some((board) => board.id === boardId)) return state;
           return {
             boardsByProjectKey: {
               ...state.boardsByProjectKey,
               [projectKey]: {
+                ...current,
                 boards: current.boards.map((board) =>
                   board.id === boardId ? { ...board, title: trimmed } : board,
                 ),
-                activeBoardId: current.activeBoardId,
               },
             },
           };
@@ -337,24 +446,23 @@ export const useBrainstormStore = create<BrainstormStoreState>()(
       },
       removeBoard: (projectKey, boardId) => {
         set((state) => {
-          const current = resolveProjectBoards(
-            state.boardsByProjectKey,
-            state.urlByProjectKey,
-            projectKey,
-          );
-          if (current.boards.length <= 1) return state;
+          const current = readScope(state.boardsByProjectKey, state.urlByProjectKey, projectKey);
+          if (current.boards.length <= 1 && parseScopeKey(projectKey).threadId === null) {
+            return state;
+          }
           const index = current.boards.findIndex((board) => board.id === boardId);
           if (index === -1) return state;
           const remaining = current.boards.filter((board) => board.id !== boardId);
           const nextActiveId =
             current.activeBoardId === boardId
-              ? (remaining[Math.max(0, index - 1)]?.id ?? remaining[0]!.id)
+              ? (remaining[Math.max(0, index - 1)]?.id ?? "")
               : current.activeBoardId;
           const closedRuntimeTabId = brainstormRuntimeTabId(projectKey, boardId);
           return {
             boardsByProjectKey: {
               ...state.boardsByProjectKey,
               [projectKey]: {
+                ...current,
                 boards: remaining,
                 activeBoardId: nextActiveId,
               },
@@ -374,9 +482,14 @@ export const useBrainstormStore = create<BrainstormStoreState>()(
       setTrayOpen: (trayOpen) => set({ trayOpen }),
       setTrayTab: (trayTab) => set({ trayTab }),
       setPendingAction: (pendingAction) => set({ pendingAction }),
-      consumePendingAction: () => {
+      consumePendingAction: (threadRef) => {
         const current = get().pendingAction;
-        if (current) set({ pendingAction: null });
+        if (
+          current?.threadRef.environmentId !== threadRef.environmentId ||
+          current.threadRef.threadId !== threadRef.threadId
+        )
+          return null;
+        set({ pendingAction: null });
         return current;
       },
     }),
@@ -386,6 +499,7 @@ export const useBrainstormStore = create<BrainstormStoreState>()(
         resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
       ),
       partialize: (state) => ({
+        stepsHidden: state.stepsHidden,
         sessionMode: state.sessionMode,
         urlByProjectKey: state.urlByProjectKey,
         boardsByProjectKey: state.boardsByProjectKey,

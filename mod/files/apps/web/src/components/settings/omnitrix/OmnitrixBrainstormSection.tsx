@@ -71,11 +71,7 @@ export function OmnitrixBrainstormSection() {
   return <BrainstormConnectionEditor environmentId={environmentId} />;
 }
 
-function BrainstormConnectionEditor({
-  environmentId,
-}: {
-  readonly environmentId: EnvironmentId;
-}) {
+function BrainstormConnectionEditor({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const serverProviders = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
   const sessionMode = useBrainstormStore((state) => state.sessionMode);
   const setSessionMode = useBrainstormStore((state) => state.setSessionMode);
@@ -209,9 +205,7 @@ function BrainstormConnectionEditor({
       const res = await testCmd({ environmentId, input: { id: "magicpath" } });
       if (res._tag !== "Success") {
         const failure = squashAtomCommandFailure(res);
-        setErrorMessage(
-          failure instanceof Error ? failure.message : "Could not verify MagicPath.",
-        );
+        setErrorMessage(failure instanceof Error ? failure.message : "Could not verify MagicPath.");
       } else if (res.value.ok) {
         setProbeMessage(`Verified live connection — ${res.value.toolCount} MagicPath tools ready.`);
       } else {
@@ -265,7 +259,8 @@ function BrainstormConnectionEditor({
       toastManager.add({
         type: "success",
         title: "Cleared Brainstorm canvas sessions",
-        description: "MagicPath, Local, and Web board partitions were cleared; Browser Preview was left untouched.",
+        description:
+          "MagicPath, Local, and Web board partitions were cleared; Browser Preview was left untouched.",
       });
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "Could not clear canvas session.");
@@ -331,7 +326,8 @@ function BrainstormConnectionEditor({
         toastManager.add({
           type: "info",
           title: "No MagicPath cookies found in that profile",
-          description: "Sign in to magicpath.ai in your browser first, or sign in directly in Brainstorm.",
+          description:
+            "Sign in to magicpath.ai in your browser first, or sign in directly in Brainstorm.",
         });
       }
     } catch (err) {
@@ -431,11 +427,7 @@ function BrainstormConnectionEditor({
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             {!connected ? (
-              <Button
-                size="xs"
-                disabled={busy !== null}
-                onClick={() => void handleStartAuth()}
-              >
+              <Button size="xs" disabled={busy !== null} onClick={() => void handleStartAuth()}>
                 <Link2Icon className="size-3.5" />
                 {busy === "auth"
                   ? "Opening browser..."

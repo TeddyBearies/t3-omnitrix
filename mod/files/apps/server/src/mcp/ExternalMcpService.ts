@@ -314,6 +314,18 @@ async function discoverAuthServer(
   }
 }
 
+/**
+ * Short, user-facing text for a failed OAuth call. A server outage answers with a whole HTML
+ * maintenance page, which must never reach the UI.
+ */
+export function describeOAuthHttpFailure(step: string, status: number, body: string): string {
+  if (status >= 500) {
+    return `The MCP sign-in service is unavailable right now (HTTP ${status}). It may be down for maintenance, so try again in a few minutes.`;
+  }
+  const text = /<\s*(?:!doctype|html|head|body)/i.test(body) ? "" : body.trim().slice(0, 200);
+  return text.length > 0 ? `${step} (${status}): ${text}` : `${step} (${status}).`;
+}
+
 async function registerOAuthClient(input: {
   readonly registrationEndpoint: string;
   readonly callbackUrl: string;
@@ -333,7 +345,7 @@ async function registerOAuthClient(input: {
   });
   if (!res.ok) {
     const body = await res.text().catch(() => "");
-    throw new Error(`OAuth client registration failed (${res.status}): ${body.slice(0, 200)}`);
+    throw new Error(describeOAuthHttpFailure("OAuth client registration failed", res.status, body));
   }
   const data = (await res.json()) as Record<string, unknown>;
   const clientId = typeof data["client_id"] === "string" ? data["client_id"].trim() : "";
@@ -363,7 +375,7 @@ async function postTokenForm(input: {
   });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    throw new Error(`Token request failed (${res.status}): ${text.slice(0, 200)}`);
+    throw new Error(describeOAuthHttpFailure("Token request failed", res.status, text));
   }
   return (await res.json()) as Record<string, unknown>;
 }

@@ -820,7 +820,7 @@ export const OMNITRIX_FEATURES: ReadonlyArray<OmnitrixFeature> = [
     id: "brainstorm",
     name: "Brainstorm (MagicPath)",
     description:
-      "Visual ideation canvas beside chat, with one MagicPath sign-in shared across every coding agent.",
+      "A pop-up board for notes, drawings, pictures and links that you build with any model, plus design canvases with one MagicPath sign-in shared across coding agents.",
     page: "connections",
     group: "connections",
     icon: "brain",

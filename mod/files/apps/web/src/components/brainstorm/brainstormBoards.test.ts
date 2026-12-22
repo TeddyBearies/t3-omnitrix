@@ -19,14 +19,21 @@ describe("brainstormBoards", () => {
       "https://magicpath.ai/projects/abc",
     );
     expect(normalizeBrainstormUrlForKind("5173", "local")).toBe("http://localhost:5173/");
-    expect(normalizeBrainstormUrlForKind("5173/board", "local")).toBe("http://localhost:5173/board");
+    expect(normalizeBrainstormUrlForKind("5173/board", "local")).toBe(
+      "http://localhost:5173/board",
+    );
     expect(normalizeBrainstormUrlForKind("localhost:4173/canvas", "local")).toBe(
       "http://localhost:4173/canvas",
     );
     expect(normalizeBrainstormUrlForKind("127.0.0.1:8080", "local")).toBe("http://127.0.0.1:8080/");
     expect(normalizeBrainstormUrlForKind("excalidraw.com", "web")).toBe("https://excalidraw.com/");
 
-    for (const bad of ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,hi", "chrome://gpu"]) {
+    for (const bad of [
+      "javascript:alert(1)",
+      "file:///etc/passwd",
+      "data:text/html,hi",
+      "chrome://gpu",
+    ]) {
       expect(normalizeBrainstormUrlForKind(bad, "magicpath")).toBeNull();
       expect(normalizeBrainstormUrlForKind(bad, "local")).toBeNull();
       expect(normalizeBrainstormUrlForKind(bad, "web")).toBeNull();
@@ -59,7 +66,9 @@ describe("brainstormBoards", () => {
   });
 
   it("derives readable default titles and exposes presets", () => {
-    expect(deriveBoardTitleFromUrl("http://localhost:5173/sprites", "local")).toBe("localhost:5173");
+    expect(deriveBoardTitleFromUrl("http://localhost:5173/sprites", "local")).toBe(
+      "localhost:5173",
+    );
     expect(deriveBoardTitleFromUrl("https://excalidraw.com/#room=1", "web")).toBe("Excalidraw");
     expect(deriveBoardTitleFromUrl("https://www.figma.com/board/abc", "web")).toBe("FigJam");
     expect(BRAINSTORM_BOARD_PRESETS.map((p) => p.id)).toEqual([

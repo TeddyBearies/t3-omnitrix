@@ -81,6 +81,8 @@ export interface OmnitrixServerNotchPrefs {
   readonly overviewRecent: boolean;
   /** Notch chat reading-area height in px. */
   readonly chatHeight: number;
+  /** Clips tab layout: big previews, small previews, or icons only. */
+  readonly clipView: "grid" | "comfy" | "compact";
 }
 
 export const DEFAULT_OMNITRIX_SERVER_DIAL_PREFS: OmnitrixServerDialPrefs = {
@@ -116,6 +118,7 @@ export const DEFAULT_OMNITRIX_SERVER_NOTCH_PREFS: OmnitrixServerNotchPrefs = {
   overviewResults: true,
   overviewRecent: true,
   chatHeight: 372,
+  clipView: "comfy",
 };
 
 export interface OmnitrixServerConfig {
@@ -318,6 +321,12 @@ function normalizeNotchPrefs(
       typeof input["chatHeight"] === "number" && Number.isFinite(input["chatHeight"])
         ? Math.max(160, Math.min(560, Math.round(input["chatHeight"])))
         : base.chatHeight,
+    clipView:
+      input["clipView"] === "grid" ||
+      input["clipView"] === "compact" ||
+      input["clipView"] === "comfy"
+        ? input["clipView"]
+        : base.clipView,
   };
 }
 

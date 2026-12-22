@@ -1,4 +1,4 @@
-import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts";
+import { DEFAULT_BROWSER_PROFILE_ID, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -141,12 +141,15 @@ describe("brainstormStore", () => {
     expect(useBrainstormStore.getState().trayOpen).toBe(true);
     expect(useBrainstormStore.getState().trayTab).toBe("clips");
 
-    store.setPendingAction({ kind: "drop-clip", clipId: "clip-123" });
-    expect(useBrainstormStore.getState().consumePendingAction()).toEqual({
-      kind: "drop-clip",
-      clipId: "clip-123",
-    });
-    expect(useBrainstormStore.getState().consumePendingAction()).toBeNull();
+    const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("a") };
+    const otherChat = { ...threadRef, threadId: ThreadId.make("b") };
+    const otherProjectEnvironment = { ...threadRef, environmentId: EnvironmentId.make("remote") };
+    const action = { kind: "drop-clip", threadRef, clipId: "clip-123" } as const;
+    store.setPendingAction(action);
+    expect(store.consumePendingAction(otherChat)).toBeNull();
+    expect(store.consumePendingAction(otherProjectEnvironment)).toBeNull();
+    expect(store.consumePendingAction(threadRef)).toEqual(action);
+    expect(store.consumePendingAction(threadRef)).toBeNull();
 
     store.setTrayOpen(false);
     store.setTrayTab("artifacts");

@@ -111,6 +111,10 @@ export interface BrainstormBoardTab {
 export interface BrainstormProjectBoardsState {
   readonly boards: ReadonlyArray<BrainstormBoardTab>;
   readonly activeBoardId: string;
+  /** Chats only: whether the chat's agent is told about this canvas. */
+  readonly attached?: boolean;
+  /** Chats only: the chat's title when saved. */
+  readonly title?: string;
 }
 
 /**

@@ -42,7 +42,7 @@ import { cn } from "../lib/utils";
 import { readLocalApi } from "../localApi";
 import { useOmnitrixConfig } from "../omnitrixConfig";
 import { useRightPanelStore } from "../rightPanelStore";
-import { useServerConfigs } from "../state/entities";
+import { useServerConfigs, useThreadShell } from "../state/entities";
 import { projectEnvironment } from "../state/projects";
 import { useProjectPathSearch } from "../state/queries";
 import { useEnvironmentQuery } from "../state/query";
@@ -68,6 +68,7 @@ import {
 } from "./projectArtifacts";
 import { Dialog, DialogPopup, DialogTitle } from "./ui/dialog";
 import { toastManager } from "./ui/toast";
+import { openBrainstormForThread } from "~/components/brainstorm/brainstormPopupStore";
 
 const PROJECT_ARTIFACT_LIMIT = 200;
 const INITIAL_VISIBLE_COUNT = 60;
@@ -574,9 +575,13 @@ export function ProjectArtifacts({
   const composerRef = useComposerHandleContext();
   const omnitrixConfig = useOmnitrixConfig();
   const { shownTarget } = useShownThreadRouteTarget();
+  const shownThreadRef = shownTarget?.kind === "server" ? shownTarget.threadRef : null;
+  const shownThread = useThreadShell(shownThreadRef);
   const brainstormTargetRef =
-    omnitrixConfig.modules.brainstorm.enabled && shownTarget?.kind === "server"
-      ? shownTarget.threadRef
+    omnitrixConfig.modules.brainstorm.enabled &&
+    shownThread?.environmentId === project.environmentId &&
+    shownThread.projectId === project.id
+      ? shownThreadRef
       : null;
   const writeFile = useAtomCommand(projectEnvironment.writeFile, { reportFailure: false });
   const filePicker = useRef<HTMLInputElement>(null);
@@ -619,13 +624,14 @@ export function ProjectArtifacts({
     if (!brainstormTargetRef) return;
     useBrainstormStore.getState().setPendingAction({
       kind: "drop-artifact",
+      threadRef: brainstormTargetRef,
       environmentId: project.environmentId,
       workspaceRoot: project.workspaceRoot,
       relativePath: item.path,
       name: item.name,
       isImage: item.isImage,
     });
-    useRightPanelStore.getState().open(brainstormTargetRef, "brainstorm");
+    openBrainstormForThread(brainstormTargetRef);
     onClose?.();
   };
 
