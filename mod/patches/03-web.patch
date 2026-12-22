@@ -691,6 +691,32 @@ index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..eee4e26f30aeb328387f0560e80fa2dc
    if (activeThreadKey !== null && supportsThreadFind) {
      actionItems.push({
        kind: "action",
+diff --git a/apps/web/src/components/NoActiveThreadState.tsx b/apps/web/src/components/NoActiveThreadState.tsx
+index 00838ac76e2c101949613c6da4c567f82370cb77..2c09b7801ed2c0319129367bfb74b9faf53a8589 100644
+--- a/apps/web/src/components/NoActiveThreadState.tsx
++++ b/apps/web/src/components/NoActiveThreadState.tsx
+@@ -3,8 +3,11 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
+ import { SidebarInset } from "./ui/sidebar";
+ import { isElectron } from "../env";
+ import { WorkspacePageHeader } from "./WorkspacePageHeader";
++import { ImportHistoryHint } from "./ImportHistoryHint";
++import { usePrimaryEnvironmentId } from "../state/environments";
+ 
+ export function NoActiveThreadState() {
++  const primaryEnvironmentId = usePrimaryEnvironmentId();
+   return (
+     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
+@@ -32,6 +35,9 @@ export function NoActiveThreadState() {
+                 <T>Select an existing thread or create a new one to get started.</T>
+               </EmptyDescription>
+             </EmptyHeader>
++            {primaryEnvironmentId ? (
++              <ImportHistoryHint environmentId={primaryEnvironmentId} />
++            ) : null}
+           </div>
+         </Empty>
+       </div>
 diff --git a/apps/web/src/components/ProjectComboboxRow.tsx b/apps/web/src/components/ProjectComboboxRow.tsx
 index 0ecc4ece2d0c22889694e468f5221a92d4b279aa..a174fb1d46dfb2a63864d4768cfe22462896cb5a 100644
 --- a/apps/web/src/components/ProjectComboboxRow.tsx
