@@ -85,12 +85,9 @@ export function createGoopMotion(hero) {
     surge,
     scanOnce,
 
-    /** The entrance: the goo pours up and Goop flies in over it. */
-    rise() {
-      play(goo, scales([1.08, 0.36, -9], [0.96, 1.12, 3.5], [1.015, 0.96, -1.5], [1, 1]), { duration: 640, easing: 'ease-out' });
-      play(mascot, [{ transform: 'translate(150px, -8px) rotate(18deg)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 520, easing: 'cubic-bezier(0.2, 1.3, 0.4, 1)' });
-      // and as he arrives, his slime drops and settles
-      play(slime(), [{ transform: 'scale(0.9, 1.12)' }, { transform: 'scale(1.08, 0.9)', offset: 0.6 }, { transform: 'none' }], { duration: 460, delay: 400, easing: 'ease-out' });
+    /** Goop drops into place. Nothing fades or squashes on open: that read as the popup flickering. */
+    arrive() {
+      play(mascot, [{ transform: 'translateY(-9px)' }, { transform: 'none' }], { duration: 380, easing: 'cubic-bezier(0.2, 1.3, 0.4, 1)' });
     },
 
     /** Brace to swallow, and hold it until surge(). */

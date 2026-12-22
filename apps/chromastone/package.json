@@ -1,6 +1,6 @@
 {
   "name": "chromastone-extension",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Chromastone: an Omnitrix for your browser. Dev tooling only; the extension itself has no build step.",

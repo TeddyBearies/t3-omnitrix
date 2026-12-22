@@ -16,15 +16,15 @@ fixer does to your tabs. To rename the whole thing, change `"name"` in `manifest
 
 ### From T3 Omnitrix
 
-Open **Settings → Omnitrix → Connections → Chromastone for Chrome** and follow the four steps:
+Open **Settings → Omnitrix → Connections → Chromastone for Chrome**.
 
-1. **Install** copies the extension to `~/.t3/omnitrix/extensions/chromastone`. Nothing is downloaded.
-2. **Copy address and open Chrome**, paste the address, and switch on **Developer mode**.
-3. **Show folder in Finder** and drag that folder onto the extensions page. (The folder is hidden from Chrome's file
+1. **Set up Chromastone** copies the extension to `~/.t3/omnitrix/extensions/chromastone`, opens Chrome's extensions
+   page and shows the folder in Finder. Nothing is downloaded.
+2. In Chrome, switch on **Developer mode**, then drag that folder onto the page. (The folder is hidden from Chrome's file
    picker: in **Load unpacked**, press ⌘⇧G and paste the path instead.)
-4. Pin the icon and press **Alt+Shift+U**.
+3. Pin the icon and click it.
 
-To update, press **Update** in the app, then the reload arrow on Chromastone's card in Chrome.
+To update, press **Update** in the app, then the round arrow on Chromastone's card in Chrome.
 
 The app carries its own copy of these files. After changing the extension, regenerate it:
 `node tools/omnitrix-bundle.mjs <app source>/apps/desktop/src/omnitrix/chromastoneBundle.generated.ts`.
@@ -115,7 +115,7 @@ published to the Chrome Web Store) is planned in [docs/OMNITRIX-INTEGRATION-PLAN
 ```sh
 pnpm install       # from the repo root; only needed for tests and icon generation
 npm test           # 50 unit tests incl. a 200-session fuzz run and a 1,500-tab performance check
-npm run e2e        # loads the real extension into an isolated Chromium and drives it (15 scenarios)
+npm run e2e        # loads the real extension into an isolated Chromium and drives it (16 scenarios)
 E2E_SCHEME=light npm run e2e   # the same run with the OS in light mode (the popup follows it)
 npm run icons      # regenerate icons/ from src/art/chromastone.svg
 npm run pack       # dist/chromastone-<version>.zip, ready for the Chrome Web Store or an Omnitrix release

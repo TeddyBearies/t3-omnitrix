@@ -1,3 +1,4 @@
+import { DEFAULTS } from '../core/defaults.js';
 import { loadSettings, saveSettings } from '../core/settings.js';
 import { goopArt, gooPanel } from './art.js';
 import { faviconNode, siteStack } from './favicon.js';
@@ -19,6 +20,9 @@ const state = {
   view: 'main', // main | settings
   dirty: false,
   busy: false, // an apply is in flight
+  checking: false, // the tabs are being read
+  asked: false, // ...because you pressed Rescan
+  slow: false, // ...and it is taking long enough to say so
 };
 
 const hero = $('#hero'); // carries the goo's state: scanning, happy, stuck
@@ -50,10 +54,22 @@ function h(tag, props = {}, ...kids) {
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const PATIENCE = { apply: 45000, undo: 45000 }; // ms; anything else gets 10s
+
+/** Ask the background worker. It always settles, so a worker that never answers cannot leave the popup stuck. */
 async function send(msg) {
-  const res = await chrome.runtime.sendMessage(msg);
-  if (!res || res.error) throw new Error(res?.error || 'No response from the background worker');
-  return res;
+  let timer;
+  const late = new Promise((_, fail) => {
+    timer = setTimeout(() => fail(new Error('Chrome didn’t answer. Try again.')), PATIENCE[msg.type] || 10000);
+  });
+  try {
+    const res = await Promise.race([chrome.runtime.sendMessage(msg), late]);
+    if (!res || res.error) throw new Error(res?.error || 'No response from the background worker');
+    return res;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /* ------------------------------------------------------------------- hero */
@@ -63,7 +79,7 @@ const allTidy = () => state.phase === 'ready' && !!state.plan && !state.plan.gro
 
 /** What the hero says, in plain words, for the current state. */
 function speech(model) {
-  if (state.phase === 'loading') return ['Sniffing…', 'Reading your tabs'];
+  if (state.phase === 'loading') return state.slow ? ['Sniffing…', 'Reading your tabs'] : ['', ''];
   if (state.phase === 'error') return ['Goop got stuck', ''];
   if (state.phase === 'applied') return ['Goop’d!', state.message];
   if (allTidy()) return ['All tidy', `${plural(model.total, 'tab')}, nothing to reshape`];
@@ -123,7 +139,6 @@ function paintHero() {
   // Results get the whole stage; a plan to review gets the compact layout so the list has room.
   $('#app').classList.toggle('stage', onMain && (state.phase === 'applied' || allTidy()));
 
-  hero.classList.toggle('scanning', state.phase === 'loading');
   hero.classList.toggle('happy', state.phase === 'applied' || allTidy());
   hero.classList.toggle('stuck', state.phase === 'error');
 
@@ -153,6 +168,26 @@ function paintHero() {
 
   $('#scope').replaceChildren(...(state.phase === 'ready' && onMain ? [scopeToggle()] : []));
   paintMade();
+  paintChecking();
+}
+
+/** Lights, beam and a turning Rescan icon while the tabs are read, without redrawing anything. */
+function paintChecking() {
+  const visible = state.checking && (state.asked || state.slow);
+  hero.classList.toggle('scanning', visible);
+  hero.classList.toggle('reading', state.phase === 'loading' && state.slow);
+  $('#app').classList.toggle('checking', visible);
+  panel.inert = state.checking; // the plan on screen is about to be replaced
+}
+
+/** A line at the foot of the popup that says what just happened, then leaves. */
+let toastTimer;
+function toast(text) {
+  const note = $('#toast');
+  note.textContent = text;
+  note.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => note.classList.remove('on'), 2400);
 }
 
 /** After a run, the goo shows what it made: one bubble per new group, in the colour Chrome gave it. */
@@ -175,22 +210,72 @@ function hoverRow(id) {
 
 /* ---------------------------------------------------------------- actions */
 
-async function scan() {
-  state.phase = 'loading';
-  state.message = '';
-  render();
-  try {
-    const res = await send({ type: 'scan', scope: state.settings.scope });
-    state.plan = res.plan;
-    state.applied = null;
-    state.last = res.last;
-    state.phase = 'ready';
-  } catch (err) {
-    state.phase = 'error';
-    state.message = err.message;
+const SHOW_RESCAN = 650; // ms a rescan you asked for stays visible, so you can see that it happened
+const SLOW = 180; // ms before a first read admits to taking a while
+let scanNo = 0;
+
+/** What a plan would do, to tell whether a rescan changed anything. */
+const shapeOf = (plan) => JSON.stringify([plan.groups.map((g) => [g.planned, g.tabIds]), plan.fixes.map((f) => [f.kind, f.tabIds])]);
+
+/** A rescan must not undo your choices: ticks and typed names carry over to the same group in the new plan. */
+function keepChoices(from, to) {
+  const keyOf = (g) => `${g.windowId}|${g.planned}`;
+  const groups = new Map((from?.groups || []).map((g) => [keyOf(g), g]));
+  const fixes = new Map((from?.fixes || []).map((f) => [`${f.kind}|${f.windowId}`, f.enabled]));
+  for (const g of to.groups) {
+    g.planned = g.label;
+    const old = groups.get(keyOf(g));
+    if (!old) continue;
+    g.enabled = old.enabled;
+    if (old.label !== old.planned) g.label = old.label;
   }
-  render();
+  for (const f of to.fixes) f.enabled = fixes.get(`${f.kind}|${f.windowId}`) ?? f.enabled;
 }
+
+/**
+ * Read the tabs again. Whatever is on screen stays there until the answer arrives, so nothing blinks.
+ * `asked` is a press of Rescan or Retry: it is shown, it keeps your choices and it reports back.
+ */
+async function scan({ asked = false } = {}) {
+  const mine = ++scanNo;
+  const previous = asked && state.phase === 'ready' ? state.plan : null;
+  Object.assign(state, { checking: true, asked, slow: false });
+  paintChecking();
+  const slowTimer = setTimeout(() => {
+    state.slow = true;
+    if (state.phase === 'loading') render();
+    else paintChecking();
+  }, SLOW);
+
+  const shown = asked ? wait(SHOW_RESCAN) : null;
+  let res;
+  let failure;
+  try {
+    res = await send({ type: 'scan', scope: state.settings.scope });
+  } catch (err) {
+    failure = err;
+  }
+  await shown;
+  clearTimeout(slowTimer);
+  if (mine !== scanNo) return; // a newer read is on its way
+  Object.assign(state, { checking: false, asked: false, slow: false });
+
+  if (failure) {
+    state.phase = 'error';
+    state.message = failure.message;
+    return render();
+  }
+  keepChoices(previous, res.plan);
+  Object.assign(state, { plan: res.plan, applied: null, last: res.last, phase: 'ready', message: '' });
+  render();
+  if (asked) {
+    const tabs = Object.keys(res.plan.tabs).length;
+    const changed = previous && shapeOf(previous) !== shapeOf(res.plan);
+    toast(`Checked ${plural(tabs, 'tab')}${previous ? (changed ? ' · plan updated' : ' · nothing new') : ''}`);
+  }
+}
+
+const rescan = () => scan({ asked: true });
 
 /** Where the droplets start from: each group and fix the user left ticked. */
 function dropSources() {
@@ -257,7 +342,7 @@ function render() {
   paintHero();
   panel.replaceChildren();
   if (state.view === 'settings') return panel.append(viewSettings());
-  if (state.phase === 'loading') return panel.append(h('div', { class: 'skeleton' }), h('div', { class: 'skeleton' }), h('div', { class: 'skeleton' }));
+  if (state.phase === 'loading') return state.slow && panel.append(h('div', { class: 'skeleton' }), h('div', { class: 'skeleton' }), h('div', { class: 'skeleton' }));
   if (state.phase === 'error') return panel.append(viewError());
   if (state.phase === 'applied') return panel.append(viewApplied());
   panel.append(...viewPlan());
@@ -266,11 +351,11 @@ function render() {
 /** The settings button is a toggle: pressing it again goes back. Settings changes rescan on the way back. */
 function go(view) {
   state.view = state.view === view ? 'main' : view;
+  render();
   if (state.view === 'main' && state.dirty) {
     state.dirty = false;
-    return scan();
+    scan();
   }
-  render();
 }
 
 function viewError() {
@@ -279,7 +364,7 @@ function viewError() {
     { class: 'notice err' },
     icon('alert'),
     h('div', { class: 'txt' }, h('b', { text: 'Something went wrong' }), h('span', { text: state.message })),
-    h('button', { class: 'link-btn', text: 'Retry', onclick: scan }),
+    h('button', { class: 'link-btn', text: 'Retry', onclick: rescan }),
   );
 }
 
@@ -292,7 +377,7 @@ function viewApplied() {
       'div',
       { class: 'result-actions' },
       state.last ? h('button', { class: 'btn link-btn', onclick: undo }, icon('undo'), 'Undo') : null,
-      h('button', { class: 'btn link-btn', onclick: scan }, icon('refresh'), 'Rescan'),
+      h('button', { class: 'btn link-btn rescan', onclick: rescan }, icon('refresh'), 'Rescan'),
     ),
   );
 }
@@ -338,7 +423,7 @@ function actionsBar() {
       onfocus: () => motion.excite(true),
       onblur: () => motion.excite(false),
     }),
-    h('button', { class: 'btn square', title: 'Scan again', 'aria-label': 'Scan again', onclick: scan }, icon('refresh')),
+    h('button', { class: 'btn square rescan', title: 'Scan again', 'aria-label': 'Scan again', onclick: rescan }, icon('refresh')),
     state.last ? h('button', { class: 'btn', title: state.last.summary, onclick: undo }, icon('undo'), 'Undo') : null,
   );
 }
@@ -359,7 +444,7 @@ function viewPlan() {
         'div',
         { class: 'notice ok result' },
         h('div', { class: 'txt' }, h('b', { text: 'Nothing to tidy' }), h('span', { text: 'Your tabs are already in good shape.' })),
-        h('div', { class: 'result-actions' }, h('button', { class: 'btn link-btn', onclick: scan }, icon('refresh'), 'Rescan')),
+        h('div', { class: 'result-actions' }, h('button', { class: 'btn link-btn rescan', onclick: rescan }, icon('refresh'), 'Rescan')),
       ),
     ];
   }
@@ -482,83 +567,132 @@ function viewFixes() {
 
 /* --------------------------------------------------------------- settings */
 
+const SHORTCUT_NAMES = { _execute_action: 'Open Chromastone', 'organize-now': 'Tidy this window now' };
+
+let savedTimer;
+function flashSaved() {
+  const note = panel.querySelector('.saved');
+  note?.classList.add('on');
+  clearTimeout(savedTimer);
+  savedTimer = setTimeout(() => note?.classList.remove('on'), 1400);
+}
+
+async function store(patch, { affectsPlan = true } = {}) {
+  state.settings = await saveSettings(patch);
+  if (affectsPlan) state.dirty = true;
+  flashSaved();
+}
+
 function viewSettings() {
   const s = state.settings;
-  const text = (title, desc) => h('div', {}, h('div', { class: 't', text: title }), h('div', { class: 'd', text: desc }));
+  const lead = (name, title, desc) => [
+    h('span', { class: 'tile' }, icon(name)),
+    h('div', { class: 'txt' }, h('div', { class: 't', text: title }), h('div', { class: 'd', text: desc })),
+  ];
 
-  // Settings save immediately and quietly; the plan is rebuilt when you leave this view.
-  const toggle = (key, title, desc, { affectsPlan = true } = {}) => {
+  // Settings save at once; the plan is rebuilt when you leave this view.
+  const toggle = (name, key, title, desc, opts) => {
     const input = h('input', { class: 'switch', type: 'checkbox', checked: !!s[key], role: 'switch', 'aria-label': title });
-    input.addEventListener('change', async () => {
-      state.settings = await saveSettings({ [key]: input.checked });
-      if (affectsPlan) state.dirty = true;
-    });
-    return h('label', { class: 'setting' }, text(title, desc), input);
+    input.addEventListener('change', () => store({ [key]: input.checked }, opts));
+    return h('label', { class: 'setting' }, lead(name, title, desc), input);
   };
 
-  const choice = (key, title, desc, options) => {
+  const choice = (name, key, title, desc, options) => {
     const seg = h('div', { class: 'seg-toggle', role: 'group', 'aria-label': title });
     const buttons = options.map(([value, label]) => {
       const b = h('button', {
         text: label,
-        'aria-pressed': String(s[key] === value),
+        'aria-pressed': String(state.settings[key] === value),
         onclick: async () => {
-          state.settings = await saveSettings({ [key]: value });
-          state.dirty = true;
+          await store({ [key]: value });
           options.forEach(([v], i) => buttons[i].setAttribute('aria-pressed', String(v === value)));
         },
       });
       seg.append(b);
       return b;
     });
-    return h('div', { class: 'setting' }, text(title, desc), seg);
+    return h('div', { class: 'setting wide' }, lead(name, title, desc), seg);
   };
 
-  const section = (title, ...rows) => h('section', {}, h('h3', { text: title }), h('div', { class: 'surface' }, rows));
+  const section = (title, cls, ...rows) => h('section', {}, h('h3', { text: title }), h('div', { class: `surface ${cls}` }, rows));
+
+  const keys = h('div', { class: 'surface keys' });
+  chrome.commands.getAll().then((commands) => {
+    keys.prepend(
+      ...commands
+        .filter((c) => SHORTCUT_NAMES[c.name])
+        .map((c) => h('div', { class: 'key' }, h('span', { text: SHORTCUT_NAMES[c.name] }), c.shortcut ? h('kbd', { text: c.shortcut }) : h('kbd', { class: 'unset', text: 'Not set' }))),
+    );
+  });
+  keys.append(h('button', { class: 'key go', onclick: () => chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }) }, h('span', { text: 'Change shortcuts' }), icon('external')));
+
+  const reset = async () => {
+    await store(DEFAULTS);
+    const top = panel.querySelector('.page-scroll').scrollTop;
+    panel.replaceChildren(viewSettings());
+    panel.querySelector('.page-scroll').scrollTop = top;
+    flashSaved();
+  };
 
   return h(
     'div',
     { class: 'settings-page' },
-    h('div', { class: 'page-head' }, h('button', { class: 'icon-btn', 'aria-label': 'Back', title: 'Back', onclick: () => go('main') }, icon('left')), h('h2', { text: 'Settings' })),
+    h(
+      'div',
+      { class: 'page-head' },
+      h('button', { class: 'icon-btn', 'aria-label': 'Back', title: 'Back', onclick: () => go('main') }, icon('left')),
+      h('h2', { text: 'Settings' }),
+      h('span', { class: 'saved', role: 'status', text: 'Saved' }),
+    ),
     h(
       'div',
       { class: 'page-scroll' },
       section(
+        'Automatic',
+        'featured',
+        toggle('bolt', 'autoTidy', 'Auto-tidy new tabs', 'Quietly files new tabs into matching groups.', { affectsPlan: false }),
+        toggle('fold', 'collapseAfter', 'Collapse groups afterwards', 'Never the group you are looking at.'),
+      ),
+      section(
         'Grouping',
-        toggle('adoptIntoExisting', 'Join groups you already have', 'A loose tab that clearly matches one moves into it.'),
-        toggle('includeGrouped', 'Re-sort tabs already in groups', 'Off keeps every group you made exactly as it is.'),
-        choice('minGroupSize', 'Smallest group', 'Tabs needed before a group is worth making.', [[2, '2'], [3, '3']]),
-        toggle('emoji', 'Emoji in group names', 'Chrome titles can’t hold icons, so this is opt-in.'),
+        '',
+        toggle('merge', 'adoptIntoExisting', 'Join groups you already have', 'A loose tab that clearly matches moves in.'),
+        toggle('shuffle', 'includeGrouped', 'Re-sort tabs already in groups', 'Off keeps your own groups as they are.'),
+        choice('layers', 'minGroupSize', 'Smallest group', 'Tabs needed to make a group.', [[2, '2 tabs'], [3, '3 tabs']]),
+        toggle('smile', 'emoji', 'Emoji in group names', 'Easier to spot a collapsed group.'),
       ),
       section(
         'Cleanup',
-        choice('dedupe', 'Duplicate tabs', 'The same page open more than once.', [['preview', 'Ask'], ['always', 'Close'], ['off', 'Ignore']]),
-        toggle('closeBlanks', 'Close blank new-tab pages', 'Keeps the one you are on.'),
-        toggle('nameUnnamed', 'Name unnamed groups', 'Fills in titles for color-only groups.'),
-        choice('staleDays', 'Park stale tabs', 'Collapse tabs left this long.', [[0, 'Off'], [3, '3d'], [7, '7d'], [14, '14d']]),
+        '',
+        choice('copy', 'dedupe', 'Duplicate tabs', 'The same page open more than once.', [['preview', 'Ask first'], ['always', 'Close'], ['off', 'Ignore']]),
+        toggle('blank', 'closeBlanks', 'Close blank new-tab pages', 'Keeps the one you are on.'),
+        toggle('tag', 'nameUnnamed', 'Name unnamed groups', 'Gives color-only groups a title.'),
+        choice('moon', 'staleDays', 'Park stale tabs', 'Collapses tabs you haven’t opened for a while.', [[0, 'Off'], [3, '3 days'], [7, '7 days'], [14, '14 days']]),
       ),
-      section(
-        'Automatic',
-        toggle('autoTidy', 'Auto-tidy new tabs', 'Quietly files new tabs into matching groups.', { affectsPlan: false }),
-        toggle('collapseAfter', 'Collapse groups afterwards', 'Never the group you are looking at.'),
-      ),
+      h('section', {}, h('h3', { text: 'Shortcuts' }), keys),
+      h('footer', { class: 'page-foot' }, h('button', { class: 'link-btn', text: 'Reset to defaults', onclick: reset }), h('span', { text: `Chromastone ${chrome.runtime.getManifest().version}` })),
     ),
   );
 }
 
 /* ------------------------------------------------------------------- init */
 
+const loaded = () => new Promise((done) => (document.readyState === 'complete' ? done() : addEventListener('load', done, { once: true })));
+
 async function init() {
-  // Draw him before waiting on anything: the goo pours in while the tabs are read.
-  // It is drawn twice, small for reviewing a plan and tall for a result; CSS shows the one that fits.
+  // The goo is drawn before waiting on anything. It is drawn twice, small for reviewing a plan and tall for a result;
+  // CSS shows the one that fits.
   const wrap = h('div', { class: 'goo-wrap' }, gooPanel('compact', 146), gooPanel('tall', 272));
   const beam = h('div', { class: 'beam' }, h('i', { class: 'ring' }), h('i', { class: 'ring' }), h('i', { class: 'ring' }));
   const mascot = h('div', { class: 'mascot', onclick: () => motion.poke() });
   $('#goo').append(wrap, beam, mascot);
-  mascot.append(await goopArt());
   motion = createGoopMotion(hero);
   $('#btn-settings').append(icon('sliders'));
-  motion.rise();
+  // He is decoration: the tabs never wait for him.
+  goopArt().then((art) => {
+    mascot.append(art);
+    motion.arrive();
+  }, console.warn);
   motion.wake();
   for (const sign of ['pointermove', 'keydown']) document.addEventListener(sign, motion.wake, { passive: true });
 
@@ -566,10 +700,11 @@ async function init() {
   $('#btn-settings').addEventListener('click', () => go('settings'));
   // Enter does the main thing, unless a control already has the keyboard.
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && e.target === document.body) $('#apply')?.click();
+    if (e.key === 'Enter' && e.target === document.body && !state.checking) $('#apply')?.click();
   });
+  // Chrome shows the popup once the page has loaded, so nothing fetched for the list (site logos) may come before that.
+  await loaded();
   await scan();
-  if (state.phase === 'ready') motion.scanOnce(); // reading is quicker than the eye, so show that it happened
 }
 
 init();

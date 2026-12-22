@@ -47,7 +47,7 @@
 html, body { margin: 0; }
 body {
   width: 380px;
-  max-height: 600px; /* Chrome's popup cap: everything must fit without scrolling the page */
+  height: 600px; /* Chrome's popup cap. Fixed, because every change of height makes Chrome redraw the whole popup */
   overflow: hidden;
   color: var(--text);
   background: var(--bg);
@@ -58,7 +58,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 h2, h3, p { margin: 0; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-#app { display: flex; flex-direction: column; max-height: 600px; padding: 0 14px 14px; }
+#app { display: flex; flex-direction: column; height: 600px; padding: 0 14px 14px; }
 .ico { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: square; stroke-linejoin: miter; }
 
 /* ---------------------------------------------------------------- header */
@@ -76,7 +76,7 @@ h2, h3, p { margin: 0; }
 .seg-toggle { display: flex; flex: none; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .seg-toggle button { border: 0; border-radius: 6px; padding: 2px 9px; background: transparent; color: var(--dim); font-size: 11.5px; font-weight: 500; white-space: nowrap; }
 .seg-toggle button:hover { color: var(--text); }
-.seg-toggle button[aria-pressed='true'] { background: var(--raised); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent-on); }
+.seg-toggle button[aria-pressed='true'] { background: color-mix(in srgb, var(--accent-on) 28%, transparent); color: var(--text); }
 
 /* ------------------------------------------------------------------ hero */
 /* Edge to edge, with the drips hanging over the list, so the goo belongs to the page instead of sitting on it. */
@@ -114,7 +114,7 @@ h2, h3, p { margin: 0; }
 .say { line-height: 1.1; white-space: nowrap; }
 .say b { font-size: 25px; font-weight: 700; letter-spacing: -0.028em; font-variant-numeric: tabular-nums; }
 .say span { font-size: 14px; font-weight: 600; letter-spacing: -0.005em; opacity: 0.78; }
-.goop.scanning .say span { display: block; margin-top: 4px; } /* "Sniffing…" and its line would run under Goop */
+.goop.reading .say span { display: block; margin-top: 4px; } /* "Sniffing…" and its line would run under Goop */
 #app.stage .say { white-space: normal; }
 #app.stage .say b { display: block; font-size: 40px; line-height: 1; }
 #app.stage .say span { display: block; margin-top: 7px; }
@@ -219,7 +219,12 @@ h2, h3, p { margin: 0; }
 .pill:hover { background: var(--raised); }
 
 /* --------------------------------------------------------------- actions */
-.actions { display: flex; gap: 8px; }
+.actions { display: flex; gap: 8px; margin-top: auto; }
+#app.stage #panel { justify-content: center; }
+#app.checking .rescan .ico { animation: turn 0.65s linear infinite; }
+@keyframes turn { to { transform: rotate(360deg); } }
+.toast { position: fixed; left: 50%; bottom: 62px; z-index: 11; margin: 0; padding: 6px 12px; border: 1px solid var(--input); border-radius: 999px; background: var(--raised); box-shadow: 0 6px 18px -6px rgb(0 0 0 / 55%); font-size: 12px; font-weight: 600; white-space: nowrap; opacity: 0; transform: translate(-50%, 6px); pointer-events: none; transition: opacity 0.18s, transform 0.18s; }
+.toast.on { opacity: 1; transform: translate(-50%, 0); }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 38px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font-size: 13px; font-weight: 600; transition: background 0.15s, transform 0.12s; }
 .btn:hover { background: var(--raised); }
 .btn:active { transform: scale(0.98); }
@@ -248,23 +253,41 @@ button.link-btn:not(.btn) { padding: 4px 8px; border: 0; border-radius: 6px; bac
 @keyframes shimmer { to { background-position: -200% 0; } }
 
 /* -------------------------------------------------------------- settings */
-#panel > .settings-page { display: flex; flex: 1 1 auto; flex-direction: column; gap: 8px; min-height: 0; }
+#panel > .settings-page { display: flex; flex: 1 1 auto; flex-direction: column; gap: 10px; min-height: 0; }
 .page-head { display: flex; flex: none; align-items: center; gap: 4px; margin-left: -6px; }
-.page-head h2 { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
-.page-scroll { display: flex; flex: 1 1 auto; flex-direction: column; gap: 14px; min-height: 0; margin-right: -8px; padding-right: 8px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--input) transparent; }
+.page-head h2 { font-size: 16px; font-weight: 700; letter-spacing: -0.015em; }
+.saved { margin-left: auto; color: var(--accent); font-size: 11.5px; font-weight: 600; opacity: 0; transition: opacity 0.2s; }
+.saved.on { opacity: 1; }
+.page-scroll { display: flex; flex: 1 1 auto; flex-direction: column; gap: 16px; min-height: 0; margin-right: -8px; padding-right: 8px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--input) transparent; padding-bottom: 20px; mask-image: linear-gradient(#000 calc(100% - 22px), transparent); }
 .page-scroll section { flex: none; }
-.page-scroll h3 { margin: 0 0 6px 2px; color: var(--dim); font-size: 11.5px; font-weight: 600; }
-.setting { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 9px 12px; }
+.page-scroll h3 { margin: 0 0 7px 2px; color: var(--accent); font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.surface.featured { border-color: color-mix(in srgb, var(--accent-on) 45%, transparent); background: linear-gradient(140deg, color-mix(in srgb, var(--accent-on) 16%, var(--surface)), var(--surface) 72%); }
+.setting { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 0 11px; padding: 11px 12px; transition: background 0.15s; }
+label.setting { cursor: pointer; }
+label.setting:hover { background: var(--line); }
 .setting + .setting { border-top: 1px solid var(--line); }
-.setting .t { font-size: 12.5px; font-weight: 500; }
+.setting .tile { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 9px; background: color-mix(in srgb, var(--accent-on) 17%, transparent); color: var(--accent); }
+.setting .tile .ico { width: 15px; height: 15px; }
+.setting .t { font-size: 12.5px; font-weight: 600; }
 .setting .d { margin-top: 1px; color: var(--dim); font-size: 11.5px; line-height: 1.35; }
+.setting.wide .seg-toggle { grid-column: 2 / -1; margin-top: 8px; }
+.setting.wide .seg-toggle button { flex: 1; padding: 4px 0; }
 .switch { appearance: none; position: relative; flex: none; width: 32px; height: 19px; margin: 0; border-radius: 999px; background: var(--input); cursor: pointer; transition: background 0.2s; }
 .switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 15px; height: 15px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 30%); transition: transform 0.25s cubic-bezier(0.3, 1.4, 0.5, 1); }
 .switch:checked { background: var(--accent-on); }
 .switch:checked::after { transform: translateX(13px); }
+.key { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 38px; padding: 8px 12px; font-size: 12.5px; font-weight: 500; }
+.key + .key { border-top: 1px solid var(--line); }
+.key.go { border: 0; border-top: 1px solid var(--line); background: transparent; color: var(--accent); font-weight: 600; text-align: left; }
+.key.go:hover { background: var(--line); }
+.key .ico { width: 14px; height: 14px; }
+kbd { padding: 2px 8px; border: 1px solid var(--input); border-bottom-width: 2px; border-radius: 6px; background: var(--raised); font: 600 11.5px/1.5 ui-monospace, 'SF Mono', monospace; }
+kbd.unset { border-style: dashed; color: var(--dim); }
+.page-foot { display: flex; flex: none; align-items: center; justify-content: space-between; padding: 0 2px 2px; color: var(--dim); font-size: 11.5px; }
+.page-foot .link-btn { padding-left: 0 !important; }
 
 /* cut like the crystals; older Chrome keeps the rounded corner */
-.surface, .notice, .seg-toggle, .seg-toggle button, .icon-btn, .btn:not(.primary), .skeleton { corner-shape: bevel; }
+.surface, .notice, .seg-toggle, .seg-toggle button, .icon-btn, .btn:not(.primary), .skeleton, .setting .tile { corner-shape: bevel; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

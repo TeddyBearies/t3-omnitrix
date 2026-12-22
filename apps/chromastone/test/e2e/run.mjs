@@ -160,8 +160,8 @@ try {
 
   async function openPopup() {
     // 'domcontentloaded': logos may still be arriving, and that must never gate the popup being usable.
+    await popup.bringToFront(); // as a real popup is; a busy machine can starve a background tab's load
     await popup.goto(POPUP, { waitUntil: 'domcontentloaded' });
-    await popup.bringToFront();
     await popup.waitForFunction(() => {
       const p = document.querySelector('#panel');
       return p && p.children.length > 0 && !p.querySelector('.skeleton');
@@ -587,6 +587,55 @@ try {
     for (const g of snap.groups) assert.ok(!/\p{Extended_Pictographic}/u.test(g.title), `no emoji in "${g.title}"`);
     assert.ok(snap.groups.length >= 2, 'groups were created');
     await shot('09-clean-applied.png');
+  });
+
+  await scenario('M   Rescan answers, keeps your choices and finds new tabs, and the popup never changes height', async () => {
+    await resetClean();
+    await open([
+      ['http://github.com/a/b', 'a/b'],
+      ['http://github.com/a/c', 'a/c'],
+      ['http://www.youtube.com/watch?v=1', 'One - YouTube'],
+      ['http://www.youtube.com/watch?v=2', 'Two - YouTube'],
+    ]);
+    await openPopup();
+    const height = () => popup.evaluate(() => document.body.offsetHeight);
+    const note = () => popup.$eval('#toast', (e) => e.textContent);
+    const answered = () => popup.waitForSelector('.toast.on', { timeout: 10000 });
+    const heights = [await height()];
+
+    const first = popup.locator('.group').first();
+    await first.locator('.check').click();
+    await first.locator('input.name').fill('Mine');
+    await popup.click('.btn.square.rescan');
+    await popup.waitForSelector('.goop.scanning'); // you can see it working
+    await answered();
+    assert.match(await note(), /nothing new/);
+    assert.equal(await popup.locator('.group').first().locator('input.name').inputValue(), 'Mine', 'a typed name survives a rescan');
+    assert.ok(!(await popup.locator('.group').first().locator('.check').isChecked()), 'so does an unticked box');
+    await shot('11-rescanned.png');
+
+    await popup.waitForSelector('.toast:not(.on)', { state: 'attached', timeout: 10000 });
+    await open([['http://www.nytimes.com/2026/12/10/a.html', 'A - The New York Times'], ['http://www.nytimes.com/2026/12/10/b.html', 'B - The New York Times']]);
+    await popup.bringToFront();
+    await popup.click('.btn.square.rescan');
+    await answered();
+    assert.match(await note(), /plan updated/);
+    assert.equal(await popup.locator('.group').count(), 3, 'the new tabs made a group');
+    heights.push(await height());
+
+    await popup.click('#btn-settings');
+    await popup.waitForSelector('.keys kbd');
+    heights.push(await height());
+    assert.equal(await popup.locator('.keys .key:not(.go)').count(), 2, 'both shortcuts are listed');
+    await popup.click('#btn-settings');
+    await popup.waitForSelector('.group');
+    await popup.click('#apply');
+    await popup.waitForSelector('.notice.ok');
+    heights.push(await height());
+    await popup.click('.result-actions .rescan'); // from the result screen too
+    await answered();
+    assert.match(await note(), /Checked \d+ tabs/);
+    assert.deepEqual(heights, [600, 600, 600, 600]);
   });
 } finally {
   await context.close().catch(() => {});
