@@ -804,7 +804,7 @@ index b99591c92b1127071d98f8d60d1f61d0fbce4904..36c2e4dc9ad9e19379e10f583af5e00e
    it("keeps the viewport in place when showing more settled threads", async () => {
      using stack = new DisposableStack();
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..e7a224bfe85e061249fd6465c9be755465acfac8 100644
+index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..a255b54bc942b57033abe46031ad2e62d7cfc0de 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
 @@ -75,8 +75,10 @@ import {
@@ -818,7 +818,14 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..e7a224bfe85e061249fd6465c9be7554
    useEffect,
    useLayoutEffect,
    useReducer,
-@@ -131,7 +133,9 @@ import {
+@@ -125,13 +127,15 @@ import {
+   useThreadSelectionStore,
+ } from "../threadSelectionStore";
+ import {
+-  canTurnThreadIntoProject,
++  threadProjectPromotion,
+   useAcknowledgeThreadWoke,
+   useThreadActions,
  } from "../hooks/useThreadActions";
  import { useHandleNewThread } from "../hooks/useHandleNewThread";
  import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
@@ -829,7 +836,15 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..e7a224bfe85e061249fd6465c9be7554
  import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
  import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
  import { registerSettleAndAdvance } from "../settleAndAdvance";
-@@ -853,9 +857,14 @@ function useSidebarLookups() {
+@@ -165,6 +169,7 @@ import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
+ import { appAtomRegistry } from "../rpc/atomRegistry";
+ import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
+ import { openGuestShareDialog } from "./chat/guestShareDialogState";
++import { openTurnIntoProjectDialog } from "./turnIntoProjectDialogState";
+ import {
+   buildThreadRouteParams,
+   resolveActiveThreadRouteRef,
+@@ -853,9 +858,14 @@ function useSidebarLookups() {
    };
  }
  
@@ -846,6 +861,14 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..e7a224bfe85e061249fd6465c9be7554
        {props.children}
        {props.isSelected ? (
          <span className="pointer-events-none absolute -right-1 -bottom-1 grid size-3 place-items-center rounded-full bg-primary ring-2 ring-popover">
+@@ -937,7 +947,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+     unpinThread,
+     confirmAndUnpinThread,
+     setThreadAutoSettle,
+-    turnThreadIntoProject,
+     reorderPinnedThread,
+     reorderActiveThread,
+     markThreadUnread,
 @@ -1244,6 +1253,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      setProjectGroupPinned,
      toggleProjectGroupPin,
@@ -868,7 +891,56 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..e7a224bfe85e061249fd6465c9be7554
    const handleProjectSettings = useStableCallback(
      (
        event: ReactMouseEvent<HTMLElement> | ReactKeyboardEvent<HTMLInputElement>,
-@@ -3085,6 +3109,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2657,6 +2681,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+                 projectRef.projectId === thread.projectId,
+             ),
+           ) ?? null;
++        const promotion = threadProjectPromotion(threadRef);
+         const clicked = await settlePromise(() =>
+           api.contextMenu.show(
+             buildThreadActionMenuItems({
+@@ -2683,7 +2708,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+               canShareWithGuest: appAtomRegistry.get(
+                 canShareWithGuestAtom(threadRef.environmentId),
+               ),
+-              canTurnIntoProject: canTurnThreadIntoProject(threadRef),
++              canTurnIntoProject: promotion === "available",
++              ...(promotion === "shared-folder"
++                ? { turnIntoProjectBlockedReason: "shared-folder" as const }
++                : {}),
+               canRename: !fromSearch,
+               supports: {
+                 settlement: configLoaded,
+@@ -2766,26 +2794,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+           case "unpin":
+             attemptUnpin(threadRef);
+             return;
+-          case "turn-into-project": {
+-            const result = await turnThreadIntoProject(threadRef);
+-            if (result._tag === "Success") {
+-              toastManager.add({
+-                type: "success",
+-                title: gt("Project created"),
+-                description: thread.title,
+-              });
+-            } else if (!isAtomCommandInterrupted(result)) {
+-              const error = squashAtomCommandFailure(result);
+-              toastManager.add(
+-                stackedThreadToast({
+-                  type: "error",
+-                  title: gt("Could not turn thread into a project"),
+-                  description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+-                }),
+-              );
+-            }
++          case "turn-into-project":
++            openTurnIntoProjectDialog(threadRef);
+             return;
+-          }
+           case "auto-settle:enabled":
+           case "auto-settle:disabled": {
+             const result = await setThreadAutoSettle(
+@@ -3085,6 +3096,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                      className="w-[min(18rem,var(--available-width))] overflow-hidden"
                      finalFocus={(closeType) => closeType === "keyboard"}
                    >
@@ -892,7 +964,7 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..e7a224bfe85e061249fd6465c9be7554
                      <ComboboxSearchInput
                        aria-label={gt("Search projects")}
                        placeholder={gt("Search projects...")}
-@@ -3153,7 +3194,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3153,7 +3181,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                if (project) handleProjectSettings(event, project);
                              }}
                            >
@@ -912,7 +984,7 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..e7a224bfe85e061249fd6465c9be7554
                                {project ? (
                                  <ProjectFavicon project={project} className="size-4 shrink-0" />
                                ) : (
-@@ -3170,6 +3222,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3170,6 +3209,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                              ) : null}
                              {project ? (
                                <ProjectRowActions
@@ -937,7 +1009,7 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..e7a224bfe85e061249fd6465c9be7554
                                  pin={
                                    canPinProject(project) ? (
                                      <ProjectPinButton
-@@ -3544,6 +3614,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3544,6 +3601,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                        ];
                        for (const item of sidebarListItems) {
                          if (item.kind === "thread") {
@@ -945,7 +1017,7 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..e7a224bfe85e061249fd6465c9be7554
                            // Folders draw active rows in their own place below.
                            if (projectFolders !== null && item.section === "active") continue;
                            items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
-@@ -3617,17 +3688,31 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3617,17 +3675,31 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                              break;
                            case "working-header":
                              items.push(
@@ -988,7 +1060,7 @@ index 86a2d04c53eef75237ac0afdb71e0cc8cba8955b..e7a224bfe85e061249fd6465c9be7554
                              );
                              break;
                            case "snoozed-header":
-@@ -3723,6 +3808,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3723,6 +3795,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
          </SidebarGroup>
        </SidebarContent>
        <SidebarChromeFooter />
@@ -6172,6 +6244,82 @@ index 1dbc9b9fc6366629630f13742cf4ef9954692c81..657ff5eba32a237bfbdf57f1eff5b029
          </>
        )}
        <SidebarThreadUndoNotice />
+diff --git a/apps/web/src/components/threadActionMenu.logic.test.ts b/apps/web/src/components/threadActionMenu.logic.test.ts
+index 0c13e765131ccea86ef54aa5a2f9a787955d3e2b..a730e25c374c5b3924cf6ddfaef5e9cc90c18f02 100644
+--- a/apps/web/src/components/threadActionMenu.logic.test.ts
++++ b/apps/web/src/components/threadActionMenu.logic.test.ts
+@@ -75,6 +75,32 @@ describe("buildThreadActionMenuItems", () => {
+     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
+   });
+ 
++  it("explains why turning into a project is unavailable instead of hiding it", () => {
++    const running = buildThreadActionMenuItems({
++      ...baseState,
++      isRunning: true,
++      canTurnIntoProject: true,
++    }).find((item) => item.id === "turn-into-project");
++    expect(running?.label).toContain("stop this chat first");
++
++    const shared = buildThreadActionMenuItems({
++      ...baseState,
++      turnIntoProjectBlockedReason: "shared-folder",
++    }).find((item) => item.id === "turn-into-project");
++    expect(shared?.disabled).toBe(true);
++    expect(shared?.label).toContain("shared folder");
++
++    const ready = buildThreadActionMenuItems({ ...baseState, canTurnIntoProject: true }).find(
++      (item) => item.id === "turn-into-project",
++    );
++    expect(ready?.disabled).toBeFalsy();
++    expect(ready?.label).toBe("Turn into project…");
++
++    expect(
++      buildThreadActionMenuItems(baseState).some((item) => item.id === "turn-into-project"),
++    ).toBe(false);
++  });
++
+   it("disables only rename where no inline title editor exists", () => {
+     const items = buildThreadActionMenuItems({ ...baseState, canRename: false });
+     expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(["rename"]);
+diff --git a/apps/web/src/components/threadActionMenu.logic.ts b/apps/web/src/components/threadActionMenu.logic.ts
+index dc2d7687a2be6055d04e5a177170cf5127db31e4..eb79899fcef0d55d4030872f9d7d11f45c42ecc0 100644
+--- a/apps/web/src/components/threadActionMenu.logic.ts
++++ b/apps/web/src/components/threadActionMenu.logic.ts
+@@ -123,6 +123,8 @@ export interface ThreadActionMenuState {
+   readonly canShareWithGuest?: boolean;
+   /** A No project thread with its own folder, on a server that can promote it. */
+   readonly canTurnIntoProject?: boolean;
++  /** A No project thread that cannot be promoted, shown greyed out so the reason is visible. */
++  readonly turnIntoProjectBlockedReason?: "shared-folder";
+ }
+ 
+ /** Local navigation, read markers, and copying remain available to read-only clients. */
+@@ -238,12 +240,23 @@ export function buildThreadActionMenuItems(
+       ? [
+           {
+             id: "turn-into-project" as const,
+-            label: resolve(msg("Turn into project")),
++            label: state.isRunning
++              ? resolve(msg("Turn into project (stop this chat first)"))
++              : resolve(msg("Turn into project…")),
+             icon: "folder-plus",
+             disabled: state.isRunning,
+           },
+         ]
+-      : []),
++      : state.turnIntoProjectBlockedReason === "shared-folder"
++        ? [
++            {
++              id: "turn-into-project" as const,
++              label: resolve(msg("Turn into project (this chat uses the shared folder)")),
++              icon: "folder-plus",
++              disabled: true,
++            },
++          ]
++        : []),
+     ...(state.supports.autoSettleOptOut
+       ? [
+           {
 diff --git a/apps/web/src/components/ui/combobox.tsx b/apps/web/src/components/ui/combobox.tsx
 index f26862cdfb40ac14b1dc33d0226e8a2e97bbf2fb..1bae8562b3fa2d040f5ce194aee03b655a894ea1 100644
 --- a/apps/web/src/components/ui/combobox.tsx
@@ -8139,6 +8287,147 @@ index 64a81e20a53e4c097382dcb3e75b948cf038f61c..6fccd21f50cd24d8fb7c7b1072e4c621
  export const WINDOW_OPTIONS = [
    { days: 1, label: msg("Past 24h"), command: "usage.period.day" },
    { days: 7, label: msg("7 days"), command: "usage.period.week" },
+diff --git a/apps/web/src/hooks/useThreadActionMenu.test.ts b/apps/web/src/hooks/useThreadActionMenu.test.ts
+index 3c8255b04c088a5ec87abaf133e742f42aeb9a33..2cf0b59914c9fcc6b3757e0a603e9630fbd5a106 100644
+--- a/apps/web/src/hooks/useThreadActionMenu.test.ts
++++ b/apps/web/src/hooks/useThreadActionMenu.test.ts
+@@ -119,7 +119,7 @@ vi.mock("./useSettings", () => ({
+     }),
+ }));
+ vi.mock("./useThreadActions", () => ({
+-  canTurnThreadIntoProject: () => false,
++  threadProjectPromotion: () => "unavailable",
+   useThreadActions: () =>
+     Object.fromEntries(
+       [
+diff --git a/apps/web/src/hooks/useThreadActionMenu.ts b/apps/web/src/hooks/useThreadActionMenu.ts
+index 4e5914d078c5799534d4e6234268cf57831b6f45..fe61d32b772243fb23c665fb78019ce2d3be2ed6 100644
+--- a/apps/web/src/hooks/useThreadActionMenu.ts
++++ b/apps/web/src/hooks/useThreadActionMenu.ts
+@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+ import { requestCustomSnooze } from "../components/CustomSnoozeDialog";
+ import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
++import { openTurnIntoProjectDialog } from "../components/turnIntoProjectDialogState";
+ import {
+   type AtomCommandResult,
+   isAtomCommandInterrupted,
+@@ -50,7 +51,7 @@ import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+ import { useCopyToClipboard } from "./useCopyToClipboard";
+ import { useNewThreadHandler } from "./useHandleNewThread";
+ import { useClientSettings } from "./useSettings";
+-import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
++import { threadProjectPromotion, useThreadActions } from "./useThreadActions";
+ 
+ function failureToast(title: string, error: unknown) {
+   toastManager.add(
+@@ -90,7 +91,6 @@ export function useThreadActionMenu(input: {
+     archiveThread,
+     deleteThread,
+     markThreadUnread,
+-    turnThreadIntoProject,
+   } = useThreadActions();
+   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
+     reportFailure: false,
+@@ -138,6 +138,7 @@ export function useThreadActionMenu(input: {
+       };
+       const isRegeneratingTitle = thread.titleRegeneration != null;
+       const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
++      const promotion = threadProjectPromotion(threadRef);
+       const items = buildThreadActionMenuItems({
+         canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
+         canFind: onFind !== undefined,
+@@ -153,7 +154,10 @@ export function useThreadActionMenu(input: {
+         supports,
+         snoozePresets,
+         canShareWithGuest,
+-        canTurnIntoProject: canTurnThreadIntoProject(threadRef),
++        canTurnIntoProject: promotion === "available",
++        ...(promotion === "shared-folder"
++          ? { turnIntoProjectBlockedReason: "shared-folder" as const }
++          : {}),
+       });
+       const clicked = await settlePromise(() => api.contextMenu.show(items, position));
+       if (clicked._tag === "Failure" || clicked.value === null) return;
+@@ -273,22 +277,9 @@ export function useThreadActionMenu(input: {
+         case "share-guest":
+           openGuestShareDialog(threadRef);
+           return;
+-        case "turn-into-project": {
+-          const result = await turnThreadIntoProject(threadRef);
+-          if (result._tag === "Success") {
+-            toastManager.add({
+-              type: "success",
+-              title: m(msg("Project created")),
+-              description: thread.title,
+-            });
+-          } else if (!isAtomCommandInterrupted(result)) {
+-            failureToast(
+-              m(msg("Could not turn thread into a project")),
+-              squashAtomCommandFailure(result),
+-            );
+-          }
++        case "turn-into-project":
++          openTurnIntoProjectDialog(threadRef);
+           return;
+-        }
+         case "copy-path": {
+           const workspacePath = thread.worktreePath ?? projectCwd;
+           if (!workspacePath) {
+diff --git a/apps/web/src/hooks/useThreadActions.ts b/apps/web/src/hooks/useThreadActions.ts
+index 2a591127044d129955e6e44b00f55da81c001cc4..33d312b7e2bb600cef53c3e7367f1c5883e10739 100644
+--- a/apps/web/src/hooks/useThreadActions.ts
++++ b/apps/web/src/hooks/useThreadActions.ts
+@@ -273,18 +273,31 @@ function clearDeletedThreadPanelState(ref: ScopedThreadRef) {
+   usePreviewMiniPlayerStore.getState().removeThread(ref);
+ }
+ 
+-/** A No project thread that already has its own folder, on a server that can promote it. */
+-export function canTurnThreadIntoProject(threadRef: ScopedThreadRef): boolean {
++export type ThreadProjectPromotion =
++  /** A No project chat with its own folder, on a server that can promote it. */
++  | "available"
++  /** A No project chat that shares the common folder, so it cannot become a project. */
++  | "shared-folder"
++  | "unavailable";
++
++export function threadProjectPromotion(threadRef: ScopedThreadRef): ThreadProjectPromotion {
+   const thread = readThreadShell(threadRef);
+   const config = appAtomRegistry.get(environmentServerConfigsAtom).get(threadRef.environmentId);
+-  if (!thread?.worktreePath || config?.environment.capabilities.threadProjectFromScratch !== true) {
+-    return false;
++  if (!thread || config?.environment.capabilities.threadProjectFromScratch !== true) {
++    return "unavailable";
+   }
+   const project = readProject({
+     environmentId: threadRef.environmentId,
+     projectId: thread.projectId,
+   });
+-  return project !== null && isScratchProject(project, config.scratchWorkspaceRoot);
++  if (project === null || !isScratchProject(project, config.scratchWorkspaceRoot)) {
++    return "unavailable";
++  }
++  return thread.worktreePath ? "available" : "shared-folder";
++}
++
++export function canTurnThreadIntoProject(threadRef: ScopedThreadRef): boolean {
++  return threadProjectPromotion(threadRef) === "available";
+ }
+ 
+ function threadOperationFailure(target: ScopedThreadRef) {
+@@ -1061,10 +1074,10 @@ export function useThreadActions() {
+     reorderActiveThread,
+     markThreadUnread,
+     setThreadAutoSettle,
+-    turnThreadIntoProject: (target: ScopedThreadRef) =>
++    turnThreadIntoProject: (target: ScopedThreadRef, title?: string) =>
+       createProjectFromThread({
+         environmentId: target.environmentId,
+-        input: { threadId: target.threadId },
++        input: { threadId: target.threadId, ...(title === undefined ? {} : { title }) },
+       }),
+   };
+ }
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
 index 5439ee39688eade31897af144b50a5f5383f290e..c370f03a92a368fb0d15d214cb07da7331258961 100644
 --- a/apps/web/src/i18n/translations/de.json
@@ -29688,10 +29977,18 @@ index 0392f9245940654f09cff807eddff5719a3dcabf..cc2ed31ef02b1d943d884639369be314
    ChatSettingsProjectsRoute: ChatSettingsProjectsRoute,
    ChatSettingsProvidersRoute: ChatSettingsProvidersRoute,
 diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
-index 3cbef77306c8e7404433cb5f957a7aca8288fc66..1db2c6bc50230086ac7091467b05926a97ac96a3 100644
+index 3cbef77306c8e7404433cb5f957a7aca8288fc66..3db458bf85351b6c321ec45d5cc215a8eded1775 100644
 --- a/apps/web/src/routes/__root.tsx
 +++ b/apps/web/src/routes/__root.tsx
-@@ -33,6 +33,8 @@ import { DesktopWebLinkCoordinator } from "../components/desktop/DesktopWebLinkC
+@@ -19,6 +19,7 @@ import { AppSidebarLayout } from "../components/AppSidebarLayout";
+ import { CommandPalette } from "../components/CommandPalette";
+ import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
+ import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
++import { TurnIntoProjectDialogHost } from "../components/TurnIntoProjectDialog";
+ import { UseInAnotherAppDialogHost } from "../components/mcp/UseInAnotherAppDialog";
+ import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
+ import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
+@@ -33,6 +34,8 @@ import { DesktopWebLinkCoordinator } from "../components/desktop/DesktopWebLinkC
  import { RunningThreadKeepAlive } from "../components/desktop/RunningThreadKeepAlive";
  import { ReopenClosedViewShortcut } from "../components/ReopenClosedViewShortcut";
  import { ProjectCloneToastCoordinator } from "../components/ProjectCloneToastCoordinator";
@@ -29700,7 +29997,15 @@ index 3cbef77306c8e7404433cb5f957a7aca8288fc66..1db2c6bc50230086ac7091467b05926a
  import { ConnectDeviceApprovalCoordinator } from "../components/ConnectDeviceApprovalCoordinator";
  import { ChatGptWelcomeCoordinator } from "../components/settings/ChatGptWelcomeCoordinator";
  import { ThemeEditorHost } from "../components/settings/ThemeEditorHost";
-@@ -237,7 +239,9 @@ function RootRouteBranch() {
+@@ -201,6 +204,7 @@ function RootRouteBranch() {
+       <ConfirmDialogHost />
+       <CustomSnoozeDialogHost />
+       <GuestShareDialogHost />
++      <TurnIntoProjectDialogHost />
+       <ProjectCloneToastCoordinator />
+       <ConnectDeviceApprovalCoordinator />
+       <AddProjectToMachineDialogHost />
+@@ -237,7 +241,9 @@ function RootRouteBranch() {
            {appShell}
          </FirstRunGate>
        )}

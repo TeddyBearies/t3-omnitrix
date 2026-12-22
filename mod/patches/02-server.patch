@@ -2732,6 +2732,28 @@ index 0169535657caa4ad3ed6ae95e31554c78ba10fa2..8eed3982c080323b118b3ced6c6af83f
  });
  
  export const layer = Layer.effect(AgentSessionScanner, make).pipe(
+diff --git a/apps/server/src/project/ScratchThreadPromotion.ts b/apps/server/src/project/ScratchThreadPromotion.ts
+index 91ef48adae53eda3d9f0927d6b587ba7cafac349..d99b6044f5946acbb0808d3f807e9250069a4f82 100644
+--- a/apps/server/src/project/ScratchThreadPromotion.ts
++++ b/apps/server/src/project/ScratchThreadPromotion.ts
+@@ -40,6 +40,8 @@ export class ScratchThreadPromotion extends Context.Service<
+      */
+     readonly promote: (input: {
+       readonly threadId: ThreadId;
++      /** The project's name. Defaults to the thread's title. */
++      readonly title?: string | undefined;
+     }) => Effect.Effect<{ readonly projectId: ProjectId }, ScratchThreadPromotionError>;
+   }
+ >()("t3/project/ScratchThreadPromotion") {}
+@@ -112,7 +114,7 @@ const make = Effect.gen(function* () {
+ 
+     return yield* Effect.uninterruptible(
+       Effect.gen(function* () {
+-        const projectId = yield* createProject(thread.title, folder);
++        const projectId = yield* createProject(input.title?.trim() || thread.title, folder);
+         yield* scheduledTasks
+           .moveThreadTasks({ threadIds: [...moveSet.keys()], projectId })
+           .pipe(Effect.mapError(fail("Could not move the thread's scheduled tasks.")));
 diff --git a/apps/server/src/provider/Drivers/AntigravityDriver.ts b/apps/server/src/provider/Drivers/AntigravityDriver.ts
 index 3d426785813c31e07bbd8f28c96adff08ef62c1c..ae963b66c5bd332d1121e0f6f0dc9e18e3da7b20 100644
 --- a/apps/server/src/provider/Drivers/AntigravityDriver.ts
