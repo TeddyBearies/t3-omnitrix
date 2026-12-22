@@ -22,6 +22,7 @@ export interface OmnitrixServerModules {
     readonly enabled: boolean;
     readonly autoStartHeadlessDaemon: boolean;
   };
+  readonly brainstorm: { readonly enabled: boolean };
   readonly promptEnhancer: { readonly enabled: boolean };
   readonly previewStudio: {
     readonly enabled: boolean;
@@ -80,6 +81,8 @@ export interface OmnitrixServerNotchPrefs {
   readonly overviewRecent: boolean;
   /** Notch chat reading-area height in px. */
   readonly chatHeight: number;
+  /** Clips tab layout: big previews, small previews, or icons only. */
+  readonly clipView: "grid" | "comfy" | "compact";
 }
 
 export const DEFAULT_OMNITRIX_SERVER_DIAL_PREFS: OmnitrixServerDialPrefs = {
@@ -115,6 +118,7 @@ export const DEFAULT_OMNITRIX_SERVER_NOTCH_PREFS: OmnitrixServerNotchPrefs = {
   overviewResults: true,
   overviewRecent: true,
   chatHeight: 372,
+  clipView: "comfy",
 };
 
 export type OmnitrixEnhanceCreativity = "low" | "medium" | "high";
@@ -201,6 +205,7 @@ export type OmnitrixServerConfigPatch = {
               readonly autoStartHeadlessDaemon?: boolean | undefined;
             }
           | undefined;
+        readonly brainstorm?: { readonly enabled?: boolean | undefined } | undefined;
         readonly promptEnhancer?: { readonly enabled?: boolean | undefined } | undefined;
         readonly previewStudio?:
           | {
@@ -254,6 +259,7 @@ export function createDefaultOmnitrixServerConfig(
       notchHud: { enabled: mod, hideInFullscreen: true, screenShareStealth: false },
       quickChat: { enabled: mod, hotkey: "Alt+Space", screenShareStealth: false },
       openDesignStudio: { enabled: power, autoStartHeadlessDaemon: power },
+      brainstorm: { enabled: power },
       promptEnhancer: { enabled: mod },
       previewStudio: { enabled: mod, autoApplyLiveCode: false },
       inlineMediaAndReasoning: { enabled: mod },
@@ -364,6 +370,12 @@ function normalizeNotchPrefs(
       typeof input["chatHeight"] === "number" && Number.isFinite(input["chatHeight"])
         ? Math.max(160, Math.min(560, Math.round(input["chatHeight"])))
         : base.chatHeight,
+    clipView:
+      input["clipView"] === "grid" ||
+      input["clipView"] === "compact" ||
+      input["clipView"] === "comfy"
+        ? input["clipView"]
+        : base.clipView,
   };
 }
 
@@ -457,6 +469,7 @@ function normalizeOmnitrixServerConfig(raw: unknown): OmnitrixServerConfig {
   const nh = asObj(m["notchHud"]);
   const qc = asObj(m["quickChat"]);
   const od = asObj(m["openDesignStudio"]);
+  const bs = asObj(m["brainstorm"]);
   const pe = asObj(m["promptEnhancer"]);
   const ps = asObj(m["previewStudio"]);
   const im = asObj(m["inlineMediaAndReasoning"]);
@@ -501,6 +514,9 @@ function normalizeOmnitrixServerConfig(raw: unknown): OmnitrixServerConfig {
           od["autoStartHeadlessDaemon"],
           def.modules.openDesignStudio.autoStartHeadlessDaemon,
         ),
+      },
+      brainstorm: {
+        enabled: asBool(bs["enabled"], def.modules.brainstorm.enabled),
       },
       promptEnhancer: { enabled: asBool(pe["enabled"], def.modules.promptEnhancer.enabled) },
       previewStudio: {
@@ -628,6 +644,9 @@ export function updateOmnitrixServerConfig(
               autoStartHeadlessDaemon:
                 patch.modules?.openDesignStudio?.autoStartHeadlessDaemon ??
                 current.modules.openDesignStudio.autoStartHeadlessDaemon,
+            },
+            brainstorm: {
+              enabled: patch.modules?.brainstorm?.enabled ?? current.modules.brainstorm.enabled,
             },
             promptEnhancer: {
               enabled:

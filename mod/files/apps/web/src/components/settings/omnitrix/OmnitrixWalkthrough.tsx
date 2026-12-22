@@ -624,6 +624,11 @@ function TrySetupStep({
       <div className="space-y-2">
         <CheckRow
           ok={null}
+          label="Brainstorm (MagicPath)"
+          detail="Live visual ideation canvas side-by-side with chat, plus one-click MagicPath MCP for all coding agents."
+        />
+        <CheckRow
+          ok={null}
           label="Open Design"
           detail="Make visual prototypes and preview them in T3. Setup checks whether the engine is already available."
         />

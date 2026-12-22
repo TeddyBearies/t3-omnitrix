@@ -9,6 +9,7 @@ export type OmnitrixBuiltInActionId =
   | "new-thread"
   | "live-threads"
   | "artifacts"
+  | "brainstorm"
   | "stop-run"
   | "slash-compact"
   | "slash-plan"
@@ -247,6 +248,14 @@ export const OMNITRIX_BUILT_IN_ACTIONS: ReadonlyArray<OmnitrixWheelActionDef> = 
     category: "Workspace",
     description: msg("Open the artifacts explorer for this workspace."),
     glyphId: "artifactsExplorer",
+  },
+  {
+    id: "brainstorm",
+    label: msg("Brainstorm"),
+    kind: "leaf",
+    category: "Workspace",
+    description: msg("Open the MagicPath Brainstorm canvas beside the active thread."),
+    glyphId: "brainstorm",
   },
   {
     id: "slash-compact",

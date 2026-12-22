@@ -17,10 +17,13 @@ import * as Option from "effect/Option";
 import { useMemo } from "react";
 
 import { openCommandPalette } from "../../commandPaletteBus";
+import { useBrainstormStore } from "../../brainstormStore";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useHandleNewThread } from "../../hooks/useHandleNewThread";
 import { useShownThreadRouteTarget } from "../../hooks/useShownThreadRouteTarget";
 import { newMessageId } from "../../lib/utils";
+import { useOmnitrixConfig } from "../../omnitrixConfig";
+import { useRightPanelStore } from "../../rightPanelStore";
 import {
   useProjects,
   useServerConfigs,
@@ -57,6 +60,7 @@ import type {
   OmnitrixRingFrame,
   OmnitrixStatusTone,
 } from "./omnitrixWheelTypes";
+import { openBrainstormForThread } from "~/components/brainstorm/brainstormPopupStore";
 
 export { assertAllBuiltInHandlersCovered, type BuiltInActionHandlerMap };
 
@@ -84,6 +88,8 @@ export function useOmnitrixActions(params: UseOmnitrixActionsParams) {
   } = params;
 
   const navigate = useNavigate();
+  const omnitrixConfig = useOmnitrixConfig();
+  const brainstormEnabled = omnitrixConfig.modules.brainstorm.enabled;
   const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
   const threads = useThreadShells();
   const projects = useProjects();
@@ -455,6 +461,9 @@ export function useOmnitrixActions(params: UseOmnitrixActionsParams) {
       openArtifacts: () => {
         openArtifactsModal();
       },
+      ...(shownThreadRef
+        ? { openBrainstorm: () => openBrainstormForThread(shownThreadRef) }
+        : {}),
       openUsage: (manage) => {
         void navigate({
           to: "/usage",
@@ -556,6 +565,18 @@ export function useOmnitrixActions(params: UseOmnitrixActionsParams) {
             ...(projectId ? { targetProjectId: projectId } : {}),
           }),
         ),
+      ...(shownThreadRef
+        ? {
+            sendClipToBrainstorm: (clipId: string) => {
+              useBrainstormStore.getState().setPendingAction({
+                kind: "drop-clip",
+                threadRef: shownThreadRef,
+                clipId,
+              });
+              openBrainstormForThread(shownThreadRef);
+            },
+          }
+        : {}),
     };
 
     return buildOmnitrixWatchPods({
@@ -575,6 +596,7 @@ export function useOmnitrixActions(params: UseOmnitrixActionsParams) {
         quotaBadge,
         manageReserves,
         hasArtifactsProject: Boolean(artifactsProject),
+        brainstormEnabled,
         clips,
         clipsEnabled: Boolean((dialClipboard || dialFileDrop) && hasDesktopBridge),
         quickChatAvailable: true,
@@ -605,6 +627,9 @@ export function useOmnitrixActions(params: UseOmnitrixActionsParams) {
     quotaBadge,
     manageReserves,
     artifactsProject,
+    brainstormEnabled,
+    shownThreadRef,
+    threads,
     clips,
     dialClipboard,
     dialFileDrop,

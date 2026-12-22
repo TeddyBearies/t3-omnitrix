@@ -197,6 +197,7 @@ export type OmnitrixFeatureIcon =
   | "models"
   | "gauge"
   | "palette"
+  | "brain"
   | "zap"
   /** The Chromastone extension's own logo, not a line icon. */
   | "chromastone";
@@ -275,6 +276,7 @@ export type OmnitrixFeatureId =
   | "modelPicker"
   | "pooledUsage"
   | "openDesign"
+  | "brainstorm"
   | "jetray"
   | "chromastone";
 
@@ -818,6 +820,30 @@ export const OMNITRIX_FEATURES: ReadonlyArray<OmnitrixFeature> = [
     options: [],
   },
   {
+    id: "brainstorm",
+    name: "Brainstorm (MagicPath)",
+    description:
+      "A pop-up board for notes, drawings, pictures and links that you build with any model, plus design canvases with one MagicPath sign-in shared across coding agents.",
+    page: "connections",
+    group: "connections",
+    icon: "brain",
+    keywords: [
+      "brainstorm",
+      "magicpath",
+      "canvas",
+      "mood board",
+      "wireframe",
+      "mind map",
+      "mcp",
+      "design",
+      "antigravity",
+    ],
+    privacy:
+      "Connecting MagicPath lets enabled coding agents send prompts and selected repo context to magicpath.ai via OAuth. You control per-agent access and can disconnect and revoke access any time.",
+    enabled: moduleBinding("brainstorm", "enabled"),
+    options: [],
+  },
+  {
     id: "jetray",
     name: "Jetray for Raycast",
     description: "Control T3 from Raycast: start threads, check agents, capture the screen.",
@@ -1030,6 +1056,7 @@ const PRESET_FEATURES: ReadonlyArray<OmnitrixFeatureId> = [
   "modelPicker",
   "pooledUsage",
   "openDesign",
+  "brainstorm",
 ];
 
 function presetValue(
@@ -1048,6 +1075,7 @@ function presetValue(
     case "quickChat":
     case "pooledUsage":
     case "openDesign":
+    case "brainstorm":
       return false;
     default:
       return true;

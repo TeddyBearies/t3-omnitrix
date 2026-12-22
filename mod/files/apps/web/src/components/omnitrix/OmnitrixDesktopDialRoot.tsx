@@ -516,6 +516,9 @@ export function OmnitrixDesktopDialRoot(props: { readonly overlay?: OmnitrixOver
       openArtifacts: () => {
         dispatch({ type: "open-artifacts" });
       },
+      openBrainstorm: () => {
+        dispatch({ type: "open-brainstorm" });
+      },
       openUsage: (manage) => {
         dispatch({ type: "open-usage", ...(manage ? { manage: true } : {}) });
       },
@@ -578,6 +581,9 @@ export function OmnitrixDesktopDialRoot(props: { readonly overlay?: OmnitrixOver
             ...(projectId ? { targetProjectId: projectId } : {}),
           }),
         ),
+      sendClipToBrainstorm: (clipId) => {
+        dispatch({ type: "fire-wheel-action", actionId: `brainstorm-clip:${clipId}` });
+      },
     };
 
     const quickChatAvailable = config.notchEnabled !== false && config.quickChatEnabled !== false;

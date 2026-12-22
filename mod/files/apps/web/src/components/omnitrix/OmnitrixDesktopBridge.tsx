@@ -33,14 +33,17 @@ import * as Option from "effect/Option";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { openCommandPalette } from "../../commandPaletteBus";
+import { useBrainstormStore } from "../../brainstormStore";
 import { newMessageId, newThreadId } from "../../lib/utils";
 import {
   applyLocalOmnitrixPatch,
   hydrateOmnitrixFromServerConfig,
+  readOmnitrixConfig,
   type OmnitrixServerConfigPatch,
   setOmnitrixConfigSnapshot,
   useOmnitrixConfig,
 } from "../../omnitrixConfig";
+import { useRightPanelStore } from "../../rightPanelStore";
 import {
   readEnhancePromptSettings,
   registerEnhancePromptServerSync,
@@ -97,6 +100,7 @@ import {
   readOmnitrixNotchPrefs,
   useOmnitrixNotchPrefs,
 } from "./notchPreferences";
+import { openBrainstormForThread } from "~/components/brainstorm/brainstormPopupStore";
 
 export function OmnitrixDesktopBridge() {
   const omnitrixConfig = useOmnitrixConfig();
@@ -118,6 +122,8 @@ export function OmnitrixDesktopBridge() {
   const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
   const { shownTarget } = useShownThreadRouteTarget();
   const shownThreadRef = shownTarget?.kind === "server" ? shownTarget.threadRef : null;
+  const shownThreadRefCurrent = useRef(shownThreadRef);
+  shownThreadRefCurrent.current = shownThreadRef;
   const currentShell = useThreadShell(shownThreadRef);
   const serverConfigs = useServerConfigs();
   const threads = useThreadShells();
@@ -375,8 +381,7 @@ export function OmnitrixDesktopBridge() {
       threadId: topQuestionThread.id,
       threadTitle: topQuestionThread.title || "Waiting thread",
       requestId: first.requestId,
-      responseCapability:
-        first.responseCapability === "not_resumable" ? "not_resumable" : "live",
+      responseCapability: first.responseCapability === "not_resumable" ? "not_resumable" : "live",
       dismissible: first.dismissible,
       questions: first.questions.map((q) => ({
         id: q.id,
@@ -466,11 +471,11 @@ export function OmnitrixDesktopBridge() {
     );
     return Boolean(
       match &&
-        resolveArtifactsScope(
-          match,
-          currentShell,
-          serverConfigs.get(match.environmentId)?.scratchWorkspaceRoot,
-        ),
+      resolveArtifactsScope(
+        match,
+        currentShell,
+        serverConfigs.get(match.environmentId)?.scratchWorkspaceRoot,
+      ),
     );
   }, [projects, currentShell, serverConfigs]);
 
@@ -875,6 +880,13 @@ export function OmnitrixDesktopBridge() {
       }
       if (action.type === "open-artifacts") {
         requestOpenOmnitrixArtifacts();
+        return;
+      }
+      if (action.type === "open-brainstorm") {
+        const threadRef = shownThreadRefCurrent.current;
+        if (threadRef && readOmnitrixConfig().modules.brainstorm.enabled) {
+          openBrainstormForThread(threadRef);
+        }
         return;
       }
       if (action.type === "disable-watch") {
@@ -1504,6 +1516,20 @@ export function OmnitrixDesktopBridge() {
             useComposerDraftStore.getState().setPrompt(ref, custom?.acceptsArgs ? `${cmd} ` : cmd);
           } else {
             openCommandPalette();
+          }
+        } else if (action.actionId === "brainstorm") {
+          const threadRef = shownThreadRefCurrent.current;
+          if (threadRef && readOmnitrixConfig().modules.brainstorm.enabled) {
+            openBrainstormForThread(threadRef);
+          }
+        } else if (action.actionId.startsWith("brainstorm-clip:")) {
+          const clipId = action.actionId.slice("brainstorm-clip:".length);
+          const threadRef = shownThreadRefCurrent.current;
+          if (clipId && threadRef && readOmnitrixConfig().modules.brainstorm.enabled) {
+            useBrainstormStore
+              .getState()
+              .setPendingAction({ kind: "drop-clip", threadRef, clipId });
+            openBrainstormForThread(threadRef);
           }
         } else if (
           action.actionId === "artifacts" ||

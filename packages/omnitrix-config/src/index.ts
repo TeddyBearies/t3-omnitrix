@@ -5,6 +5,7 @@ export type ServerModuleId =
   | "notchHud"
   | "quickChat"
   | "openDesignStudio"
+  | "brainstorm"
   | "promptEnhancer"
   | "previewStudio"
   | "inlineMediaAndReasoning"
@@ -39,6 +40,9 @@ export interface OmnitrixServerModules {
   openDesignStudio: {
     enabled: boolean;
     autoStartHeadlessDaemon: boolean;
+  };
+  brainstorm: {
+    enabled: boolean;
   };
   promptEnhancer: {
     enabled: boolean;
@@ -306,6 +310,17 @@ export const OMNITRIX_MODULE_CATALOG: readonly OmnitrixModuleDescriptor[] = [
     accent: "indigo",
   },
   {
+    id: "brainstorm",
+    scope: "server",
+    category: "integrations",
+    name: "Brainstorm (MagicPath)",
+    tagline: "Live visual ideation canvas beside chat with unified MagicPath OAuth across all agents",
+    description:
+      "Side-by-side MagicPath canvas with persistent isolated session and one OAuth connection shared across Antigravity, Codex, Claude Code, OpenCode, Cursor, and more.",
+    canDisable: true,
+    accent: "amber",
+  },
+  {
     id: "promptEnhancer",
     scope: "server",
     category: "ai-studio",
@@ -419,6 +434,7 @@ export function createDefaultServerConfig(
         enabled: powerEnabled,
         autoStartHeadlessDaemon: powerEnabled,
       },
+      brainstorm: { enabled: powerEnabled },
       promptEnhancer: { enabled: modEnabled },
       previewStudio: { enabled: modEnabled, autoApplyLiveCode: false },
       inlineMediaAndReasoning: { enabled: modEnabled },
@@ -599,6 +615,7 @@ export function normalizeServerConfig(raw: unknown): OmnitrixServerConfig {
   const nh = asObj(m.notchHud);
   const qc = asObj(m.quickChat);
   const od = asObj(m.openDesignStudio);
+  const bs = asObj(m.brainstorm);
   const pe = asObj(m.promptEnhancer);
   const ps = asObj(m.previewStudio);
   const im = asObj(m.inlineMediaAndReasoning);
@@ -645,6 +662,9 @@ export function normalizeServerConfig(raw: unknown): OmnitrixServerConfig {
           od.autoStartHeadlessDaemon,
           def.modules.openDesignStudio.autoStartHeadlessDaemon,
         ),
+      },
+      brainstorm: {
+        enabled: asBool(bs.enabled, def.modules.brainstorm.enabled),
       },
       promptEnhancer: {
         enabled: asBool(pe.enabled, def.modules.promptEnhancer.enabled),
@@ -862,6 +882,10 @@ export function applyServerConfigPatch(
     openDesignStudio: {
       ...current.modules.openDesignStudio,
       ...(patch.modules?.openDesignStudio ?? {}),
+    },
+    brainstorm: {
+      ...current.modules.brainstorm,
+      ...(patch.modules?.brainstorm ?? {}),
     },
     promptEnhancer: {
       ...current.modules.promptEnhancer,

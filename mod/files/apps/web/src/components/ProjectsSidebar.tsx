@@ -5,6 +5,7 @@ import type { ProjectIconOverride } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import {
   ArchiveIcon,
+  BrainCircuitIcon,
   ChevronRightIcon,
   FolderOpenIcon,
   ImageIcon,
@@ -43,6 +44,7 @@ import { Dialog, DialogPopup, DialogTitle } from "./ui/dialog";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { ProjectIconPickerDialog } from "./settings/ProjectIconPickerDialog";
+import { openBrainstorm } from "~/components/brainstorm/brainstormPopupStore";
 
 export type ProjectsSidebarMode = "expanded" | "rail" | "hidden";
 
@@ -108,6 +110,7 @@ export function ProjectsSidebar({
 }) {
   const gt = useGT();
   const omnitrixConfig = useOmnitrixConfig();
+  const brainstormEnabled = omnitrixConfig.modules.brainstorm.enabled;
   const artifactsExplorerEnabled = omnitrixConfig.modules.artifactsExplorer.enabled;
   const navigate = useNavigate();
   const dragPointerIdRef = useRef<number | null>(null);
@@ -219,6 +222,7 @@ export function ProjectsSidebar({
                     : { id: "pin" as const, label: gt("Pin project"), icon: "pin" },
                 ]
               : []),
+            ...(brainstormEnabled ? [{ id: "brainstorm", label: gt("Brainstorm") }] : []),
             { id: "artifacts", label: gt("Artifacts") },
             { id: "reveal-finder", label: gt("Reveal in Finder") },
             { id: "settings", label: gt("Project settings"), icon: "settings" },
@@ -246,6 +250,9 @@ export function ProjectsSidebar({
           return;
         case "unpin":
           void togglePinGroup(group, false);
+          return;
+        case "brainstorm":
+          openBrainstorm({ ...brainstormProjectParams(group), threadId: null });
           return;
         case "artifacts":
           setArtifactMember(0);
@@ -307,6 +314,15 @@ export function ProjectsSidebar({
   const artifactThread = useThreadShell(
     useParams({ strict: false, select: (params) => resolveThreadRouteRef(params) }),
   );
+  const brainstormProjectParams = (group: SidebarProjectSnapshot) => {
+    const member =
+      group.memberProjects.find(
+        (project) =>
+          project.environmentId === artifactThread?.environmentId &&
+          project.id === artifactThread.projectId,
+      ) ?? group;
+    return { environmentId: member.environmentId, projectId: member.id };
+  };
   const artifactServerConfigs = useServerConfigs();
   const artifactScope = artifactProject
     ? resolveArtifactsScope(
@@ -650,6 +666,21 @@ export function ProjectsSidebar({
                     </div>
                     {active ? (
                       <div className="mt-1 mb-2 ml-3.5 space-y-1 border-l border-sidebar-border/55 pl-2.5">
+                        {brainstormEnabled ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openBrainstorm({ ...brainstormProjectParams(group), threadId: null })
+                            }
+                            aria-label={gt("Open Brainstorm for {project}", {
+                              project: group.displayName,
+                            })}
+                            className="flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 text-xs font-medium text-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset"
+                          >
+                            <BrainCircuitIcon aria-hidden className="size-3.5 shrink-0" />
+                            <span className="truncate">{gt("Brainstorm")}</span>
+                          </button>
+                        ) : null}
                         {artifactsExplorerEnabled ? (
                           <button
                             type="button"

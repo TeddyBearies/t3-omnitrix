@@ -128,9 +128,9 @@ describe("default wheel loadout & v1->v2 migration", () => {
   });
 
   it("defines every built-in action once with crisp copy and branch/leaf kind", () => {
-    expect(OMNITRIX_BUILT_IN_ACTIONS).toHaveLength(17);
+    expect(OMNITRIX_BUILT_IN_ACTIONS).toHaveLength(18);
     const ids = OMNITRIX_BUILT_IN_ACTIONS.map((action) => action.id);
-    expect(new Set(ids).size).toBe(17);
+    expect(new Set(ids).size).toBe(18);
     for (const action of OMNITRIX_BUILT_IN_ACTIONS) {
       expect(action.label.length).toBeGreaterThan(0);
       expect(action.description.length).toBeGreaterThan(0);
