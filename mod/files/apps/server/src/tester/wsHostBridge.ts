@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import * as Effect from "effect/Effect";
@@ -24,7 +24,7 @@ import type * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegi
 import type * as ServerSettings from "../serverSettings.ts";
 import type * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import { TesterModelError } from "./modelRoute.ts";
-import { isInside, processFolders } from "./processFolders.ts";
+import { isCodingAgent, isInside, processFolders } from "./processFolders.ts";
 import type {
   AdapterProbeContext,
   TesterHostBridge,
@@ -109,6 +109,53 @@ export function createWsTesterHostBridge(deps: WsTesterBridgeDeps): TesterHostBr
       }
     }
     return secrets.slice(0, 40);
+  };
+
+  const findApps = async (): Promise<AdapterProbeContext["discoveredPorts"]> => {
+    const scanned = await deps.runEffect(deps.portDiscovery.scan([])).catch(() => []);
+    const folders = await processFolders(scanned.flatMap((srv) => srv.pid ?? []));
+    const order = ["thread-port", "project-port", "configured"];
+    return scanned
+      .map((srv): AdapterProbeContext["discoveredPorts"][number] => {
+        const belongsToThread =
+          srv.terminal?.threadId === deps.threadId || srv.agent?.threadId === deps.threadId;
+        const codingAgent = isCodingAgent(srv.processName);
+        const folder = srv.pid === null ? undefined : folders.get(srv.pid);
+        return {
+          url: srv.url,
+          port: srv.port,
+          label: srv.processName ? `${srv.processName} :${srv.port}` : `Localhost :${srv.port}`,
+          source: codingAgent
+            ? "configured"
+            : belongsToThread
+              ? "thread-port"
+              : folder !== undefined && isInside(deps.cwd, folder)
+                ? "project-port"
+                : "configured",
+          ...(codingAgent ? { isCodingAgent: true } : {}),
+        };
+      })
+      .toSorted(
+        (a, b) =>
+          Number(a.isCodingAgent ?? false) - Number(b.isCodingAgent ?? false) ||
+          order.indexOf(a.source) - order.indexOf(b.source) ||
+          a.port - b.port,
+      );
+  };
+
+  const findDevices = async (): Promise<AdapterProbeContext["bootedDevices"]> => {
+    const listed = await deps
+      .runEffect(deps.deviceService.list.pipe(Effect.orElseSucceed(() => null)))
+      .catch(() => null);
+    return (listed?.devices ?? [])
+      .filter((device) => device.booted)
+      .map((device) => ({
+        hostId: device.hostId,
+        deviceId: device.id,
+        name: device.name,
+        platform: device.platform === "android" ? "android" : "ios",
+        state: "booted",
+      }));
   };
 
   const storeScreenshot = async (image: {
@@ -388,12 +435,21 @@ export function createWsTesterHostBridge(deps: WsTesterBridgeDeps): TesterHostBr
     },
 
     async getGitDiff() {
-      const git = (...args: string[]) => {
-        const res = spawnSync("git", args, { cwd: deps.cwd, encoding: "utf8", windowsHide: true });
-        return res.status === 0 ? (res.stdout ?? "") : "";
-      };
+      const git = (...args: string[]) =>
+        new Promise<string>((resolve) => {
+          execFile(
+            "git",
+            args,
+            { cwd: deps.cwd, encoding: "utf8", windowsHide: true, maxBuffer: 16 * 1024 * 1024 },
+            (error, stdout) => resolve(error ? "" : stdout),
+          );
+        });
+      const [status, mergeBase] = await Promise.all([
+        git("status", "--porcelain=v1"),
+        git("merge-base", "HEAD", "origin/HEAD"),
+      ]);
       const touched = new Set<string>();
-      for (const line of git("status", "--porcelain=v1").split("\n")) {
+      for (const line of status.split("\n")) {
         const path = line
           .slice(3)
           .trim()
@@ -402,62 +458,20 @@ export function createWsTesterHostBridge(deps: WsTesterBridgeDeps): TesterHostBr
         if (path) touched.add(path);
       }
       // Agents often commit as they go, so this branch's own commits count as changes too.
-      const base = git("merge-base", "HEAD", "origin/HEAD").trim();
-      if (base) {
-        for (const path of git("diff", "--name-only", `${base}..HEAD`).split("\n")) {
-          if (path) touched.add(path);
-        }
-      }
-      return {
-        diffText: git("diff", "--stat", base || "HEAD").slice(0, 4000),
-        touchedFiles: [...touched].slice(0, 40),
-      };
+      const base = mergeBase.trim();
+      const [committed, diffText] = await Promise.all([
+        base ? git("diff", "--name-only", `${base}..HEAD`) : "",
+        git("diff", "--stat", base || "HEAD"),
+      ]);
+      for (const path of committed.split("\n")) if (path) touched.add(path);
+      return { diffText: diffText.slice(0, 4000), touchedFiles: [...touched].slice(0, 40) };
     },
 
-    async probeContext(): Promise<AdapterProbeContext> {
-      const discoveredPorts: Array<AdapterProbeContext["discoveredPorts"][number]> = [];
-      const scanned = await deps.runEffect(deps.portDiscovery.scan([])).catch(() => null);
-      if (scanned) {
-        const folders = processFolders(scanned.flatMap((srv) => srv.pid ?? []));
-        for (const srv of scanned) {
-          const belongsToThread =
-            srv.terminal?.threadId === deps.threadId || srv.agent?.threadId === deps.threadId;
-          const folder = srv.pid === null ? undefined : folders.get(srv.pid);
-          discoveredPorts.push({
-            url: srv.url,
-            port: srv.port,
-            label: srv.processName ? `${srv.processName} :${srv.port}` : `Localhost :${srv.port}`,
-            source: belongsToThread
-              ? "thread-port"
-              : folder !== undefined && isInside(deps.cwd, folder)
-                ? "project-port"
-                : "configured",
-          });
-        }
-        const order = ["thread-port", "project-port", "configured"];
-        discoveredPorts.sort(
-          (a, b) => order.indexOf(a.source) - order.indexOf(b.source) || a.port - b.port,
-        );
-      }
-
-      const bootedDevices: Array<AdapterProbeContext["bootedDevices"][number]> = [];
-      const deviceState = await deps
-        .runEffect(deps.deviceService.list.pipe(Effect.orElseSucceed(() => null)))
-        .catch(() => null);
-      if (deviceState) {
-        for (const dev of deviceState.devices) {
-          if (!dev.booted) continue;
-          bootedDevices.push({
-            hostId: dev.hostId,
-            deviceId: dev.id,
-            name: dev.name,
-            platform: dev.platform === "android" ? "android" : "ios",
-            state: "booted",
-          });
-        }
-      }
-
-      return {
+    async probeContext(onApps): Promise<AdapterProbeContext> {
+      const context = (
+        discoveredPorts: AdapterProbeContext["discoveredPorts"],
+        bootedDevices: AdapterProbeContext["bootedDevices"],
+      ): AdapterProbeContext => ({
         cwd: deps.cwd,
         projectId: deps.projectId,
         threadId: deps.threadId,
@@ -465,7 +479,13 @@ export function createWsTesterHostBridge(deps: WsTesterBridgeDeps): TesterHostBr
         desktopLiveAvailable: deps.desktopLiveAvailable,
         discoveredPorts,
         bootedDevices,
-      };
+      });
+      let devices: AdapterProbeContext["bootedDevices"] | null = null;
+      const devicesFound = findDevices().then((found) => (devices = found));
+      const apps = await findApps();
+      // Asking every simulator and device host can take far longer than reading local ports.
+      if (devices === null) onApps?.(context(apps, []));
+      return context(apps, await devicesFound);
     },
 
     getKnownSecrets: collectKnownSecrets,

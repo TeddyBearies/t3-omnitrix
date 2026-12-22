@@ -14,6 +14,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { create } from "zustand";
 
+import { useTesterMemoryStore } from "~/state/testerMemory";
 import { useTesterPreferencesStore } from "~/testerPreferencesStore";
 import { render } from "../../../test/render";
 import type { TesterPreflight } from "./setup/setupFlow.logic";
@@ -24,6 +25,7 @@ import {
   stateFixture,
   TEST_MODEL,
   TEST_SUGGESTIONS,
+  TEST_TARGET,
 } from "./tester.test-fixtures";
 import TesterPanel from "./TesterPanel";
 import { pressTesterShortcut } from "./testerShortcuts";
@@ -153,6 +155,7 @@ const lastAction = () => server.actions.at(-1);
 function freshServer(): Disposable {
   localStorage.clear();
   useTesterPreferencesStore.setState({ byProject: {}, defaultModels: {} });
+  useTesterMemoryStore.setState({ byThread: {} });
   server.actions.length = 0;
   server.current = {
     state: stateFixture(),
@@ -247,7 +250,7 @@ describe("setting up a test", () => {
     await expect
       .element(screen.getByText(/Needs another look. localhost:5173 isn't responding/))
       .toBeVisible();
-    await expect.element(screen.getByText("What I just changed, 2 checks")).toBeVisible();
+    await expect.element(button(/^Goal: What I just changed, 2 checks, ready/)).toBeVisible();
     await expect.element(button("Start test")).not.toBeInTheDocument();
     patchServer({ preflight: { status: "done", capabilities: READY } });
     await userEvent.click(button("Done"));
@@ -273,7 +276,7 @@ describe("setting up a test", () => {
     await expect.element(button("Continue")).toBeDisabled();
     await userEvent.fill(screen.getByLabelText("Command"), "npm run e2e");
     await userEvent.click(button("Continue"));
-    await expect.element(screen.getByText("Not needed for Your own command")).toBeVisible();
+    await expect.element(button("AI: not needed")).toBeVisible();
     await userEvent.click(button("Continue"));
     await userEvent.click(button("Start test"));
     expect(lastAction()).toMatchObject({
@@ -288,6 +291,136 @@ describe("setting up a test", () => {
     await expect.element(screen.getByText(/This project's app isn't running yet/)).toBeVisible();
     await expect.element(button("Look again")).toBeVisible();
     await expect.element(button("Continue")).toBeDisabled();
+  });
+
+  it("never takes a coding agent for the app, but still lets you choose it", async () => {
+    using _server = freshServer();
+    const agent = {
+      ...TEST_TARGET,
+      id: "web:http://localhost:61302",
+      label: "localhost:61302",
+      urlOrRef: "http://localhost:61302",
+      source: "configured" as const,
+      detail: "agy-bin, a coding agent",
+      isCodingAgent: true,
+    };
+    patchState({ targets: [agent] });
+    await using screen = await show();
+    await expect.element(screen.getByText(/This project's app isn't running yet/)).toBeVisible();
+    await expect.element(button("Continue")).toBeDisabled();
+    await userEvent.click(screen.getByRole("radio", { name: /localhost:61302/ }));
+    await expect.element(button("Continue")).toBeEnabled();
+  });
+
+  it("folds and unfolds the apps that aren't this project's", async () => {
+    using _server = freshServer();
+    const others = [4001, 4002, 4003].map((port) => ({
+      ...TEST_TARGET,
+      id: `web:http://localhost:${port}`,
+      label: `localhost:${port}`,
+      urlOrRef: `http://localhost:${port}`,
+      source: "configured" as const,
+      detail: "node, running on this computer",
+    }));
+    patchState({ targets: [TEST_TARGET, ...others] });
+    await using screen = await show();
+    const other = screen.getByRole("radio", { name: /localhost:4002/ });
+    await expect.element(other).not.toBeInTheDocument();
+    await userEvent.click(button("3 other apps"));
+    await expect.element(other).toBeVisible();
+    await userEvent.click(button("3 other apps"));
+    await expect.element(other).not.toBeInTheDocument();
+  });
+
+  it("goes straight to the address, and says there what's wrong with it", async () => {
+    using _server = freshServer();
+    patchState({ targets: [] });
+    await using screen = await show();
+    const address = screen.getByLabelText("Address");
+    await expect
+      .element(address)
+      .toHaveAccessibleDescription("Choose an app or enter its address.");
+    await expect.element(button("Sign in now")).toBeDisabled();
+    await userEvent.click(screen.getByRole("radio", { name: /Another address/ }));
+    await expect.element(address).toHaveFocus();
+    await userEvent.fill(address, "http://");
+    await expect
+      .element(address)
+      .toHaveAccessibleDescription("That doesn't look like a web address.");
+    await userEvent.fill(address, "localhost:4000");
+    await expect.element(button("Sign in now")).toBeEnabled();
+    await expect.element(button("Continue")).toBeEnabled();
+  });
+
+  it("moves to the address when it's picked instead of a running app", async () => {
+    using _server = freshServer();
+    await using screen = await show();
+    await userEvent.click(screen.getByRole("radio", { name: /Another address/ }));
+    await expect.element(screen.getByLabelText("Address")).toHaveFocus();
+  });
+
+  it("opens the questions in any order, and says which ones still need you", async () => {
+    using _server = freshServer();
+    patchState({ targets: [] });
+    await using screen = await show();
+    await expect.element(button("App: needs your answer")).toBeVisible();
+    await userEvent.click(button(/^Rules:/));
+    await expect
+      .element(screen.getByRole("heading", { name: "What should happen while it runs?" }))
+      .toBeVisible();
+    await userEvent.click(button("Continue"));
+    await expect.element(button(/^Rules: .*, ready/)).toBeVisible();
+    // The app is still open, so that is where it goes next.
+    await expect
+      .element(screen.getByRole("heading", { name: "What do you want to test?" }))
+      .toBeVisible();
+  });
+
+  it("lights up the one field that needs you, then the button", async () => {
+    using _server = freshServer();
+    await using screen = await show();
+    const lit = () => document.querySelector("[data-next]");
+    const isContinueLit = () => !!button("Continue").element().closest(".tester-next-glow");
+    await expect.poll(isContinueLit).toBe(true);
+    expect(lit()).toBeNull();
+    await userEvent.click(button("Continue"));
+    await userEvent.click(screen.getByRole("radio", { name: /Something specific/ }));
+    const goal = screen.getByLabelText("What should it do?");
+    await expect.poll(() => lit()?.contains(goal.element())).toBe(true);
+    await expect.poll(isContinueLit).toBe(false);
+    await userEvent.fill(goal, "Apply a coupon");
+    await expect.poll(lit).toBeNull();
+    await expect.poll(isContinueLit).toBe(true);
+  });
+
+  it("lets you answer the rest while it looks for the app", async () => {
+    using _server = freshServer();
+    patchState({ targets: [], looking: true });
+    await using screen = await show();
+    await expect.element(screen.getByText(/Looking for your app/)).toBeVisible();
+    await expect.element(screen.getByText(/isn't running yet/)).not.toBeInTheDocument();
+    await userEvent.click(button(/^Goal:/));
+    await userEvent.click(button("Continue"));
+    await expect
+      .element(screen.getByRole("heading", { name: "Who should test it?" }))
+      .toBeVisible();
+    const { looking: _, ...found } = server.current!.state;
+    patchServer({ state: { ...found, targets: [TEST_TARGET] } });
+    await expect.element(button(/^App: localhost:5173/)).toBeVisible();
+  });
+
+  it("is where you left it after switching chats", async () => {
+    using _server = freshServer();
+    {
+      await using _screen = await show();
+      await userEvent.click(button("Continue"));
+      await userEvent.click(button(/^Tester:/));
+    }
+    await using screen = await show();
+    await expect
+      .element(screen.getByRole("heading", { name: "Who should test it?" }))
+      .toBeVisible();
+    await expect.element(button(/^App: .*, ready/)).toBeVisible();
   });
 
   it("explains itself in a thread that hasn't started", async () => {
@@ -337,6 +470,18 @@ describe("watching a test", () => {
     expect(server.actions).toEqual([]);
     await userEvent.click(button("Try again"));
     expect(lastAction()).toEqual({ _tag: "control", runId: running.id, mode: "resume" });
+  });
+
+  it("keeps the open step after switching chats", async () => {
+    using _server = freshServer();
+    patchState({ activeRunId: running.id, runs: [running] });
+    {
+      await using _screen = await show();
+      await userEvent.click(button(/Opened checkout/));
+      await expect.element(button("Back to live")).toBeVisible();
+    }
+    await using _again = await show();
+    await expect.element(button("Back to live")).toBeVisible();
   });
 
   it("goes to the results by itself, unless an earlier step is open", async () => {
@@ -438,6 +583,21 @@ describe("going through the results", () => {
       });
     },
   );
+
+  it("keeps what you decided about each bug after switching chats", async () => {
+    using _server = freshServer();
+    patchState({ runs: [withBugs] });
+    {
+      await using _screen = await show(960);
+      await userEvent.click(button("Fix this"));
+      await userEvent.click(button("Skip for now"));
+      await userEvent.fill(page.getByLabelText("Note (optional)"), "Keep the layout");
+    }
+    await using screen = await show(960);
+    await expect.element(screen.getByRole("heading", { name: "Fix 1 bug?" })).toBeVisible();
+    await userEvent.click(button("Fix only"));
+    expect(lastAction()).toMatchObject({ ticketIds: ["coupon"], note: "Keep the layout" });
+  });
 
   it("runs only what's left after a limit", async () => {
     using _server = freshServer();

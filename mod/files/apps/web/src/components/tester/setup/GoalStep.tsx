@@ -22,14 +22,16 @@ import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import type { TesterAnswer, TesterSetupPatch } from "~/testerPreferencesStore";
-import { CardChoices, ChoiceCard, Field, Group, MoreOptions } from "../parts";
-import { goalLabel, savedTestsFor } from "./setupFlow.logic";
+import { CardChoices, ChoiceCard, Field, Group, MoreOptions, NextUp } from "../parts";
+import { goalLabel, type NextField, savedTestsFor } from "./setupFlow.logic";
 
 const MAX_CHECKS = 8;
 
 export function GoalStep(props: {
   readonly setup: TesterSetup;
   readonly suggestions: TesterSuggestionsResult | null;
+  /** Which control needs the person now. */
+  readonly next: NextField | null;
   /** Null when no model can write checks, which hides the offer. */
   readonly onSuggestChecks: (() => Promise<ReadonlyArray<string> | null>) | null;
   readonly onAnswer: (patch: TesterSetupPatch, chosen: ReadonlyArray<TesterAnswer>) => void;
@@ -92,27 +94,34 @@ export function GoalStep(props: {
       </CardChoices>
 
       {setup.runMode === "diff-sweep" ? (
-        <CheckList
-          checks={setup.checks ?? []}
-          onChange={(checks) => onAnswer({ checks }, ["goal", "checks"])}
-          onSuggest={props.onSuggestChecks}
-        />
+        <NextUp active={props.next === "checks" && suggestions !== null}>
+          <CheckList
+            checks={setup.checks ?? []}
+            onChange={(checks) => onAnswer({ checks }, ["goal", "checks"])}
+            onSuggest={props.onSuggestChecks}
+          />
+        </NextUp>
       ) : null}
 
       {setup.runMode === "goal" ? (
-        <Field label={gt("What should it do?")} help={gt("Write it like you would to a teammate.")}>
-          {({ id, describedBy }) => (
-            <Textarea
-              id={id}
-              aria-describedby={describedBy}
-              rows={3}
-              maxLength={1500}
-              value={setup.goal}
-              placeholder={gt("Apply a coupon at checkout and make sure the total changes")}
-              onChange={(event) => onAnswer({ goal: event.target.value }, ["goal"])}
-            />
-          )}
-        </Field>
+        <NextUp active={props.next === "goal"}>
+          <Field
+            label={gt("What should it do?")}
+            help={gt("Write it like you would to a teammate.")}
+          >
+            {({ id, describedBy }) => (
+              <Textarea
+                id={id}
+                aria-describedby={describedBy}
+                rows={3}
+                maxLength={1500}
+                value={setup.goal}
+                placeholder={gt("Apply a coupon at checkout and make sure the total changes")}
+                onChange={(event) => onAnswer({ goal: event.target.value }, ["goal"])}
+              />
+            )}
+          </Field>
+        </NextUp>
       ) : null}
 
       {setup.runMode === "exploratory" ? (

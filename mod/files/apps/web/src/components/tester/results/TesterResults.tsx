@@ -15,6 +15,7 @@ import { type ReactNode, useState } from "react";
 import { Button } from "~/components/ui/button";
 import { Textarea } from "~/components/ui/textarea";
 import { cn } from "~/lib/utils";
+import { NO_TRIAGE, type TesterTriage } from "~/state/testerMemory";
 import { JuryriggHeader } from "../Juryrigg";
 import { Field, Group, MoreOptions, Screen, Segments } from "../parts";
 import {
@@ -48,16 +49,16 @@ export interface TesterResultsProps {
   readonly onEditSetup: () => void;
   readonly onOpenThread: (threadId: string) => void;
   readonly onOpenFile: (path: string) => void;
+  readonly triage: TesterTriage;
+  readonly onTriage: (patch: Partial<TesterTriage>) => void;
 }
 
 /** What a run found, and what to do about it, one bug at a time. */
 export function TesterResults(props: TesterResultsProps) {
   const gt = useGT();
   const resolve = useMessages();
-  const { run, narrow, busy, onCommand, readOnly } = props;
-  const [decisions, setDecisions] = useState<Readonly<Record<string, "fix" | "skip">>>({});
-  const [opened, setOpened] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
+  const { run, narrow, busy, onCommand, readOnly, onTriage } = props;
+  const { decisions, opened, sending } = props.triage;
   const [savingTests, setSavingTests] = useState(false);
   const [savedPath, setSavedPath] = useState<string | null>(null);
 
@@ -81,51 +82,41 @@ export function TesterResults(props: TesterResultsProps) {
       ...(note === undefined ? {} : { note }),
     });
 
+  const without = (bugId: string) =>
+    Object.fromEntries(Object.entries(decisions).filter(([id]) => id !== bugId));
+
   /** Moves to the next bug nobody has decided on, or to sending once there are none. */
-  const moveOn = (
-    from: BugTicket,
-    next: Readonly<Record<string, "fix" | "skip">>,
-    gone = false,
-  ) => {
+  const moveOn = (from: BugTicket, next: TesterTriage["decisions"], gone = false) => {
     const order = [
       ...reviewable.slice(position),
       ...reviewable.slice(0, Math.max(0, position - 1)),
     ];
     const following = order.find((bug) => bug.id !== from.id && next[bug.id] === undefined);
-    if (following) {
-      setOpened(following.id);
-      return;
-    }
-    setOpened(null);
-    if (reviewable.some((bug) => next[bug.id] === "fix" && !(gone && bug.id === from.id))) {
-      setSending(true);
-    }
+    const isChosen = (bug: BugTicket) => next[bug.id] === "fix" && !(gone && bug.id === from.id);
+    onTriage({
+      decisions: next,
+      opened: following?.id ?? null,
+      sending: !following && reviewable.some(isChosen),
+    });
   };
-  const decide = (bug: BugTicket, decision: "fix" | "skip") => {
-    const next = { ...decisions, [bug.id]: decision };
-    setDecisions(next);
-    moveOn(bug, next);
-  };
+  const decide = (bug: BugTicket, decision: "fix" | "skip") =>
+    moveOn(bug, { ...decisions, [bug.id]: decision });
   const dismiss = async (bug: BugTicket) => {
-    const { [bug.id]: _, ...next } = decisions;
-    if (!(await review("dismiss", bug.id))) return;
-    setDecisions(next);
-    moveOn(bug, next, true);
+    if (await review("dismiss", bug.id)) moveOn(bug, without(bug.id), true);
   };
 
   if (sending && chosen.length > 0) {
     return (
       <SendFixes
-        run={run}
         bugs={chosen}
         busy={busy}
         threadBusy={props.threadBusy}
         notice={props.notice}
-        onRemove={(id) => {
-          const { [id]: _, ...rest } = decisions;
-          setDecisions(rest);
-        }}
-        onBack={() => setSending(false)}
+        destination={props.triage.destination ?? run.setup.fixDestination}
+        note={props.triage.note}
+        onChange={onTriage}
+        onRemove={(id) => onTriage({ decisions: without(id) })}
+        onBack={() => onTriage({ sending: false })}
         onSend={async (mode, destination, note) => {
           const sent = await onCommand({
             _tag: "review",
@@ -135,10 +126,7 @@ export function TesterResults(props: TesterResultsProps) {
             destination,
             ...(note ? { note } : {}),
           });
-          if (sent) {
-            setSending(false);
-            setDecisions({});
-          }
+          if (sent) onTriage(NO_TRIAGE);
         }}
       />
     );
@@ -152,7 +140,7 @@ export function TesterResults(props: TesterResultsProps) {
         <button
           type="button"
           aria-current={current?.id === bug.id ? "true" : undefined}
-          onClick={() => setOpened(bug.id)}
+          onClick={() => onTriage({ opened: bug.id })}
           className={cn(
             "flex min-h-11 w-full flex-col justify-center rounded-md px-3 py-2 text-left outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
             current?.id === bug.id && "bg-accent",
@@ -355,7 +343,7 @@ export function TesterResults(props: TesterResultsProps) {
       {!readOnly ? (
         <span className="ml-auto flex flex-wrap items-center gap-2">
           {chosen.length > 0 ? (
-            <Button onClick={() => setSending(true)}>
+            <Button onClick={() => onTriage({ sending: true })}>
               {gt("Fix {count, plural, one {# bug} other {# bugs}}", { count: chosen.length })}
             </Button>
           ) : reviewable.length > 0 ? (
@@ -363,7 +351,9 @@ export function TesterResults(props: TesterResultsProps) {
               <Button variant="outline" disabled={busy} onClick={() => void props.onRun(run.setup)}>
                 {gt("Test again")}
               </Button>
-              <Button onClick={() => setOpened(reviewable[0]!.id)}>{gt("Review bugs")}</Button>
+              <Button onClick={() => onTriage({ opened: reviewable[0]!.id })}>
+                {gt("Review bugs")}
+              </Button>
             </>
           ) : remaining ? (
             <>
@@ -411,7 +401,7 @@ export function TesterResults(props: TesterResultsProps) {
         notice={props.notice}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setOpened(null)}>
+            <Button variant="ghost" onClick={() => onTriage({ opened: null })}>
               {gt("All results")}
             </Button>
             {bugActions}
@@ -432,15 +422,17 @@ export function TesterResults(props: TesterResultsProps) {
             {readOnly ? gt("Use this setup again") : gt("Change setup")}
           </Button>
           {!readOnly && chosen.length > 0 ? (
-            <Button variant="outline" onClick={() => setSending(true)}>
+            <Button variant="outline" onClick={() => onTriage({ sending: true })}>
               {gt("Fix {count, plural, one {# bug} other {# bugs}}", { count: chosen.length })}
             </Button>
           ) : !readOnly && confirmedLeft.length > 1 ? (
             <Button
               variant="outline"
               onClick={() => {
-                setDecisions(Object.fromEntries(groups.confirmed.map((bug) => [bug.id, "fix"])));
-                setSending(true);
+                onTriage({
+                  decisions: Object.fromEntries(groups.confirmed.map((bug) => [bug.id, "fix"])),
+                  sending: true,
+                });
               }}
             >
               {gt("Fix all confirmed")}
@@ -560,11 +552,13 @@ function Rounds(props: TesterResultsProps) {
 }
 
 function SendFixes(props: {
-  readonly run: TesterRun;
   readonly bugs: ReadonlyArray<BugTicket>;
   readonly busy: boolean;
   readonly threadBusy: boolean;
   readonly notice: ReactNode;
+  readonly destination: TesterFixDestination;
+  readonly note: string;
+  readonly onChange: (patch: Partial<TesterTriage>) => void;
   readonly onRemove: (id: string) => void;
   readonly onBack: () => void;
   readonly onSend: (
@@ -574,9 +568,7 @@ function SendFixes(props: {
   ) => Promise<void>;
 }) {
   const gt = useGT();
-  const { bugs, busy, run } = props;
-  const [destination, setDestination] = useState<TesterFixDestination>(run.setup.fixDestination);
-  const [note, setNote] = useState("");
+  const { bugs, busy, destination, note, onChange } = props;
   const send = (mode: "handoff" | "handoff-and-retest") =>
     void props.onSend(mode, destination, note.trim());
   return (
@@ -621,7 +613,7 @@ function SendFixes(props: {
           <Segments
             label={gt("Where")}
             value={destination}
-            onChange={setDestination}
+            onChange={(next) => onChange({ destination: next })}
             options={[
               { value: "active-thread", label: gt("This thread") },
               { value: "fix-subthread", label: gt("A separate thread") },
@@ -649,7 +641,7 @@ function SendFixes(props: {
               maxLength={4000}
               value={note}
               placeholder={gt("Keep the current layout")}
-              onChange={(event) => setNote(event.target.value)}
+              onChange={(event) => onChange({ note: event.target.value })}
             />
           )}
         </Field>

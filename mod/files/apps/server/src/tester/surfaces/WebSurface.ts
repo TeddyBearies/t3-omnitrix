@@ -231,6 +231,17 @@ async function resolveFeatureRect(
   return null;
 }
 
+/** A busy computer can miss the first deadline, and a run without pictures is half blind. */
+const SCREENSHOT_TIMEOUTS_MS = [4_000, 12_000] as const;
+
+/** The page moved on between looking at it and acting on it, so the aim is out of date. */
+export class StaleScreenError extends Error {
+  override readonly name = "StaleScreenError";
+  constructor() {
+    super("The page changed before the tester could act.");
+  }
+}
+
 class ManagedWebSurface implements TargetSurface {
   readonly id: string;
   readonly kind: TesterSurfaceKind;
@@ -282,9 +293,7 @@ class ManagedWebSurface implements TargetSurface {
 
   private assertGeneration(expectedGeneration?: number): void {
     if (expectedGeneration !== undefined && expectedGeneration !== this.generation) {
-      throw new Error(
-        "Page state changed before the action could execute. Re-observing fresh screen.",
-      );
+      throw new StaleScreenError();
     }
   }
 
@@ -344,18 +353,20 @@ class ManagedWebSurface implements TargetSurface {
         let screenshotBase64: string | null = null;
         const shouldCapture = (opts?.includeFrame ?? this.saveFrames) && !metrics.sensitiveVisible;
         if (shouldCapture) {
-          const buf = await page
-            .screenshot({
-              type: "jpeg",
-              quality: 68,
-              scale: "css",
-              timeout: 4_000,
-              animations: "allow",
-              mask: [page.locator(MASK_OVERLAY_SELECTOR)],
-            })
-            .catch(() => null);
-          if (buf && buf.byteLength <= 1_500_000) {
-            screenshotBase64 = buf.toString("base64");
+          for (const timeout of SCREENSHOT_TIMEOUTS_MS) {
+            const buf = await page
+              .screenshot({
+                type: "jpeg",
+                quality: 68,
+                scale: "css",
+                timeout,
+                animations: "allow",
+                mask: [page.locator(MASK_OVERLAY_SELECTOR)],
+              })
+              .catch(() => null);
+            if (!buf) continue;
+            if (buf.byteLength <= 1_500_000) screenshotBase64 = buf.toString("base64");
+            break;
           }
         }
 
@@ -565,7 +576,8 @@ export const webSurfaceAdapter: TargetSurfaceAdapter = {
       urlOrRef: port.url,
       source: port.source,
       available: true,
-      detail: `${port.label.replace(/ :\d+$/, "")}, ${PORT_ORIGIN[port.source]}`,
+      detail: `${port.label.replace(/ :\d+$/, "")}, ${port.isCodingAgent ? "a coding agent" : PORT_ORIGIN[port.source]}`,
+      ...(port.isCodingAgent ? { isCodingAgent: true } : {}),
     }));
   },
 

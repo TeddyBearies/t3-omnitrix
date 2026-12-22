@@ -8,6 +8,7 @@ import type {
   OracleSignal,
   ResolvedRunCapabilities,
   SemanticLocatorSnapshot,
+  TesterActivity,
   TesterAdapterDescriptor,
   TesterExportFormat,
   TesterHitSource,
@@ -143,6 +144,7 @@ export interface AdapterProbeContext {
     readonly port: number;
     readonly label: string;
     readonly source: "thread-port" | "project-port" | "configured";
+    readonly isCodingAgent?: boolean;
   }>;
   readonly bootedDevices: ReadonlyArray<{
     readonly hostId: string;
@@ -254,6 +256,12 @@ export interface TesterRunContext {
   setChecks(checks: ReadonlyArray<{ readonly id: string; readonly title: string }>): void;
   setCheckResult(id: string, result: NonNullable<TesterRun["checks"]>[number]["result"]): void;
   setPhaseDetail(detail: string): void;
+  /** Moves the pointer people follow. Without a point it stays where it was. */
+  setActivity(
+    kind: TesterActivity["kind"],
+    label: string,
+    at?: { readonly point?: LogicalPoint; readonly size?: LogicalSize },
+  ): void;
   requestTakeover(
     reason: TesterTakeoverPrompt["reason"],
     message: string,
@@ -363,7 +371,8 @@ export interface TesterHostBridge {
     readonly diffText: string;
     readonly touchedFiles: ReadonlyArray<string>;
   }>;
-  probeContext(): Promise<AdapterProbeContext>;
+  /** Looks for running apps and devices. `onApps` gets the apps when devices take longer. */
+  probeContext(onApps?: (partial: AdapterProbeContext) => void): Promise<AdapterProbeContext>;
   getKnownSecrets(): ReadonlyArray<string>;
   toDescriptorList?(): ReadonlyArray<TesterAdapterDescriptor>;
 }

@@ -2,12 +2,14 @@ import type { TesterAuthProfile, TesterSetup, TesterTargetDescriptor } from "@t3
 import { useGT } from "gt-react";
 import {
   AppWindowIcon,
+  ChevronDownIcon,
   GlobeIcon,
+  LinkIcon,
   type LucideIcon,
   RefreshCwIcon,
   SmartphoneIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Alert, AlertAction, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
@@ -19,9 +21,18 @@ import {
   SelectTrigger,
   SelectValue,
 } from "~/components/ui/select";
+import { Spinner } from "~/components/ui/spinner";
+import { cn } from "~/lib/utils";
 import type { TesterAnswer, TesterSetupPatch } from "~/testerPreferencesStore";
-import { CardChoices, ChoiceCard, Field, Group, Segments } from "../parts";
-import { hasAddress, isDevice, outsideSite, targetPatch } from "./setupFlow.logic";
+import { CardChoices, ChoiceCard, Field, Group, NextUp, Segments } from "../parts";
+import {
+  type NextField,
+  hasAddress,
+  isDevice,
+  outsideSite,
+  parseAddress,
+  targetPatch,
+} from "./setupFlow.logic";
 
 const OWN_ADDRESS = "own-address";
 const MAX_UNRELATED = 2;
@@ -37,27 +48,47 @@ export function AppStep(props: {
   readonly targets: ReadonlyArray<TesterTargetDescriptor>;
   readonly signIns: ReadonlyArray<TesterAuthProfile>;
   readonly busy: boolean;
+  /** The first look for running apps hasn't come back yet. */
+  readonly searching: boolean;
+  /** Which control needs the person now. */
+  readonly next: NextField | null;
+  /** What this question still needs, or null. */
+  readonly problem: string | null;
   readonly onAnswer: (patch: TesterSetupPatch, chosen: ReadonlyArray<TesterAnswer>) => void;
-  readonly onLookAgain: () => void;
+  readonly onLookAgain: () => Promise<void>;
   readonly onAskAgentToStartApp: (() => void) | null;
   readonly onOpenDevices: () => void;
   readonly onSignIn: () => void;
 }) {
   const gt = useGT();
-  const { setup, targets, onAnswer } = props;
+  const { setup, targets, problem, onAnswer } = props;
   const listed = targets.find((target) => target.id === setup.targetId && target.available);
-  const selected = listed?.id ?? OWN_ADDRESS;
+  const selected = listed?.id ?? (hasAddress(setup.surfaceKind) ? OWN_ADDRESS : null);
   const site = outsideSite(setup);
   // Apps with no tie to this project are mostly other people's servers, so they start folded.
   const isUnrelated = (target: TesterTargetDescriptor) =>
     target.source === "configured" && target.id !== selected;
   const unrelated = targets.filter(isUnrelated);
   const [showAll, setShowAll] = useState(false);
-  const folded = !showAll && unrelated.length > MAX_UNRELATED;
+  const canFold = unrelated.length > MAX_UNRELATED;
+  const folded = canFold && !showAll;
   const shown = folded ? targets.filter((target) => !isUnrelated(target)) : targets;
 
+  const [looking, setLooking] = useState(false);
+  const lookAgain = async () => {
+    setLooking(true);
+    await props.onLookAgain();
+    setLooking(false);
+  };
+
+  const addressInput = useRef<HTMLInputElement | null>(null);
+  const focusAddress = useRef(false);
+  const hasUrl = setup.url.trim() !== "";
+  const invalidAddress = hasUrl && parseAddress(setup.url) === null;
+  const needsAddress = selected === OWN_ADDRESS && (!hasUrl || invalidAddress);
+
   const nothingRunning =
-    !setup.url.trim() && !targets.some((target) => target.available && !isUnrelated(target));
+    !hasUrl && !targets.some((target) => target.available && !isUnrelated(target));
 
   const choose = (id: string) => {
     const target = targets.find((candidate) => candidate.id === id);
@@ -79,8 +110,20 @@ export function AppStep(props: {
 
   return (
     <div className="space-y-5">
-      {nothingRunning ? (
-        <Alert>
+      {props.searching ? (
+        <p role="status" className="flex items-center gap-2 text-muted-foreground text-sm">
+          <Spinner size="md" />
+          {gt("Looking for your app. You can already answer the rest.")}
+        </p>
+      ) : nothingRunning ? (
+        // In a narrow panel the button gets its own line, so the text keeps its width.
+        <Alert
+          className={
+            props.onAskAgentToStartApp
+              ? "@max-md/tester:*:flex-wrap @max-md/tester:*:*:last:w-full"
+              : undefined
+          }
+        >
           <AppWindowIcon />
           <AlertDescription>
             {props.onAskAgentToStartApp
@@ -90,7 +133,7 @@ export function AppStep(props: {
               : gt("This project's app isn't running yet. Start it, then choose Look again.")}
           </AlertDescription>
           {props.onAskAgentToStartApp ? (
-            <AlertAction>
+            <AlertAction className="@max-md/tester:ms-6">
               <Button size="xs" variant="outline" onClick={props.onAskAgentToStartApp}>
                 {gt("Write the message")}
               </Button>
@@ -98,109 +141,153 @@ export function AppStep(props: {
           ) : null}
         </Alert>
       ) : null}
-      <CardChoices label={gt("App")} value={selected} onChange={choose}>
-        {shown.map((target) => (
+      <NextUp active={props.next === "app"}>
+        <CardChoices label={gt("App")} value={selected} onChange={choose}>
+          {shown.map((target) => (
+            <ChoiceCard
+              key={target.id}
+              value={target.id}
+              title={target.label}
+              detail={target.available ? target.detail : (target.setupHint ?? target.detail)}
+              icon={targetIcon(target)}
+              disabled={!target.available}
+              {...(target.available
+                ? {}
+                : { status: { tone: "attention" as const, text: gt("Not running") } })}
+            />
+          ))}
           <ChoiceCard
-            key={target.id}
-            value={target.id}
-            title={target.label}
-            detail={target.available ? target.detail : (target.setupHint ?? target.detail)}
-            icon={targetIcon(target)}
-            disabled={!target.available}
-            {...(target.available
-              ? {}
-              : { status: { tone: "attention" as const, text: gt("Not running") } })}
+            value={OWN_ADDRESS}
+            title={gt("Another address")}
+            detail={gt("Any website, or an app on this computer")}
+            icon={LinkIcon}
+            onPress={() => {
+              // The field only exists once this card is chosen.
+              focusAddress.current = addressInput.current === null;
+              addressInput.current?.focus();
+            }}
           />
-        ))}
-        <ChoiceCard
-          value={OWN_ADDRESS}
-          title={gt("Another address")}
-          detail={gt("Any website, or an app on this computer")}
-          icon={GlobeIcon}
-        />
-      </CardChoices>
+        </CardChoices>
+      </NextUp>
 
       {selected === OWN_ADDRESS ? (
-        <Field label={gt("Address")}>
-          {({ id }) => (
-            <Input
-              id={id}
-              value={setup.url}
-              inputMode="url"
-              autoCapitalize="off"
-              autoComplete="off"
-              spellCheck={false}
-              placeholder="localhost:3000"
-              onChange={(event) =>
-                onAnswer({ surfaceKind: "web", targetId: undefined, url: event.target.value }, [
-                  "app",
-                ])
-              }
-            />
-          )}
-        </Field>
+        <NextUp active={props.next === "address" && !props.searching}>
+          <Field
+            label={gt("Address")}
+            help={
+              needsAddress && problem
+                ? problem
+                : gt("Any page works, like localhost:3000/checkout.")
+            }
+            invalid={invalidAddress}
+          >
+            {({ id, describedBy }) => (
+              <Input
+                ref={(element: HTMLInputElement | null) => {
+                  addressInput.current = element;
+                  if (!element || !focusAddress.current) return;
+                  focusAddress.current = false;
+                  element.focus();
+                }}
+                id={id}
+                aria-describedby={describedBy}
+                aria-invalid={invalidAddress || undefined}
+                value={setup.url}
+                inputMode="url"
+                autoCapitalize="off"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="localhost:3000"
+                onChange={(event) =>
+                  onAnswer({ surfaceKind: "web", targetId: undefined, url: event.target.value }, [
+                    "app",
+                  ])
+                }
+              />
+            )}
+          </Field>
+        </NextUp>
       ) : null}
 
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" onClick={props.onLookAgain}>
-          <RefreshCwIcon />
-          {gt("Look again")}
-        </Button>
-        <Button size="sm" variant="ghost" onClick={props.onOpenDevices}>
-          <SmartphoneIcon />
-          {gt("Start a phone simulator")}
-        </Button>
-        {folded ? (
+      {site ? (
+        <NextUp active={props.next === "site"}>
+          <Group
+            title={gt("{site} isn't on this computer", { site: new URL(site).host })}
+            help={gt("Only test sites you're allowed to. Buttons there may do real things.")}
+          >
+            <CardChoices
+              label={gt("What Juryrigg may do on this site")}
+              value={
+                setup.observationOnly ? "look" : setup.allowedOrigins.includes(site) ? "use" : null
+              }
+              onChange={(value) =>
+                onAnswer(
+                  value === "look"
+                    ? { observationOnly: true }
+                    : {
+                        observationOnly: false,
+                        allowedOrigins: [...new Set([...setup.allowedOrigins, site])],
+                      },
+                  [],
+                )
+              }
+            >
+              <ChoiceCard
+                value="look"
+                title={gt("Look only")}
+                detail={gt("No clicks or typing. It checks what's already on screen")}
+              />
+              <ChoiceCard
+                value="use"
+                title={gt("Use the site normally")}
+                detail={gt("It can click, type and submit")}
+              />
+            </CardChoices>
+            {problem ? (
+              <p role="status" className="text-muted-foreground text-xs">
+                {problem}
+              </p>
+            ) : null}
+          </Group>
+        </NextUp>
+      ) : null}
+
+      {problem && !needsAddress && !site ? (
+        <p role="status" className="text-muted-foreground text-sm">
+          {problem}
+        </p>
+      ) : null}
+
+      <div className="-ms-2.5 flex flex-wrap">
+        {canFold ? (
           <Button
             size="sm"
             variant="ghost-muted"
-            className="-ms-2.5"
-            onClick={() => setShowAll(true)}
+            aria-expanded={showAll}
+            onClick={() => setShowAll(!showAll)}
           >
-            {gt("Show {count} other running apps", { count: unrelated.length })}
+            <ChevronDownIcon
+              className={cn(
+                "transition-transform duration-150 motion-reduce:transition-none",
+                showAll && "rotate-180",
+              )}
+            />
+            {gt("{count} other apps", { count: unrelated.length })}
           </Button>
         ) : null}
+        <Button size="sm" variant="ghost-muted" disabled={looking} onClick={() => void lookAgain()}>
+          {looking ? <Spinner /> : <RefreshCwIcon />}
+          {gt("Look again")}
+        </Button>
+        <Button size="sm" variant="ghost-muted" onClick={props.onOpenDevices}>
+          <SmartphoneIcon />
+          {gt("Start a phone simulator")}
+        </Button>
       </div>
-
-      {site ? (
-        <Group
-          title={gt("{site} isn't on this computer", { site: new URL(site).host })}
-          help={gt("Only test sites you're allowed to. Buttons there may do real things.")}
-        >
-          <CardChoices
-            label={gt("What Juryrigg may do on this site")}
-            value={
-              setup.observationOnly ? "look" : setup.allowedOrigins.includes(site) ? "use" : null
-            }
-            onChange={(value) =>
-              onAnswer(
-                value === "look"
-                  ? { observationOnly: true }
-                  : {
-                      observationOnly: false,
-                      allowedOrigins: [...new Set([...setup.allowedOrigins, site])],
-                    },
-                [],
-              )
-            }
-          >
-            <ChoiceCard
-              value="look"
-              title={gt("Look only")}
-              detail={gt("No clicks or typing. It checks what's already on screen")}
-            />
-            <ChoiceCard
-              value="use"
-              title={gt("Use the site normally")}
-              detail={gt("It can click, type and submit")}
-            />
-          </CardChoices>
-        </Group>
-      ) : null}
 
       {hasAddress(setup.surfaceKind) ? (
         <>
-          <Group title={gt("Screen size")}>
+          <Group inline title={gt("Screen size")}>
             <Segments
               label={gt("Screen size")}
               value={setup.viewport}
@@ -213,12 +300,15 @@ export function AppStep(props: {
             />
           </Group>
           <Group
+            inline
             title={gt("Sign-in")}
-            help={gt(
-              "Sign in once yourself and Juryrigg starts from there. No AI sees your password.",
-            )}
+            help={
+              hasUrl
+                ? gt("For pages behind a login. You sign in once, and no AI sees your password.")
+                : gt("For pages behind a login. Choose an app first, then sign in to it here.")
+            }
           >
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
               {props.signIns.length > 0 ? (
                 <Select
                   value={setup.authProfileId ?? SIGNED_OUT}
@@ -249,13 +339,11 @@ export function AppStep(props: {
                     ))}
                   </SelectPopup>
                 </Select>
-              ) : (
-                <span className="text-foreground text-sm">{gt("Start signed out")}</span>
-              )}
+              ) : null}
               <Button
                 size="sm"
                 variant="outline"
-                disabled={props.busy || !setup.url.trim()}
+                disabled={props.busy || !hasUrl || invalidAddress}
                 onClick={props.onSignIn}
               >
                 {props.signIns.length > 0 ? gt("Add a sign-in") : gt("Sign in now")}

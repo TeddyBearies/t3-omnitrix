@@ -14,6 +14,7 @@ import {
   ThreadId,
   type ModelSelection,
   type TesterSetup,
+  type TesterState,
 } from "@t3tools/contracts";
 import { openOnceBrowserIsInstalled } from "./browserInstall.ts";
 import { localAppAnswers } from "./LoopController.ts";
@@ -24,9 +25,10 @@ import {
   TesterModelError,
 } from "./modelRoute.ts";
 import { playwrightFilters } from "./providers/PlaywrightProvider.ts";
-import { isInside, processFolders } from "./processFolders.ts";
+import { isCodingAgent, isInside, processFolders } from "./processFolders.ts";
 import { shortTitle } from "./vision/planningProtocol.ts";
 import { findSavedTests } from "./savedTests.ts";
+import { StaleScreenError } from "./surfaces/WebSurface.ts";
 import { createDefaultTesterRegistry, TesterService } from "./TesterService.ts";
 import type {
   AdapterProbeContext,
@@ -152,6 +154,8 @@ async function runVision(input: {
   readonly replies: (request: VlmMessageRequest) => string | Promise<string>;
   readonly during?: (service: TesterService, host: TesterHostBridge) => Promise<void>;
   readonly route?: () => string;
+  /** Runs in place of a click, and may fail like a real one. */
+  readonly click?: () => void;
 }) {
   const registry = createDefaultTesterRegistry(dir);
   const actions: string[] = [];
@@ -182,7 +186,10 @@ async function runVision(input: {
       capabilities: web.capabilities,
       getGeneration: () => 1,
       observe,
-      click: async () => void actions.push("click"),
+      click: async () => {
+        input.click?.();
+        actions.push("click");
+      },
       type: async () => void actions.push("type"),
       keyPress: async () => void actions.push("press"),
       scroll: async () => void actions.push("scroll"),
@@ -312,6 +319,68 @@ describe("an AI run", () => {
     expect(run.phaseDetail).toMatch(reason);
     expect(run.tickets).toEqual([]);
     expect(run.checks?.[0]?.result).toBe("blocked");
+  });
+
+  const CLICK = '{"type":"click","targetPrompt":"Pay","rationale":""}';
+  const DONE = '{"type":"done","summary":"works","rationale":""}';
+  const isPlan = (request: VlmMessageRequest) => request.role !== "locate";
+  /** Finds everything in the middle of the screen, and plans with the given replies. */
+  const answering = (plan: () => string) => (request: VlmMessageRequest) =>
+    isPlan(request) ? plan() : '{"bbox":[400,400,600,600]}';
+
+  it.each([
+    { name: "the page changed while it was thinking", error: new StaleScreenError() },
+    { name: "something covers the button", error: new Error("locator.click: Timeout 4000ms") },
+  ])("looks again when $name", async ({ error }) => {
+    const replies = [CLICK, CLICK, DONE];
+    let failures = 1;
+    const { run, actions, requests } = await runVision({
+      setup: { checks: ["Pay for the cart"] },
+      replies: answering(() => replies.shift()!),
+      click: () => {
+        if (failures-- > 0) throw error;
+      },
+    });
+    expect(run.outcome).toBe("passed");
+    expect(actions).toEqual(["click"]);
+    const plans = requests.filter(isPlan);
+    expect(plans).toHaveLength(3);
+    // It is told what went wrong, so it can choose another way.
+    expect(plans[1]!.userPrompt).toMatch(/"Pay" could be used|Couldn't use "Pay"|\\"Pay\\"/);
+  });
+
+  it("gives up on a check after missing again and again", async () => {
+    const { run, requests } = await runVision({
+      setup: { checks: ["Pay for the cart"] },
+      replies: answering(() => CLICK),
+      click: () => {
+        throw new StaleScreenError();
+      },
+    });
+    expect(run.outcome).toBe("incomplete");
+    expect(run.tickets).toEqual([]);
+    expect(requests.filter(isPlan)).toHaveLength(4);
+  });
+
+  it("says where its pointer is and what it's doing", async () => {
+    const seen: string[] = [];
+    const replies = [CLICK, DONE];
+    await runVision({
+      setup: { checks: ["Pay for the cart"] },
+      replies: answering(() => replies.shift()!),
+      during: async (service) => {
+        service.subscribe(threadId, ({ state }) => {
+          const activity = state.runs[0]?.activity;
+          if (!activity) return;
+          const at = activity.point ? ` @${activity.point.x},${activity.point.y}` : "";
+          const line = `${activity.kind}: ${activity.label}${at}`;
+          if (seen.at(-1) !== line) seen.push(line);
+        });
+      },
+    });
+    expect(seen).toContain("clicking: Clicking Pay @640,400");
+    // It stays where it clicked while it thinks about the next step.
+    expect(seen.at(-1)).toBe("thinking: Deciding what to do next @640,400");
   });
 
   it("stops at the testing time limit and says so", async () => {
@@ -544,6 +613,67 @@ describe("the list of testers", () => {
 });
 
 describe("looking for the app", () => {
+  it("opens at once, shares one look, and reports what it finds", async () => {
+    let finish = (_found: AdapterProbeContext) => {};
+    const probeContext = vi.fn(
+      () => new Promise<AdapterProbeContext>((resolve) => (finish = resolve)),
+    );
+    const host = {
+      cwd: dir,
+      projectId: "project-1",
+      threadId,
+      desktopLiveAvailable: true,
+      probeContext,
+      getKnownSecrets: () => [],
+    } as unknown as TesterHostBridge;
+    const service = new TesterService(dir, () => true);
+    const found: TesterState[] = [];
+    service.subscribe(threadId, ({ state }) => found.push(state));
+
+    const first = await service.open(threadId, host);
+    expect(first).toMatchObject({ looking: true, targets: [] });
+    // The testers are known without looking, so the setup can be answered meanwhile.
+    expect(first.adapters.length).toBeGreaterThan(0);
+    await service.open(threadId, host);
+    // A web address needs no look at what's running to be checked.
+    await service.preflight(createDefaultTesterSetup("https://example.com"), host);
+    expect(probeContext).toHaveBeenCalledTimes(1);
+
+    finish({
+      cwd: dir,
+      projectId: "project-1",
+      threadId,
+      platform: process.platform,
+      desktopLiveAvailable: true,
+      discoveredPorts: [
+        { url: "http://localhost:3000", port: 3000, label: "vite :3000", source: "thread-port" },
+      ],
+      bootedDevices: [],
+    });
+    await vi.waitFor(() => expect(found.at(-1)?.targets).toHaveLength(1));
+    expect(found.at(-1)?.looking).toBeUndefined();
+    // Opening again right away has nothing new to look for.
+    expect((await service.open(threadId, host)).targets).toHaveLength(1);
+    expect(probeContext).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops saying it's looking when the look fails", async () => {
+    const host = {
+      cwd: dir,
+      projectId: "project-1",
+      threadId,
+      desktopLiveAvailable: true,
+      probeContext: async () => {
+        throw new Error("lsof is gone");
+      },
+    } as unknown as TesterHostBridge;
+    const service = new TesterService(dir, () => true);
+    await service.open(threadId, host);
+    await vi.waitFor(async () =>
+      expect((await service.readState(threadId, "project-1")).looking).toBeUndefined(),
+    );
+  });
+
   it("notices a local app that stopped, and leaves other sites to the browser", async () => {
     const app = createServer((_request, response) => response.writeHead(500).end());
     await new Promise<void>((resolve) => app.listen(0, "127.0.0.1", resolve));
@@ -555,8 +685,17 @@ describe("looking for the app", () => {
     expect(await localAppAnswers("https://example.invalid/")).toBe(true);
   });
 
-  it("knows which project a running app belongs to", () => {
-    const own = processFolders([process.pid]).get(process.pid);
+  it("tells a coding agent's own server from the app", () => {
+    for (const name of ["agy-bin", "agy", "antigravi", "opencode-", "codex", "claude", "Claude"]) {
+      expect(isCodingAgent(name), name).toBe(true);
+    }
+    for (const name of ["node", "bun", "Python", "agyle", "vite", null]) {
+      expect(isCodingAgent(name), String(name)).toBe(false);
+    }
+  });
+
+  it("knows which project a running app belongs to", async () => {
+    const own = (await processFolders([process.pid])).get(process.pid);
     expect(own).toBeDefined();
     expect(isInside(process.cwd(), own!)).toBe(true);
     mkdirSync(join(dir, "shop/web"), { recursive: true });

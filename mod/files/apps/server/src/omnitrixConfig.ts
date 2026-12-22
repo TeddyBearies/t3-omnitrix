@@ -22,7 +22,6 @@ export interface OmnitrixServerModules {
     readonly enabled: boolean;
     readonly autoStartHeadlessDaemon: boolean;
   };
-  readonly brainstorm: { readonly enabled: boolean };
   readonly appTester: {
     readonly enabled: boolean;
     readonly desktopLiveView: boolean;
@@ -85,8 +84,6 @@ export interface OmnitrixServerNotchPrefs {
   readonly overviewRecent: boolean;
   /** Notch chat reading-area height in px. */
   readonly chatHeight: number;
-  /** Clips tab layout: big previews, small previews, or icons only. */
-  readonly clipView: "grid" | "comfy" | "compact";
 }
 
 export const DEFAULT_OMNITRIX_SERVER_DIAL_PREFS: OmnitrixServerDialPrefs = {
@@ -122,48 +119,6 @@ export const DEFAULT_OMNITRIX_SERVER_NOTCH_PREFS: OmnitrixServerNotchPrefs = {
   overviewResults: true,
   overviewRecent: true,
   chatHeight: 372,
-  clipView: "comfy",
-};
-
-export type OmnitrixEnhanceCreativity = "low" | "medium" | "high";
-export type OmnitrixEnhanceStyle = "default" | "concise" | "technical" | "design";
-
-export interface OmnitrixPromptEnhancerPreset {
-  readonly id: string;
-  readonly name: string;
-  readonly creativity: OmnitrixEnhanceCreativity;
-  readonly style: OmnitrixEnhanceStyle;
-  readonly instructions: string;
-}
-
-export interface OmnitrixServerPromptEnhancerPrefs {
-  readonly preferredInstanceId: string | null;
-  readonly preferredModel: string | null;
-  readonly creativity: OmnitrixEnhanceCreativity;
-  readonly style: OmnitrixEnhanceStyle;
-  readonly activePresetId: string | null;
-  readonly presets: ReadonlyArray<OmnitrixPromptEnhancerPreset>;
-  readonly includeContext: boolean;
-  readonly includeSnippets: boolean;
-  readonly includeWorkspaceContext: boolean;
-  readonly includeClarifications: boolean;
-  readonly allowFallback: boolean;
-  readonly customInstructions: string;
-}
-
-export const DEFAULT_OMNITRIX_SERVER_PROMPT_ENHANCER_PREFS: OmnitrixServerPromptEnhancerPrefs = {
-  preferredInstanceId: null,
-  preferredModel: null,
-  creativity: "medium",
-  style: "default",
-  activePresetId: null,
-  presets: [],
-  includeContext: true,
-  includeSnippets: true,
-  includeWorkspaceContext: true,
-  includeClarifications: true,
-  allowFallback: true,
-  customInstructions: "",
 };
 
 export interface OmnitrixServerConfig {
@@ -172,7 +127,6 @@ export interface OmnitrixServerConfig {
   readonly modules: OmnitrixServerModules;
   readonly dial?: OmnitrixServerDialPrefs | undefined;
   readonly notch?: OmnitrixServerNotchPrefs | undefined;
-  readonly promptEnhancer?: OmnitrixServerPromptEnhancerPrefs | undefined;
   readonly updatedAt: string;
 }
 
@@ -209,8 +163,12 @@ export type OmnitrixServerConfigPatch = {
               readonly autoStartHeadlessDaemon?: boolean | undefined;
             }
           | undefined;
-        readonly brainstorm?: { readonly enabled?: boolean | undefined } | undefined;
-        readonly appTester?: { readonly enabled?:boolean | undefined } | undefined;
+        readonly appTester?:
+          | {
+              readonly enabled?: boolean | undefined;
+              readonly desktopLiveView?: boolean | undefined;
+            }
+          | undefined;
         readonly promptEnhancer?: { readonly enabled?: boolean | undefined } | undefined;
         readonly previewStudio?:
           | {
@@ -242,13 +200,6 @@ export type OmnitrixServerConfigPatch = {
   readonly notch?:
     | { readonly [K in keyof OmnitrixServerNotchPrefs]?: OmnitrixServerNotchPrefs[K] | undefined }
     | undefined;
-  readonly promptEnhancer?:
-    | {
-        readonly [K in keyof OmnitrixServerPromptEnhancerPrefs]?:
-          | OmnitrixServerPromptEnhancerPrefs[K]
-          | undefined;
-      }
-    | undefined;
 };
 
 export function createDefaultOmnitrixServerConfig(
@@ -264,7 +215,6 @@ export function createDefaultOmnitrixServerConfig(
       notchHud: { enabled: mod, hideInFullscreen: true, screenShareStealth: false },
       quickChat: { enabled: mod, hotkey: "Alt+Space", screenShareStealth: false },
       openDesignStudio: { enabled: power, autoStartHeadlessDaemon: power },
-      brainstorm: { enabled: power },
       appTester: { enabled: power, desktopLiveView: power },
       promptEnhancer: { enabled: mod },
       previewStudio: { enabled: mod, autoApplyLiveCode: false },
@@ -347,9 +297,7 @@ function normalizeNotchPrefs(
     showClips: asBool(input["showClips"], base.showClips),
     autoPeekOnLowUsage: asBool(input["autoPeekOnLowUsage"], base.autoPeekOnLowUsage),
     drawerHotkey:
-      typeof input["drawerHotkey"] === "string"
-        ? input["drawerHotkey"].trim()
-        : base.drawerHotkey,
+      typeof input["drawerHotkey"] === "string" ? input["drawerHotkey"].trim() : base.drawerHotkey,
     defaultView:
       defaultView === "overview" ||
       defaultView === "waiting" ||
@@ -376,94 +324,6 @@ function normalizeNotchPrefs(
       typeof input["chatHeight"] === "number" && Number.isFinite(input["chatHeight"])
         ? Math.max(160, Math.min(560, Math.round(input["chatHeight"])))
         : base.chatHeight,
-    clipView:
-      input["clipView"] === "grid" ||
-      input["clipView"] === "compact" ||
-      input["clipView"] === "comfy"
-        ? input["clipView"]
-        : base.clipView,
-  };
-}
-
-function normalizePromptEnhancerPresets(
-  raw: unknown,
-  fallback: ReadonlyArray<OmnitrixPromptEnhancerPreset>,
-): ReadonlyArray<OmnitrixPromptEnhancerPreset> {
-  if (!Array.isArray(raw)) return [...fallback];
-  const out: OmnitrixPromptEnhancerPreset[] = [];
-  const seen = new Set<string>();
-  for (const item of raw) {
-    const obj = asObj(item);
-    const id = typeof obj["id"] === "string" ? obj["id"].trim().slice(0, 64) : "";
-    const name = typeof obj["name"] === "string" ? obj["name"].trim().slice(0, 80) : "";
-    if (!id || !name || seen.has(id)) continue;
-    seen.add(id);
-    const creativity = obj["creativity"];
-    const style = obj["style"];
-    out.push({
-      id,
-      name,
-      creativity:
-        creativity === "low" || creativity === "medium" || creativity === "high"
-          ? creativity
-          : "medium",
-      style:
-        style === "default" || style === "concise" || style === "technical" || style === "design"
-          ? style
-          : "default",
-      instructions:
-        typeof obj["instructions"] === "string" ? obj["instructions"].slice(0, 1500) : "",
-    });
-    if (out.length >= 24) break;
-  }
-  return out;
-}
-
-function normalizePromptEnhancerPrefs(
-  raw: unknown,
-  base: OmnitrixServerPromptEnhancerPrefs = DEFAULT_OMNITRIX_SERVER_PROMPT_ENHANCER_PREFS,
-): OmnitrixServerPromptEnhancerPrefs {
-  const input = asObj(raw);
-  const creativity = input["creativity"];
-  const style = input["style"];
-  return {
-    preferredInstanceId:
-      input["preferredInstanceId"] === null
-        ? null
-        : typeof input["preferredInstanceId"] === "string" &&
-            input["preferredInstanceId"].trim().length > 0
-          ? input["preferredInstanceId"].trim().slice(0, 200)
-          : base.preferredInstanceId,
-    preferredModel:
-      input["preferredModel"] === null
-        ? null
-        : typeof input["preferredModel"] === "string" && input["preferredModel"].trim().length > 0
-          ? input["preferredModel"].trim().slice(0, 200)
-          : base.preferredModel,
-    creativity:
-      creativity === "low" || creativity === "medium" || creativity === "high"
-        ? creativity
-        : base.creativity,
-    style:
-      style === "default" || style === "concise" || style === "technical" || style === "design"
-        ? style
-        : base.style,
-    activePresetId:
-      input["activePresetId"] === null
-        ? null
-        : typeof input["activePresetId"] === "string" && input["activePresetId"].trim().length > 0
-          ? input["activePresetId"].trim().slice(0, 64)
-          : base.activePresetId,
-    presets: normalizePromptEnhancerPresets(input["presets"], base.presets),
-    includeContext: asBool(input["includeContext"], base.includeContext),
-    includeSnippets: asBool(input["includeSnippets"], base.includeSnippets),
-    includeWorkspaceContext: asBool(input["includeWorkspaceContext"], base.includeWorkspaceContext),
-    includeClarifications: asBool(input["includeClarifications"], base.includeClarifications),
-    allowFallback: asBool(input["allowFallback"], base.allowFallback),
-    customInstructions:
-      typeof input["customInstructions"] === "string"
-        ? input["customInstructions"].slice(0, 1500)
-        : base.customInstructions,
   };
 }
 
@@ -475,7 +335,6 @@ function normalizeOmnitrixServerConfig(raw: unknown): OmnitrixServerConfig {
   const nh = asObj(m["notchHud"]);
   const qc = asObj(m["quickChat"]);
   const od = asObj(m["openDesignStudio"]);
-  const bs = asObj(m["brainstorm"]);
   const pe = asObj(m["promptEnhancer"]);
   const ps = asObj(m["previewStudio"]);
   const im = asObj(m["inlineMediaAndReasoning"]);
@@ -520,9 +379,6 @@ function normalizeOmnitrixServerConfig(raw: unknown): OmnitrixServerConfig {
           od["autoStartHeadlessDaemon"],
           def.modules.openDesignStudio.autoStartHeadlessDaemon,
         ),
-      },
-      brainstorm: {
-        enabled: asBool(bs["enabled"], def.modules.brainstorm.enabled),
       },
       appTester: {
         enabled: asBool(asObj(m.appTester).enabled, def.modules.appTester.enabled),
@@ -570,9 +426,6 @@ function normalizeOmnitrixServerConfig(raw: unknown): OmnitrixServerConfig {
     ...(obj["notch"] && typeof obj["notch"] === "object"
       ? { notch: normalizeNotchPrefs(obj["notch"]) }
       : {}),
-    ...(obj["promptEnhancer"] && typeof obj["promptEnhancer"] === "object"
-      ? { promptEnhancer: normalizePromptEnhancerPrefs(obj["promptEnhancer"]) }
-      : {}),
     updatedAt:
       typeof obj["updatedAt"] === "string" && obj["updatedAt"].length > 0
         ? obj["updatedAt"]
@@ -601,31 +454,18 @@ export function updateOmnitrixServerConfig(
   const current = readOmnitrixServerConfig(stateDir);
   const currentDial = current.dial;
   const currentNotch = current.notch;
-  const currentPromptEnhancer = current.promptEnhancer;
   const nextDial = patch.dial
     ? normalizeDialPrefs(patch.dial, currentDial ?? DEFAULT_OMNITRIX_SERVER_DIAL_PREFS)
     : currentDial;
   const nextNotch = patch.notch
     ? normalizeNotchPrefs(patch.notch, currentNotch ?? DEFAULT_OMNITRIX_SERVER_NOTCH_PREFS)
     : currentNotch;
-  const nextPromptEnhancer = patch.promptEnhancer
-    ? normalizePromptEnhancerPrefs(
-        patch.promptEnhancer,
-        currentPromptEnhancer ?? DEFAULT_OMNITRIX_SERVER_PROMPT_ENHANCER_PREFS,
-      )
-    : currentPromptEnhancer;
   const next: OmnitrixServerConfig =
-    patch.preset &&
-    patch.preset !== "custom" &&
-    !patch.modules &&
-    !patch.dial &&
-    !patch.notch &&
-    !patch.promptEnhancer
+    patch.preset && patch.preset !== "custom" && !patch.modules && !patch.dial && !patch.notch
       ? {
           ...createDefaultOmnitrixServerConfig(patch.preset),
           ...(currentDial ? { dial: currentDial } : {}),
           ...(currentNotch ? { notch: currentNotch } : {}),
-          ...(currentPromptEnhancer ? { promptEnhancer: currentPromptEnhancer } : {}),
         }
       : {
           schemaVersion: 1,
@@ -658,9 +498,6 @@ export function updateOmnitrixServerConfig(
                 patch.modules?.openDesignStudio?.autoStartHeadlessDaemon ??
                 current.modules.openDesignStudio.autoStartHeadlessDaemon,
             },
-            brainstorm: {
-              enabled: patch.modules?.brainstorm?.enabled ?? current.modules.brainstorm.enabled,
-            },
             appTester: {
               enabled: patch.modules?.appTester?.enabled ?? current.modules.appTester.enabled,
               desktopLiveView:
@@ -684,8 +521,7 @@ export function updateOmnitrixServerConfig(
                 current.modules.inlineMediaAndReasoning.enabled,
             },
             projectsRail: {
-              enabled:
-                patch.modules?.projectsRail?.enabled ?? current.modules.projectsRail.enabled,
+              enabled: patch.modules?.projectsRail?.enabled ?? current.modules.projectsRail.enabled,
               collapsibleIconRail:
                 patch.modules?.projectsRail?.collapsibleIconRail ??
                 current.modules.projectsRail.collapsibleIconRail,
@@ -713,7 +549,6 @@ export function updateOmnitrixServerConfig(
           },
           ...(nextDial ? { dial: nextDial } : {}),
           ...(nextNotch ? { notch: nextNotch } : {}),
-          ...(nextPromptEnhancer ? { promptEnhancer: nextPromptEnhancer } : {}),
           updatedAt: new Date().toISOString(),
         };
 

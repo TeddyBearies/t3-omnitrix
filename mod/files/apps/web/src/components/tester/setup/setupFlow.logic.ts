@@ -97,7 +97,7 @@ export function recommendTarget(
   targets: ReadonlyArray<TesterTargetDescriptor>,
   lastTargetId: string | undefined,
 ): TesterTargetDescriptor | null {
-  const usable = targets.filter((target) => target.available);
+  const usable = targets.filter((target) => target.available && !target.isCodingAgent);
   return (
     usable.find((target) => target.source === "thread-port") ??
     usable.find((target) => target.id === lastTargetId) ??
@@ -314,10 +314,7 @@ export function stepIssue(
           resolve(msg("{name} can't work toward that goal.", { name: tester.displayName })),
         );
       }
-      const missing = tester.setupFields?.find(
-        (field) =>
-          field.required && !(setup.providerOptions[field.key] ?? field.defaultValue)?.trim(),
-      );
+      const missing = missingField(setup, tester);
       if (missing) return answer(resolve(msg("Fill in: {field}", { field: missing.label })));
       return blocked("tester");
     }
@@ -343,6 +340,52 @@ export function stepIssue(
     case "rules":
       return null;
   }
+}
+
+/** The control on a step that needs the person now, or null when the step can go on as it is. */
+export type NextField =
+  | "app"
+  | "address"
+  | "site"
+  | "goal"
+  | "checks"
+  | "tester"
+  | "model"
+  | { readonly setupField: string };
+
+export function nextField(
+  step: SetupStepId,
+  setup: TesterSetup,
+  facts: SetupFacts,
+  preflight: TesterPreflight,
+): NextField | null {
+  if (stepIssue(step, setup, facts, preflight)?.kind !== "answer") return null;
+  switch (step) {
+    case "app": {
+      if (!hasAddress(setup.surfaceKind)) return "app";
+      if (parseAddress(setup.url)) return "site";
+      const canPick = facts.targets.some((target) => target.available && !target.isCodingAgent);
+      return !setup.url.trim() && canPick ? "app" : "address";
+    }
+    case "goal":
+      return setup.runMode === "goal" ? "goal" : "checks";
+    case "tester": {
+      const tester = currentTester(setup, facts.testers);
+      if (!tester || tester.status === "coming-next" || !fits(tester, setup)) return "tester";
+      const missing = missingField(setup, tester);
+      return missing ? { setupField: missing.key } : "tester";
+    }
+    case "ai":
+      return "model";
+    case "rules":
+      return null;
+  }
+}
+
+function missingField(setup: TesterSetup, tester: TesterAdapterDescriptor) {
+  return tester.setupFields?.find(
+    (field) => field.required && !(setup.providerOptions[field.key] ?? field.defaultValue)?.trim(),
+  );
 }
 
 export function firstIssue(

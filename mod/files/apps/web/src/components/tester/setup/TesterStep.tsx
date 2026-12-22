@@ -19,8 +19,8 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import type { TesterAnswer, TesterSetupPatch } from "~/testerPreferencesStore";
-import { CardChoices, ChoiceCard, Field, Group, MoreOptions, Segments } from "../parts";
-import { currentTester, groupTesters } from "./setupFlow.logic";
+import { CardChoices, ChoiceCard, Field, Group, MoreOptions, NextUp, Segments } from "../parts";
+import { currentTester, groupTesters, type NextField } from "./setupFlow.logic";
 
 /** Decoration only: a tester the panel has never heard of still gets a full card. */
 const ICONS: Readonly<Record<string, LucideIcon>> = {
@@ -35,6 +35,8 @@ export function TesterStep(props: {
   readonly setup: TesterSetup;
   readonly testers: ReadonlyArray<TesterAdapterDescriptor>;
   readonly recommendedId: string | null;
+  /** Which control needs the person now. */
+  readonly next: NextField | null;
   readonly onAnswer: (patch: TesterSetupPatch, chosen: ReadonlyArray<TesterAnswer>) => void;
 }) {
   const gt = useGT();
@@ -77,27 +79,33 @@ export function TesterStep(props: {
 
   return (
     <div className="space-y-5">
-      <CardChoices
-        label={gt("Tester")}
-        value={setup.provider}
-        onChange={(provider) =>
-          onAnswer({ provider: provider as TesterSetup["provider"] }, ["tester"])
-        }
-      >
-        {[...groups.ready, ...groups.needsSetup].map(card)}
-      </CardChoices>
+      <NextUp active={props.next === "tester"}>
+        <CardChoices
+          label={gt("Tester")}
+          value={setup.provider}
+          onChange={(provider) =>
+            onAnswer({ provider: provider as TesterSetup["provider"] }, ["tester"])
+          }
+        >
+          {[...groups.ready, ...groups.needsSetup].map(card)}
+        </CardChoices>
+      </NextUp>
 
       {chosen?.setupFields?.map((field) => (
-        <SetupFieldInput
+        <NextUp
           key={`${chosen.id}:${field.key}`}
-          field={field}
-          value={setup.providerOptions[field.key] ?? field.defaultValue ?? ""}
-          onChange={(value) =>
-            onAnswer({ providerOptions: { ...setup.providerOptions, [field.key]: value } }, [
-              "tester",
-            ])
-          }
-        />
+          active={typeof props.next === "object" && props.next?.setupField === field.key}
+        >
+          <SetupFieldInput
+            field={field}
+            value={setup.providerOptions[field.key] ?? field.defaultValue ?? ""}
+            onChange={(value) =>
+              onAnswer({ providerOptions: { ...setup.providerOptions, [field.key]: value } }, [
+                "tester",
+              ])
+            }
+          />
+        </NextUp>
       ))}
 
       {groups.otherKinds.length > 0 ? (

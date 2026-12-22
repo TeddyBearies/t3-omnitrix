@@ -5,9 +5,11 @@
 ## Quick Start
 
 1. Enable **Juryrigg Tester** in **Settings → Omnitrix → Features** _(enabled automatically in the **Full** preset; off in **Essentials** and **Vanilla**)_.
-2. Open any thread with a running dev server and click the **Juryrigg Tester** goggles icon in the thread toolbar (or press `⌘⌥Y` / `Ctrl+Alt+Y`).
-3. Answer the questions one at a time (App, Goal, Tester, AI, Rules), or click **Use recommended for the rest**. Your running app and checks for what you just changed are already filled in.
-4. Click **Start test** and watch the app live.
+2. Open any thread with a running dev server and click the **Juryrigg Tester** mask icon in the thread toolbar (or press `⌘⌥Y` / `Ctrl+Alt+Y`).
+3. Go around the dial. Its five questions (App, Goal, Tester, AI, Rules) already hold a suggested answer, and you can open them in any order. Whatever still needs you is marked **Next**. **Use recommended for the rest** accepts everything else.
+4. Click **Start test** and watch the app live. Juryrigg's red pointer shows where it is and what it's doing.
+
+The panel opens right away and keeps looking for running apps in the background. Each chat keeps its own place, so you can switch to another chat and come back, also while a test runs.
 
 ## Engines & Target Surfaces
 

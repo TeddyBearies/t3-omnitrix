@@ -10,6 +10,7 @@ import { type RefObject, useEffect, useRef, useState } from "react";
 
 import { ServerBrowserSurface, type ServerBrowserHandle } from "~/browser/ServerBrowserSurface";
 import { Button } from "~/components/ui/button";
+import { AgentPointer } from "./AgentPointer";
 import { JuryriggDial } from "./Juryrigg";
 import { Segments } from "./parts";
 import { checkProgress, isRunActive, liveTabId } from "./testerRun.logic";
@@ -47,8 +48,10 @@ export function TesterLiveStage(props: TesterLiveStageProps) {
   const live = tabId !== null;
   const shownStep = selectedStep ?? run.steps.at(-1) ?? null;
   // The bar above already names the check being run, so its opening step isn't repeated here.
-  const caption = shownStep?.title ?? run.phaseDetail;
-  const captionIsNews = selectedStep !== null || caption !== checkProgress(run).current?.title;
+  const activity = !selectedStep && run.phase === "running" ? (run.activity ?? null) : null;
+  const caption = activity?.label ?? shownStep?.title ?? run.phaseDetail;
+  const captionIsNews =
+    selectedStep !== null || activity !== null || caption !== checkProgress(run).current?.title;
   const { wantsControl } = props;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Asks the connected browser for control when a shortcut was pressed.
   useEffect(() => {
@@ -103,10 +106,15 @@ export function TesterLiveStage(props: TesterLiveStageProps) {
                 else if (before === "you" && now !== "you") props.onReleaseControl();
               }}
               className="size-full rounded-md border border-border"
+              overlay={
+                <>
+                  {showOverlays && shownStep?.status === "running" ? (
+                    <StepMarkers step={shownStep} size={size} />
+                  ) : null}
+                  {activity ? <AgentPointer activity={activity} /> : null}
+                </>
+              }
             />
-            {showOverlays && shownStep?.status === "running" ? (
-              <StepMarkers step={shownStep} size={size} />
-            ) : null}
           </div>
         ) : (
           <RunProgress run={run} selectedStep={selectedStep} />

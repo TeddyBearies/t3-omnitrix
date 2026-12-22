@@ -9,7 +9,6 @@ import type {
   ScopedThreadRef,
   TesterCommand,
   TesterCommandResult,
-  TesterEvidenceResult,
   TesterRun,
   TesterSessionPhase,
   TesterSetup,
@@ -24,6 +23,7 @@ import { create } from "zustand";
 import type { TesterPreflight } from "~/components/tester/setup/setupFlow.logic";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { previewEnvironment } from "./preview";
+import { rememberTesterEvidence, updateTesterMemory, useTesterMemory } from "./testerMemory";
 import { useAtomCommand } from "./use-atom-command";
 
 const NO_SUGGESTIONS: TesterSuggestionsResult = {
@@ -137,24 +137,26 @@ function unwrapCommandResult<A, E>(result: AtomCommandResult<A, E>): A {
   throw squashAtomCommandFailure(result);
 }
 
+/** A server that just started has yet to look for apps. What was running before still counts. */
+function keepTargets(known: TesterState | null, next: TesterState): TesterState {
+  if (!next.looking || !known?.targets.length) return next;
+  const { looking: _, ...rest } = next;
+  return { ...rest, targets: known.targets };
+}
+
 /**
  * Live Tester session hook backed by T3's WS RPC push stream (`tester.subscribe`),
  * with automatic sequence deduplication, diff suggestions, and on-demand frame/ARIA evidence
- * loading. Mount it once per thread: it keeps no state for another one.
+ * loading. What it learns outlives the panel, so coming back to a thread shows it at once.
  */
 export function useTesterSession(threadRef: ScopedThreadRef) {
   const threadKey = scopedThreadKey(threadRef);
-  const [state, setState] = useState<TesterState | null>(null);
-  const [suggestions, setSuggestions] = useState<TesterSuggestionsResult | null>(null);
+  const { state, suggestions, evidence: evidenceCache } = useTesterMemory(threadKey);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [evidenceCache, setEvidenceCache] = useState<
-    Readonly<Record<string, TesterEvidenceResult>>
-  >({});
   const requestedEvidence = useRef(new Set<string>());
 
-  const lastSeqRef = useRef<number>(-1);
-  const read = useAtomCommand(previewEnvironment.testerRead);
+  const readState = useAtomCommand(previewEnvironment.testerRead);
   const suggest = useAtomCommand(previewEnvironment.testerSuggestions);
   const run = useAtomCommand(previewEnvironment.testerCommand);
   const readEvidence = useAtomCommand(previewEnvironment.testerEvidence);
@@ -165,9 +167,10 @@ export function useTesterSession(threadRef: ScopedThreadRef) {
   );
 
   const applyIncomingState = useStableCallback((next: TesterState, seq?: number) => {
-    if (seq !== undefined && seq < lastSeqRef.current) return;
-    if (seq !== undefined) lastSeqRef.current = seq;
-    setState(next);
+    updateTesterMemory(threadKey, (memory) => {
+      if (seq !== undefined && seq < memory.lastSeq) return {};
+      return { state: keepTargets(memory.state, next), lastSeq: seq ?? memory.lastSeq };
+    });
     const summary = summarizeTesterState(next);
     if (summary) useTesterStatusBadgeStore.getState().setSummary(threadKey, summary);
   });
@@ -179,49 +182,52 @@ export function useTesterSession(threadRef: ScopedThreadRef) {
     }
   }, [eventResult, applyIncomingState]);
 
-  /** Also runs whenever the person asks to look for apps and changes again. */
-  const refresh = useStableCallback(async () => {
+  /** `fresh` waits for a new look at what's running; otherwise the server says what it knows. */
+  const read = useStableCallback(async (fresh: boolean) => {
     void suggest({ environmentId, input: { threadId } }).then((result) => {
       // Suggestions are a shortcut; without them the person writes their own checks.
-      setSuggestions(result._tag === "Success" ? result.value : NO_SUGGESTIONS);
+      updateTesterMemory(threadKey, (memory) => ({
+        suggestions:
+          result._tag === "Success" ? result.value : (memory.suggestions ?? NO_SUGGESTIONS),
+      }));
     });
     try {
-      applyIncomingState(unwrapCommandResult(await read({ environmentId, input: { threadId } })));
+      const input = { threadId, ...(fresh ? { fresh } : {}) };
+      applyIncomingState(unwrapCommandResult(await readState({ environmentId, input })));
     } catch (cause) {
       setError(thrownErrorMessage(cause));
     }
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Asks the server to look for running apps once, when the panel opens.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Asks the server what it knows once, when the panel opens.
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    void read(false);
+  }, [read]);
 
   const dispatchCommand = async (
     action: TesterCommand["action"],
   ): Promise<TesterCommandResult | null> => {
     setBusy(true);
     setError(null);
+    let result: TesterCommandResult | null = null;
     try {
-      const value = unwrapCommandResult(await run({ environmentId, input: { threadId, action } }));
-      applyIncomingState(value.state);
-      return value;
+      result = unwrapCommandResult(await run({ environmentId, input: { threadId, action } }));
+      applyIncomingState(result.state);
     } catch (cause) {
       setError(thrownErrorMessage(cause));
-      return null;
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
+    return result;
   };
 
   const loadStepEvidence = useStableCallback(async (runId: string, seq: number) => {
     const key = `${runId}:${seq}`;
-    if (requestedEvidence.current.has(key)) return;
+    if (requestedEvidence.current.has(key) || key in evidenceCache) return;
     requestedEvidence.current.add(key);
     const result = await readEvidence({ environmentId, input: { threadId, runId, seq } });
     const evidence = result._tag === "Success" ? result.value : null;
     if (evidence) {
-      setEvidenceCache((cache) => ({ ...cache, [key]: evidence }));
+      rememberTesterEvidence(threadKey, key, evidence);
     } else {
       // Opening the step again tries again.
       requestedEvidence.current.delete(key);
@@ -238,7 +244,7 @@ export function useTesterSession(threadRef: ScopedThreadRef) {
     busy,
     error,
     clearError: () => setError(null),
-    refresh,
+    refresh: () => read(true),
     dispatchCommand,
     loadStepEvidence,
     evidenceCache,
@@ -252,10 +258,8 @@ export function useTesterSession(threadRef: ScopedThreadRef) {
 export function useTesterPreflight(threadRef: ScopedThreadRef, setup: TesterSetup) {
   const { environmentId, threadId } = threadRef;
   const ask = useAtomCommand(previewEnvironment.testerPreflight);
-  const [answer, setAnswer] = useState<{
-    readonly key: string;
-    readonly result: TesterPreflight;
-  } | null>(null);
+  const threadKey = scopedThreadKey(threadRef);
+  const { preflight: answer } = useTesterMemory(threadKey);
 
   // Only what can change the answer. Text a person is typing shouldn't ask again.
   const key = JSON.stringify([
@@ -280,7 +284,9 @@ export function useTesterPreflight(threadRef: ScopedThreadRef, setup: TesterSetu
     } catch (cause) {
       result = { status: "failed", message: thrownErrorMessage(cause) ?? UNKNOWN_FAILURE };
     }
-    if (isCurrent(asked)) setAnswer({ key: asked, result });
+    if (isCurrent(asked)) {
+      updateTesterMemory(threadKey, () => ({ preflight: { key: asked, result } }));
+    }
     return result;
   });
 
