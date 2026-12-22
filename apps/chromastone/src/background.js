@@ -2,6 +2,7 @@
 
 import { buildPlan } from './core/plan.js';
 import { applyPlan, undoLast, getLastRun, isBusy } from './core/apply.js';
+import { sleepIdleTabs } from './core/chill.js';
 import { loadSettings } from './core/settings.js';
 
 /* ------------------------------------------------------------- collecting */
@@ -44,7 +45,7 @@ async function scan(scope) {
   const windowIds = await windowIdsFor(scope || settings.scope);
   const { tabs, groups } = await collect(windowIds);
   const plan = buildPlan({ tabs, groups, settings, mode: 'manual', optedOut: await getOptedOut() });
-  return { plan, settings, last: await getLastRun() };
+  return { plan, settings, last: await getLastRun(), asleep: tabs.filter((t) => t.discarded).length };
 }
 
 async function quickRun() {
@@ -108,6 +109,25 @@ chrome.tabs.onActivated.addListener(({ windowId }) => {
   autoTidyOn().then((on) => on && scheduleAuto(windowId));
 });
 
+/* -------------------------------------------------------------- big chill */
+
+const CHILL = 'big-chill';
+
+/** The alarm exists exactly while the switch is on. Alarms can be dropped when Chrome restarts, so this is also run then. */
+async function syncChill() {
+  if (!(await loadSettings()).chill) return chrome.alarms.clear(CHILL);
+  if (!(await chrome.alarms.get(CHILL))) await chrome.alarms.create(CHILL, { periodInMinutes: 5 });
+}
+syncChill();
+chrome.runtime.onStartup.addListener(syncChill);
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.settings) syncChill();
+});
+
+chrome.alarms.onAlarm.addListener(async ({ name }) => {
+  if (name === CHILL && (await loadSettings()).chill) await sleepIdleTabs();
+});
+
 /* -------------------------------------------------------------- messaging */
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -124,6 +144,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         return { result: await undoLast(), last: await getLastRun() };
       case 'status':
         return { last: await getLastRun() };
+      case 'chill':
+        return { slept: (await loadSettings()).chill ? await sleepIdleTabs() : 0 };
       case 'quick':
         await quickRun(); // same path as the keyboard shortcut
         return { ok: true };

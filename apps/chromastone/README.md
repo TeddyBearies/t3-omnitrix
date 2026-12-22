@@ -16,15 +16,15 @@ fixer does to your tabs. To rename the whole thing, change `"name"` in `manifest
 
 ### From T3 Omnitrix
 
-Open **Settings → Omnitrix → Connections → Chromastone for Chrome** and follow the four steps:
+Open **Settings → Omnitrix → Connections → Chromastone for Chrome**.
 
-1. **Install** copies the extension to `~/.t3/omnitrix/extensions/chromastone`. Nothing is downloaded.
-2. **Copy address and open Chrome**, paste the address, and switch on **Developer mode**.
-3. **Show folder in Finder** and drag that folder onto the extensions page. (The folder is hidden from Chrome's file
+1. **Set up Chromastone** copies the extension to `~/.t3/omnitrix/extensions/chromastone`, opens Chrome's extensions
+   page and shows the folder in Finder. Nothing is downloaded.
+2. In Chrome, switch on **Developer mode**, then drag that folder onto the page. (The folder is hidden from Chrome's file
    picker: in **Load unpacked**, press ⌘⇧G and paste the path instead.)
-4. Pin the icon and press **Alt+Shift+U**.
+3. Pin the icon and click it.
 
-To update, press **Update** in the app, then the reload arrow on Chromastone's card in Chrome.
+To update, press **Update** in the app, then the round arrow on Chromastone's card in Chrome.
 
 The app carries its own copy of these files. After changing the extension, regenerate it:
 `node tools/omnitrix-bundle.mjs <app source>/apps/desktop/src/omnitrix/chromastoneBundle.generated.ts`.
@@ -73,23 +73,33 @@ Names are short, never repeat within a window, and colors are unique per window.
 - Duplicates are detected on a normalized URL (tracking parameters, `www`, fragments and trailing slashes ignored; YouTube
   timestamps and Google result parameters ignored). Playing tabs are never closed.
 - Only verifiably empty blank tabs are closed. An `about:blank` tab with a title is left alone.
-- Permissions are the minimum: `tabs` (read each tab's URL and title), `tabGroups`, `storage`, and `favicon` (the popup asks Chrome for each
+- **Big Chill** (off until you switch it on in Settings) puts tabs you haven't looked at for an hour to sleep, to free their memory. They
+  stay where they are and reload when clicked. The tab you are on, pinned tabs, tabs playing sound and meeting sites stay awake.
+  Something typed into a page but not sent can be lost when it reloads, so pin a tab you are halfway through.
+- Permissions are the minimum: `tabs` (read each tab's URL and title), `tabGroups`, `storage`, `alarms` (Big Chill's timer), and `favicon` (the popup asks Chrome for each
   site's logo, the same icon your tab strip shows). No host permissions and no content scripts; the extension itself never makes a network request.
 
 ## Settings
 
 Join groups you already have · Re-sort tabs already in groups (off by default, so your own groups stay as they are) ·
-Smallest group (2 or 3) · Emoji in names · Collapse afterwards · Duplicates (Ask / Close / Ignore) · Close blank tabs ·
+Smallest group (2 or 3) · Emoji in names · Collapse afterwards · Big Chill · Duplicates (Ask / Close / Ignore) · Close blank tabs ·
 Name unnamed groups · Park stale tabs (collapse tabs untouched for 3/7/14 days) · Auto-tidy.
 
 ## The look
 
-The top of the popup is one blob of Goop's slime, drawn in `src/popup/art.js` with no image files: a flame-shaped spike,
-lumpy flanks, a bead flung off on a thin neck, uneven finger drips, a lime edge on the lit side and shadow on the other.
-His saucer hovers over it, does the scanning, and draws the slime up like a magnet. Below it, the type and near-black surfaces match the T3 Omnitrix app.
+Two pieces of supplied artwork, used as they are, live in `src/art/`:
 
-- **It moves like slime.** It pours in when the popup opens, braces and springs back when you press **Goop it**, and catches
-  droplets in your group colours. The saucer's ports and beam take the colour of the group you point at.
+- `chromastone.svg` is the logo (toolbar icons, header, the Omnitrix card). The popup's shell takes its armour violets,
+  crystal pink and cut corners from it.
+- `goop.svg` gives Goop his outline and face. The popup draws him rising out of the slime as one piece with it, under the
+  animated saucer (drawn in `art.js` in place of the file's projector).
+
+Goop's part stays green: under him is one blob of slime (drawn in `src/popup/art.js`) with a flame-shaped spike, lumpy
+flanks and uneven finger drips, then the group ticks and **Goop it**. Type follows the T3 Omnitrix app.
+
+- **It moves like slime.** The saucer flies in, grips him and drags him about; he is on a spring under it, so he stretches, leans
+  and wobbles after it. Drag the saucer yourself and he follows. Press **Goop it** and the pool braces, catches droplets in
+  your group colours and springs back. The saucer's lights take the colour of the group you point at.
 - **The run shows itself.** Afterwards the goo grows and holds one chip per group it made.
 - **The goo meter** shows every tab as a slice, in the colour Chrome will give its group. Hover a row and its slice lights up.
 - **Costs next to nothing to leave open.** No animation runs forever once your tabs are read, gestures stop after 20 seconds
@@ -97,7 +107,7 @@ His saucer hovers over it, does the scanning, and draws the slime up like a magn
 
 <img src="docs/preview.png" width="250" alt="Reviewing a plan" /> <img src="docs/done.png" width="250" alt="After reshaping" /> <img src="docs/preview-light.png" width="250" alt="Light mode" />
 
-<img src="docs/scanning.png" width="250" alt="The saucer scanning" /> <img src="docs/settings.png" width="250" alt="Settings" />
+<img src="docs/scanning.png" width="250" alt="Goop reading the tabs" /> <img src="docs/settings.png" width="250" alt="Settings" />
 
 Chrome tab-group titles are plain text, so they carry **no emoji by default**. If you like a glyph on collapsed groups, turn on
 **Settings → Emoji in group names**.
@@ -109,10 +119,10 @@ published to the Chrome Web Store) is planned in [docs/OMNITRIX-INTEGRATION-PLAN
 
 ```sh
 pnpm install       # from the repo root; only needed for tests and icon generation
-npm test           # 48 unit tests incl. a 200-session fuzz run and a 1,500-tab performance check
-npm run e2e        # loads the real extension into an isolated Chromium and drives it (15 scenarios)
+npm test           # 50 unit tests incl. a 200-session fuzz run and a 1,500-tab performance check
+npm run e2e        # loads the real extension into an isolated Chromium and drives it (17 scenarios, then one that puts real tabs to sleep)
 E2E_SCHEME=light npm run e2e   # the same run with the OS in light mode (the popup follows it)
-npm run icons      # regenerate icons/ from the SVG in tools/make-icons.mjs
+npm run icons      # regenerate icons/ from src/art/chromastone.svg
 npm run pack       # dist/chromastone-<version>.zip, ready for the Chrome Web Store or an Omnitrix release
 node tools/demo-plan.mjs trip   # print what Goop would do for a sample session
 ```
@@ -123,7 +133,8 @@ src/background.js          service worker: scan / apply / undo, shortcut, auto-t
 src/core/plan.js           the planner (pure, no chrome.* calls)
 src/core/{analyze,taxonomy,topics,text,url}.js
 src/core/apply.js          the only code that changes tabs: snapshot, apply, undo
-src/popup/                 the goo and saucer (art.js), how they move (motion.js), goo meter data, site logos, header mark, icons
+src/popup/                 the goo and Goop (art.js), how they move (motion.js), goo meter data, site logos, icons
+src/art/                   chromastone.svg and goop.svg, the artwork as supplied
 test/                      unit tests, fixtures, and test/e2e
 ```
 

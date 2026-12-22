@@ -1,12 +1,15 @@
-// Goop's look, without the character: the popup's header is one big blob of his slime, shaped after him (the flame of his
-// head, shoulder spikes, finger-like drips) and shaded like him (lime rim, deeper pools, wet streaks), with his
-// anti-gravity saucer over it as the scanner, pulling the slime up like a magnet. Cel shading, all drawn here; no images.
+// Goop's look: the popup's header is one big blob of his slime, shaped after him (the flame of his head, shoulder spikes,
+// finger-like drips) and shaded like him (lime rim, deeper pools, wet streaks), with his anti-gravity saucer over it.
+// Goop rises out of the pool as part of it (goopHead): one ink line runs round both. His outline is the curve of
+// src/art/goop.svg down to where he goes under, and his face is loaded from that file.
 
 const NS = 'http://www.w3.org/2000/svg';
 
 const INK = '#0f4d10'; // outline
-const CORE = '#35b01a';
-const SHADE = '#1c8412';
+const SKIN = '#95f400'; // the two greens of goop.svg, so the pool is made of the same stuff as he is
+const DEEP = '#37a92b';
+const CORE = '#45bd1c';
+const SHADE = '#23891a';
 const LIME = '#a6ee2b';
 const GLOSS = '#f3ffd6';
 
@@ -49,7 +52,7 @@ function outline(b) {
     `M14 ${b - 16}C4 ${left(0.82)} 6 ${left(0.62)} ${x(16, 14)} ${left(0.5)}C${x(22, 22)} ${left(0.42)} ${x(20, 4)} ${left(0.33)} 15 ${left(0.25)}C9 ${left(0.15)} 14 ${left(0.02)} 24 50` + // a lumpy flank
     'C36 46 46 30 60 4C57 24 61 36 72 42C80 46 87 38 93 28C94 42 99 52 113 55' + // a flame leaning in, a lick beside it
     'C132 59 141 44 159 44C177 44 184 60 206 61C214 62 222 62 230 62' + // a low swell
-    'C260 62 290 62 320 62' + // level under the saucer: what it pulls up is a layer of its own, see pull()
+    'C260 62 290 62 320 62' + // level under Goop, where he comes out of it
     'C324 60 327 54 326 45C317 42 318 24 331 24C344 23 347 40 336 45C333 54 339 60 348 60' + // a bead flung off on its neck
     `C356 60 362 55 368 61C376 69 372 76 368 82C364 ${right(0.16)} 376 ${right(0.28)} ${x(374, -6)} ${right(0.46)}C${x(372, -30)} ${right(0.66)} ${x(366, 14)} ${right(0.82)} 356 ${b}`;
   let [fromX, fromY] = [356, b];
@@ -86,34 +89,16 @@ const div = (className, ...kids) => {
 const BUBBLES = [[27, 86, 4.6], [33, 74, 2.2], [24, 100, 1.8], [345, -42, 6.5], [354, -27, 2.6], [332, -31, 1.7], [128, -8, 3], [117, -14, 1.6], [250, -7, 2]];
 
 const gooFill = (id, b) =>
-  `<linearGradient id="${id}" x1="0" y1="0" x2="${GOO_WIDTH * 0.3}" y2="${b}" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#55d626"/><stop offset=".5" stop-color="${CORE}"/><stop offset="1" stop-color="#23910f"/></linearGradient>`;
+  `<linearGradient id="${id}" x1="0" y1="0" x2="${GOO_WIDTH * 0.3}" y2="${b}" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#6fd612"/><stop offset=".5" stop-color="${CORE}"/><stop offset="1" stop-color="#2a951c"/></linearGradient>`;
 
-// What the saucer's magnet draws up: a cluster of spikes of uneven height, like ferrofluid, with beads already in the
-// air. It sits on the level stretch of the outline (y = 62) and reaches just under it, hiding the line there, so the two
-// read as one body.
-const PULL_BOX = [228, 8, 94, 68]; // x, y, width, height in the goo's own space
-const SPIKES =
-  'M230 62C238 62 242 58 244.5 52C245.5 49 248 49 249 52C250.5 56 251.5 58 254 58' +
-  'C258 57 259 50 260.5 43.5C261 39.5 264.5 39.5 265 43.5C265.5 49 266.5 51 268.5 51' +
-  'C272 49 272.5 38 273 29C273.5 24 278.5 24 279 29C279.5 39 280 49 283 50' + // the one that almost reaches
-  'C286 51 287.5 46 288.5 42C289 38.5 292 38.5 292.5 42C293.5 50 294.5 55 297 56C300 57 301.5 55 302.5 52C303 49 306 49 306.5 52C308 59 312 62 320 62';
-const SPIKE_BODY = `${SPIKES}L320 71L230 71Z`;
+// Where his middle meets the pool's surface (y = 62), per layout: see .sunk in popup.css.
+const RISE = { compact: 266, tall: 256 };
 
-/** Its own drawing, so it can stretch with the saucer without redrawing the blob. */
-function pull(id, b) {
-  const [x, y, width, height] = PULL_BOX;
-  return svg(
-    'goo-pull',
-    PULL_BOX.join(' '),
-    `${gooFill(`${id}-pull-fill`, b)}<clipPath id="${id}-pull"><path d="${SPIKE_BODY}"/></clipPath>
-    <path d="${SPIKE_BODY}" fill="url(#${id}-pull-fill)"/>
-    <g clip-path="url(#${id}-pull)"><path d="${SPIKE_BODY}${shifted(SPIKE_BODY, 8, 9)}" fill="${LIME}" fill-rule="evenodd"/>${line(SPIKES, LIME, 7)}</g>
-    ${line(SPIKES, INK, 3)}${line('M270 48C274 44 274.5 37 275 30', GLOSS, 2.4)}${line('M259 53C261.5 50 262 47 262.5 44.5', GLOSS, 1.8)}
-    ${line('M263 16C247 21 235 34 233 52', LIME, 1.8, ' class="goo-field" stroke-dasharray="1 6" stroke-opacity=".7"')}${line('M288 16C304 21 316 34 318 52', LIME, 1.8, ' class="goo-field" stroke-dasharray="1 6" stroke-opacity=".7"')}
-    <g fill="${LIME}" stroke="${INK}" stroke-width="1.8"><circle cx="276" cy="19.5" r="3.2"/><circle cx="274.5" cy="13.5" r="1.8"/></g>`,
-    ` width="${width}" height="${height}" style="left:${x}px;top:${y}px"`,
-  );
-}
+/** A flat, many-sided ripple hanging from the pool's surface under him: his green, thinning out. */
+const ripple = (cx, w, h, opacity) => facet(`${cx - w} 56 ${cx + w} 56 ${cx + w * 0.72} ${62 + h * 0.62} ${cx + w * 0.3} ${62 + h} ${cx - w * 0.36} ${62 + h * 0.94} ${cx - w * 0.76} ${62 + h * 0.56}`, SKIN, opacity);
+
+/** A flat cut face, the way the logo is shaded. */
+const facet = (points, color, opacity = 1) => `<path d="M${points}Z" fill="${color}" fill-opacity="${opacity}"/>`;
 
 /** One size of the goo: the drawing, a window clipped to its shape for the scan line, and a drop that can fall. */
 export function gooPanel(name, b) {
@@ -135,10 +120,13 @@ export function gooPanel(name, b) {
     <path d="${d}" fill="url(#${id}-fill)"/>
     <g clip-path="url(#${id})">
       <path d="${d}${shifted(d, -11, -13)}" fill="${SHADE}" fill-rule="evenodd" opacity=".85"/>
-      <g fill="${SHADE}" opacity=".8">
-        <path d="M322 66c7-3 13 1 12 7s-9 9-14 5-4-10 2-12z"/><circle cx="340" cy="86" r="3.4"/><circle cx="317" cy="90" r="2"/><circle cx="219" cy="74" r="2.8"/>
-        <path d="M28 ${b - 36}c6-2 11 3 9 9s-10 8-12 2 0-10 3-11z"/><circle cx="46" cy="${b - 12}" r="3"/>
+      ${ripple(RISE[name], 112, 46, 0.2)}${ripple(RISE[name], 80, 31, 0.34)}
+      <g fill="${SHADE}" opacity=".78">
+        <path d="M352 92 358 99 352 108 347 99Z"/>
+        <path d="M27 ${b - 34} 38 ${b - 37} 39 ${b - 24} 29 ${b - 17}Z M46 ${b - 16} 51 ${b - 12} 46 ${b - 7} 42 ${b - 12}Z"/>
       </g>
+      ${facet(`372 ${b - 48} 332 ${b - 4} 356 ${b + 2}`, DEEP, 0.75)}${facet(`372 ${b - 48} 344 ${b - 30} 332 ${b - 4}`, SKIN, 0.3)}
+      ${facet(`14 ${b - 62} 40 ${b - 20} 12 ${b - 12}`, SKIN, 0.22)}${facet(`150 ${b} 196 ${b - 17} 214 ${b + 2}`, DEEP, 0.55)}
       <path d="${d}${shifted(d, 8, 9)}" fill="${LIME}" fill-rule="evenodd"/>
       ${line(d, LIME, 7)}
       ${line('M19 82C17 72 18 62 27 57C40 50 46 38 54 22', GLOSS, 4.5)}<circle cx="14" cy="97" r="3" fill="${GLOSS}"/>
@@ -151,7 +139,7 @@ export function gooPanel(name, b) {
       ${bubbles}
     </g>
     ${line(d, INK, 3)}
-    <g fill="${LIME}" stroke="${INK}" stroke-width="2"><circle cx="362" cy="32" r="3.6"/><circle cx="80" cy="12" r="2.4"/><path d="M232 ${b + 17}s-3.5 4.5-3.5 7a3.5 3.5 0 0 0 7 0c0-2.5-3.5-7-3.5-7z"/></g>`,
+    <g fill="${LIME}" stroke="${INK}" stroke-width="2" stroke-linejoin="round"><path d="M362 27 366 32 362 37 358 32Z M80 8.5 83 12 80 15.5 77 12Z"/><path d="M232 ${b + 17}s-3.5 4.5-3.5 7a3.5 3.5 0 0 0 7 0c0-2.5-3.5-7-3.5-7z"/></g>`,
     ` width="${GOO_WIDTH}" height="${height}"`,
   );
   const scanline = document.createElement('i');
@@ -161,8 +149,48 @@ export function gooPanel(name, b) {
   const drop = document.createElement('i');
   drop.className = 'goo-drop';
   drop.style.cssText = `left:${tipX - 6}px;top:${tipY - 4}px`;
-  return div(`goo-size ${name}`, drawing, window, drop, pull(id, b));
+  return div(`goo-size ${name}`, drawing, window, drop);
 }
+
+// Goop, in goop.svg's own coordinates. The pool's surface crosses them at y = 801, where his sides flare out into it.
+const GOOP_VIEW = '410 190 592 768';
+const SILHOUETTE =
+  'M345 801C385 801 407 790 409.5 760C410 742 412 724 416 709C436 640 486 609 539 565C632 508 681 421 723 346' + // the left foot, then goop.svg
+  'Q716 443 772 501C814 544 891 552 943 605C989.5 652 990.4 715 973.6 764C966 788 1000 801 1045 801'; // and the right foot
+
+/** His body: the same slime, ink and wet streaks as the pool, fading into it at the bottom. */
+export function goopHead() {
+  const ink = (d, color, width) => line(d, color, width, ' vector-effect="non-scaling-stroke"');
+  const body = `${SILHOUETTE}L1010 862L380 862Z`;
+  return svg(
+    'goop-art',
+    GOOP_VIEW,
+    `<linearGradient id="head-fade" x1="0" y1="806" x2="0" y2="862" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient>
+    <mask id="head-mask" maskUnits="userSpaceOnUse" x="300" y="300" width="800" height="580"><rect x="300" y="300" width="800" height="580" fill="url(#head-fade)"/></mask>
+    <clipPath id="head-clip"><path d="${body}"/></clipPath>
+    <g id="slime">
+      <g mask="url(#head-mask)">
+        <path d="${body}" fill="${SKIN}"/>
+        <g clip-path="url(#head-clip)">
+          ${facet('390 742 540 800 330 815', '#c6fb55')}${facet('540 800 694 772 640 862', DEEP, 0.3)}
+          ${facet('694 772 850 802 640 862', '#c6fb55', 0.55)}${facet('1000 700 1040 830 850 802', DEEP, 0.55)}
+          ${facet('943 605 1000 690 973.6 764 938 690', DEEP, 0.42)}
+        </g>
+      </g>
+      ${ink(SILHOUETTE, INK, 3)}
+      ${ink('M437 704C455 660 494 628 540 594', GLOSS, 3.5)}${ink('M652 476C678 446 696 418 710 390', GLOSS, 2.5)}
+    </g>`,
+  );
+}
+
+/** The eyes and spots from the supplied file, laid on the body. Its own body and projector are not used here. */
+export async function goopFace() {
+  const response = await fetch(new URL('../art/goop.svg', import.meta.url));
+  const [, ...face] = node(await response.text()).querySelectorAll('#slime path');
+  return face.map((path) => document.importNode(path, true));
+}
+
+/* ----------------------------------------------------------------- saucer */
 
 const HULL = '#5b5f6c';
 const SHINE = '#a9afbd';
@@ -172,17 +200,14 @@ const PORT_RING = 'M29.3 36.2C36 29.5 47 27.2 58.5 27.8C72 28.6 84 34 91.5 41.6C
 
 /**
  * His saucer, the scanner. The ports are one dashed line along the dark ring under the brim, clipped to the ring: move
- * the dashes and they travel round, so it spins. One whole turn of the pattern is LIGHT_STEP. The orbit ring is lit only
- * while it reads.
+ * the dashes and they travel round, so it spins. One whole turn of the pattern is LIGHT_STEP.
  */
 export const LIGHT_STEP = 36;
 export const ufo = () =>
   svg(
     'ufo-art',
     '-2 -2 124 86',
-    `<radialGradient id="ufo-glow"><stop offset="0" stop-color="#fff7b8"/><stop offset=".35" stop-color="#d6ff55" stop-opacity=".75"/><stop offset="1" stop-color="#c9ff52" stop-opacity="0"/></radialGradient>
-    <clipPath id="ufo-ring"><path d="${PORT_RING}"/></clipPath>
-    <circle cx="57" cy="76" r="12" fill="url(#ufo-glow)"/>
+    `<clipPath id="ufo-ring"><path d="${PORT_RING}"/></clipPath>
     <g fill="${HULL}" stroke="${EDGE}" stroke-width="1.6" stroke-linejoin="round">
       <path d="M36 39C46 43.5 50.4 50 50.4 62H64.3C65 52 70.5 45.5 85 43Z"/>
       <path d="M49.8 61.5H65L64 69C60 70.6 54.6 70.6 50.6 69Z" fill="${EDGE}"/>
@@ -197,6 +222,5 @@ export const ufo = () =>
       <path d="M73 42.4C66.8 48 63.6 53.6 63 60.6H59.8C60.4 52 65.2 45.6 73 42.4Z"/>
     </g>
     <path d="${PORT_RING}" fill="${EDGE}"/>
-    <g clip-path="url(#ufo-ring)"><path class="ufo-lights" d="M28 37C38 32.8 48 32.4 60 33S82 39 90 45.5" pathLength="100" fill="none" stroke="${AMBER}" stroke-width="7.4" stroke-dasharray="0 8 16 12"/></g>
-    <ellipse class="ufo-orbit" cx="60" cy="35" rx="67" ry="19" pathLength="100" fill="none" stroke="#f6ffd0" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="20 30"/>`,
+    <g clip-path="url(#ufo-ring)"><path class="ufo-lights" d="M28 37C38 32.8 48 32.4 60 33S82 39 90 45.5" pathLength="100" fill="none" stroke="${AMBER}" stroke-width="7.4" stroke-dasharray="0 8 16 12"/></g>`,
   );

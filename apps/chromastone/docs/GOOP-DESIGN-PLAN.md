@@ -2,35 +2,37 @@
 
 ## What it is now
 
-No character in the popup. The header is one chunky blob of goo, shaped and shaded after Goop, with his saucer over it as
-the scanner, pulling the goo up like a magnet. The saucer follows the show's: slate dome and tilted brim, amber ports in a
-dark ring, a funnel and a nozzle. Under it, plain surfaces in the T3 Omnitrix app's type: groups and fixes as rows in one card, one
-main button, and a three-section settings page. The Forms page and its locked entries are gone.
+The header is one chunky blob of goo, shaped and shaded after Goop, with `src/art/goop.svg` over it: Goop under his
+projector, loaded as supplied and never redrawn. Under it, plain surfaces in the T3 Omnitrix app's type: groups and fixes
+as rows in one card, one main button, and a three-section settings page. The Forms page and its locked entries are gone.
 
 ## Design rules
 
+- **Two colour families.** The shell (background, surfaces, header, toggles, focus rings) takes armour violets, crystal
+  pink and cut corners from `src/art/chromastone.svg`. Green belongs to Goop: the goo, the ticks and the main button.
 - **Uneven on purpose.** One spike leaning in, lumpy flanks, a bead on a neck, drips of different lengths with long sags
   between. Nothing is mirrored.
-- **Tied to the saucer.** Ferrofluid spikes, floating beads and two dotted field lines under the nozzle. The spikes are
-  their own layer, on the same clock as the saucer: it climbs, they stretch.
 - **Lit from one side.** A lime crescent top-left and a shadow crescent bottom-right, both cut from the outline itself.
-- **One loud thing.** Green belongs to the goo and the main button. Everything else is quiet.
 - **Type follows the app.** San Francisco on macOS (Inter elsewhere), weights 500 to 700, no novelty lettering.
 
 ## Motion
 
+Only whole parts of the artwork move: its projector lights, its slime and the picture itself.
+
 | Moment | Motion |
 |---|---|
-| Popup opens | Goo pours up with a wobble, saucer flies in, the goo jumps up to it, one scan pass |
-| Reading tabs | Ports travel round, spinner ring turns, beam sweeps, the spikes tug |
-| Resting | The odd saucer bob (spikes follow), turn of the ports, drip or ripple, for 20 seconds, then still |
-| Pointing at a group | Saucer ports and beam take its colour |
+| Popup opens | Goo pours up with a wobble, Goop flies in and settles, one scan pass |
+| Reading tabs | The three lights run, the beam sweeps, his slime is tugged upwards |
+| Resting | The odd bob and stretch, run of the lights, drip or ripple, for 20 seconds, then still |
+| Pointing at a group | Projector lights and beam take its colour |
 | Goop it | Droplets fly into the goo, it braces, springs back and grows |
 | Result | One chip per new group pops in |
 
 Reduced motion turns all of it off.
 
 ## Measured, old popup and new
+
+Figures from the design pass before the supplied artwork; not measured again since.
 
 CPU is one core = 100%, popup open and untouched, headless Chrome for Testing on this Mac.
 
@@ -47,5 +49,4 @@ CPU is one core = 100%, popup open and untouched, headless Chrome for Testing on
 
 ## Left for later
 
-- The toolbar icon is still the earlier Goop face.
 - Not yet tried in a real (non-test) Chrome.

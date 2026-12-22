@@ -31,8 +31,8 @@ control it, update it**, the same shape as the existing Jetray (Raycast) connect
 ```
 
 States: **Not installed** (steps 1-2) → **Installed, not linked** → **Linked** (green badge, same as Jetray's "Linked").
-The popup keeps the app's near-black surfaces but wears Goop's colours (see `src/popup/popup.css`). The card in the app should stay
-in the app's own style, with Goop's face (`icons/icon48.png`) as its picture.
+The popup wears the logo's colours around Goop's green (see `src/popup/popup.css`). The card in the app stays in the app's
+own style, with the Chromastone logo as its picture and the same pink for its border and step numbers.
 
 ## 3. How a user gets it
 

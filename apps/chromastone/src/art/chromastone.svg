@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1402 1122" role="img" aria-labelledby="title">
+  <title id="title">Chromastone logo</title>
+  <defs>
+    <g id="rear-crystal">
+      <path fill="#A51B70" d="M476 652 316 362 370 398 548 599Z"/>
+      <path fill="#DF359A" d="M316 362 503 619 476 652Z"/>
+      <path fill="#F665B5" d="M316 362 370 398 503 619Z"/>
+    </g>
+    <g id="front-crystal">
+      <path fill="#A51B70" d="M514 612 572 705 561 755 519 733Z"/>
+      <path fill="#DF359A" d="M514 612 561 735 561 755 519 733Z"/>
+      <path fill="#F665B5" d="M514 612 572 705 561 735Z"/>
+    </g>
+  </defs>
+  <g id="rear-crystals">
+    <use href="#rear-crystal"/>
+    <use href="#rear-crystal" transform="translate(1402 0) scale(-1 1)"/>
+  </g>
+  <g id="armor">
+    <path fill="#1B1926" d="M701 565 817 540 875 589 980 620 1068 713 1030 819 933 798 701 934 469 798 372 819 334 713 422 620 527 589 585 540Z"/>
+    <path fill="#373252" d="M585 565 701 646 817 565 874 618 938 650 911 758 701 906 491 758 464 650 528 618Z"/>
+    <path fill="#50496F" d="M422 638 528 610 478 728 387 780 354 715Z M980 638 874 610 924 728 1015 780 1048 715Z"/>
+    <path fill="#484165" d="M528 618 585 565 701 646 817 565 874 618 701 728Z"/>
+    <path fill="#302C4B" d="M491 758 701 806 911 758 701 906Z"/>
+  </g>
+  <g id="front-crystals">
+    <use href="#front-crystal"/>
+    <use href="#front-crystal" transform="translate(1402 0) scale(-1 1)"/>
+  </g>
+  <g id="head">
+    <path fill="#1B1926" d="M590 293 812 293 850 354 820 565 701 694 582 565 552 354Z"/>
+    <path fill="#423B62" d="M590 310 812 310 834 353 701 412 568 353Z"/>
+    <path fill="#514B73" d="M590 310 812 310 785 328 701 365 617 328Z"/>
+    <path fill="#393353" d="M569 377 626 415 649 566 701 665 600 549Z M833 377 776 415 753 566 701 665 802 549Z"/>
+    <path fill="#4F486E" d="M569 377 600 549 648 604 609 418Z M833 377 802 549 754 604 793 418Z"/>
+    <path fill="#95F400" d="M642 407Q672 432 701 434Q730 432 760 407L743 441Q724 461 701 469Q678 461 659 441Z"/>
+    <path fill="#A51B70" d="M665 474 701 491 737 474 719 577 701 631 683 577Z"/>
+    <path fill="#F365B5" d="M701 491 737 474 719 577 701 631Z"/>
+    <path fill="#D93693" d="M665 474 701 491 701 631 683 577Z"/>
+    <path fill="#EEC4D9" d="M685 558 701 562 717 558 714 569 701 574 688 569Z"/>
+  </g>
+  <g id="crown-crystal">
+    <path fill="#A51B70" d="M701 126 738 300 701 330 664 300Z"/>
+    <path fill="#D93693" d="M701 126 701 330 664 300Z"/>
+    <path fill="#F365B5" d="M701 126 721 301 701 330Z"/>
+  </g>
+</svg>
