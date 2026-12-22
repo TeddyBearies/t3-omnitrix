@@ -3855,7 +3855,7 @@ index c96497c76a2c3f86de29ea35a31648ec896cc336..35933c4ea0c405db0391e6e0769adc2c
    Layer.mock(SourceControlDiscovery.SourceControlDiscovery)({}),
    Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
 diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
-index 7b4c232b92680e2d8f80199b61bfa58484f28d05..f1f45f534b75bf9c5f1775a5a804d0807745a12a 100644
+index 7b4c232b92680e2d8f80199b61bfa58484f28d05..391e919a6487605e3ae2dda924db087f1fe72132 100644
 --- a/apps/server/src/ws.ts
 +++ b/apps/server/src/ws.ts
 @@ -1,4 +1,10 @@
@@ -4455,22 +4455,21 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..f1f45f534b75bf9c5f1775a5a804d080
          [WS_METHODS.assetsCreateUrl]:
            /* Request instrumentation already owns the span; keep this helper in that context. */
            Effect.fnUntraced(function* (input) {
-@@ -3287,6 +3797,68 @@ export const layerWsRpc = (
+@@ -3287,6 +3797,67 @@ export const layerWsRpc = (
                (unsubscribe) => Effect.sync(unsubscribe),
              ),
            ),
 +        [WS_METHODS.testerRead]: Effect.fn("tester.read")(function* (input) {
 +          const host = yield* makeTesterHost(input.threadId);
 +          return yield* Effect.tryPromise({
-+            try: async () =>
-+              tester.readState(input.threadId, host.projectId, await host.probeContext()),
++            try: () => tester.open(input.threadId, host, { fresh: input.fresh === true }),
 +            catch: testerError,
 +          });
 +        }),
 +        [WS_METHODS.testerPreflight]: Effect.fn("tester.preflight")(function* (input) {
 +          const host = yield* makeTesterHost(input.threadId);
 +          return yield* Effect.tryPromise({
-+            try: async () => tester.preflight(input.setup, await host.probeContext()),
++            try: () => tester.preflight(input.setup, host),
 +            catch: testerError,
 +          });
 +        }),
@@ -4485,9 +4484,17 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..f1f45f534b75bf9c5f1775a5a804d080
 +          Stream.callback<TesterEvent, TesterError>((queue) =>
 +            Effect.gen(function* () {
 +              const host = yield* makeTesterHost(input.threadId);
++              // Listens first: what the look for apps finds must not slip in between.
++              const unsubscribe = tester.subscribe(
++                input.threadId,
++                (event) => {
++                  void Queue.offerUnsafe(queue, event);
++                },
++                input.afterSeq,
++              );
++              yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
 +              const initial = yield* Effect.tryPromise({
-+                try: async () =>
-+                  tester.readState(input.threadId, host.projectId, await host.probeContext()),
++                try: () => tester.open(input.threadId, host),
 +                catch: testerError,
 +              });
 +              const nowMs = yield* Clock.currentTimeMillis;
@@ -4499,14 +4506,6 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..f1f45f534b75bf9c5f1775a5a804d080
 +                kind: "snapshot",
 +                state: initial,
 +              });
-+              const unsubscribe = tester.subscribe(
-+                input.threadId,
-+                (event) => {
-+                  void Queue.offerUnsafe(queue, event);
-+                },
-+                input.afterSeq,
-+              );
-+              yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
 +            }),
 +          ),
 +        [WS_METHODS.testerEvidence]: (input) =>
@@ -4524,7 +4523,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..f1f45f534b75bf9c5f1775a5a804d080
          [WS_METHODS.previewOpen]: (input) => previewManager.open(input),
          [WS_METHODS.previewResize]: (input) => previewManager.resize(input),
          [WS_METHODS.previewAdjust]: (input) => previewManager.adjust(input),
-@@ -3609,8 +4181,15 @@ export const WS_RPC_SERVER_OPTIONS = {
+@@ -3609,8 +4180,15 @@ export const WS_RPC_SERVER_OPTIONS = {
  export const layer = Layer.unwrap(
    Effect.gen(function* () {
      const serverBrowser = yield* ServerBrowser.ServerBrowser;
@@ -4540,7 +4539,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..f1f45f534b75bf9c5f1775a5a804d080
      const pullRequests = yield* PullRequestService.PullRequestService;
      const issues = yield* IssueService.IssueService;
      const threadIssues = yield* ThreadIssueService.ThreadIssueService;
-@@ -3693,6 +4272,7 @@ export const layer = Layer.unwrap(
+@@ -3693,6 +4271,7 @@ export const layer = Layer.unwrap(
                serverBrowser,
                reportProfiles,
                readSettingsClient(url.value),
@@ -4548,7 +4547,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..f1f45f534b75bf9c5f1775a5a804d080
              ).pipe(
                Layer.provideMerge(RpcSerialization.layerJson),
                // Handler-context reporters see only request defects, not server-wide defects.
-@@ -3701,6 +4281,9 @@ export const layer = Layer.unwrap(
+@@ -3701,6 +4280,9 @@ export const layer = Layer.unwrap(
                Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
                Layer.provide(ProviderMaintenanceRunner.layer),
                Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
@@ -4558,7 +4557,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..f1f45f534b75bf9c5f1775a5a804d080
                Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
                // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
                Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
-@@ -3771,4 +4354,12 @@ export const layer = Layer.unwrap(
+@@ -3771,4 +4353,12 @@ export const layer = Layer.unwrap(
        ),
      );
    }),

@@ -95,6 +95,25 @@ const MAX_CONCURRENT_RUNS = 4;
 const CLOCK_TICK_MS = 500;
 const MAX_CLOCK_GAP_MS = 5_000;
 const MODEL_RETRY_DELAY_MS = 1_500;
+/** How long a look for running apps is good for before opening the panel starts another. */
+const FOUND_FRESH_MS = 10_000;
+
+function foundKey(threadId: string, projectId: string): string {
+  return `${threadId}:${projectId}`;
+}
+
+/** The project itself, before anyone has looked for what is running. */
+function bareContext(host: TesterHostBridge): AdapterProbeContext {
+  return {
+    cwd: host.cwd,
+    projectId: host.projectId,
+    threadId: host.threadId,
+    platform: process.platform,
+    desktopLiveAvailable: host.desktopLiveAvailable,
+    discoveredPorts: [],
+    bootedDevices: [],
+  };
+}
 
 interface ActiveRunController {
   readonly runId: string;
@@ -238,14 +257,17 @@ export class TesterService {
   private readonly undoLocks = new Set<string>();
   /** Fixes being followed after their run ended, as `thread:run:loop`. */
   private readonly fixWatches = new Set<string>();
-  private readonly cachedProbeInfo = new Map<
+  /** What was last found running, by thread and project. `at` is 0 until someone has looked. */
+  private readonly found = new Map<
     string,
     {
-      readonly desktopLiveAvailable: boolean;
+      readonly context: AdapterProbeContext;
       readonly targets: ReadonlyArray<TesterTargetDescriptor>;
       readonly adapters: ReadonlyArray<TesterAdapterDescriptor>;
+      readonly at: number;
     }
   >();
+  private readonly looks = new Map<string, Promise<AdapterProbeContext>>();
 
   private readonly stateDir: string;
   private readonly isEnabled: () => boolean;
@@ -257,6 +279,75 @@ export class TesterService {
     this.store = new RunBundleStore(stateDir);
   }
 
+  /**
+   * The state right away, from what is already known. Looking for apps can take seconds, so it
+   * goes on in the background and reaches subscribers when it's done.
+   */
+  async open(
+    threadId: string,
+    host: TesterHostBridge,
+    options: { readonly fresh?: boolean } = {},
+  ): Promise<TesterState> {
+    const key = foundKey(threadId, host.projectId);
+    if (!this.found.has(key)) {
+      // The testers need no looking for, so the setup can be answered meanwhile.
+      const context = bareContext(host);
+      const adapters = await this.registry.describeAdapters(context);
+      if (!this.found.has(key)) this.found.set(key, { context, targets: [], adapters, at: 0 });
+    }
+    const found = this.found.get(key);
+    if (options.fresh) await this.look(threadId, host).catch(() => {});
+    else if (!found || Date.now() - found.at > FOUND_FRESH_MS) {
+      void this.look(threadId, host).catch(() => {});
+    }
+    return this.readState(threadId, host.projectId);
+  }
+
+  /** Looks for apps and devices once, however many callers ask meanwhile. */
+  private look(threadId: string, host: TesterHostBridge): Promise<AdapterProbeContext> {
+    const key = foundKey(threadId, host.projectId);
+    const underway = this.looks.get(key);
+    if (underway) return underway;
+    const save = async (context: AdapterProbeContext) => {
+      const [targets, adapters] = await Promise.all([
+        this.registry.discoverTargets(context),
+        this.registry.describeAdapters(context),
+      ]);
+      this.found.set(key, { context, targets, adapters, at: Date.now() });
+      await this.publishState(threadId, host.projectId, "targets", "state_changed");
+    };
+    const work = (async () => {
+      let apps: Promise<void> = Promise.resolve();
+      const context = await host.probeContext((partial) => {
+        apps = save(partial).catch(() => {});
+      });
+      await apps;
+      await save(context);
+      return context;
+    })().finally(() => {
+      this.looks.delete(key);
+      // A look that failed must not leave the panel looking forever.
+      if (!this.found.get(key)?.at) {
+        void this.publishState(threadId, host.projectId, "targets", "state_changed");
+      }
+    });
+    this.looks.set(key, work);
+    return work;
+  }
+
+  /** What a setup is checked against. Only a device has to be found before that is known. */
+  private async contextFor(
+    setup: TesterSetup,
+    host: TesterHostBridge,
+  ): Promise<AdapterProbeContext> {
+    const found = this.found.get(foundKey(host.threadId, host.projectId));
+    if (setup.surfaceKind === "ios" || setup.surfaceKind === "android") {
+      if (found && Date.now() - found.at <= FOUND_FRESH_MS) return found.context;
+      return this.look(host.threadId, host);
+    }
+    return found?.context ?? bareContext(host);
+  }
+
   async readState(
     threadId: string,
     projectId: string,
@@ -265,36 +356,26 @@ export class TesterService {
     const active = this.activeRuns.get(threadId);
     const journal = this.store.readJournal(threadId, active?.runId ?? null);
     const project = this.store.readProjectSettings(projectId);
-    const cacheKey = `${threadId}:${projectId}`;
-    let desktopLiveAvailable = false;
-    let targets: ReadonlyArray<TesterTargetDescriptor> = [];
-    let adapters: ReadonlyArray<TesterAdapterDescriptor> = [];
-
+    const key = foundKey(threadId, projectId);
     if (probe) {
-      targets = await this.registry.discoverTargets(probe);
-      adapters = await this.registry.describeAdapters(probe);
-      desktopLiveAvailable = probe.desktopLiveAvailable;
-      this.cachedProbeInfo.set(cacheKey, { desktopLiveAvailable, targets, adapters });
-    } else {
-      const cached = this.cachedProbeInfo.get(cacheKey);
-      if (cached) {
-        desktopLiveAvailable = cached.desktopLiveAvailable;
-        targets = cached.targets;
-        adapters = cached.adapters;
-      }
+      const targets = await this.registry.discoverTargets(probe);
+      const adapters = await this.registry.describeAdapters(probe);
+      this.found.set(key, { context: probe, targets, adapters, at: Date.now() });
     }
+    const found = this.found.get(key);
 
     return {
       enabled: this.isEnabled(),
-      desktopLiveAvailable,
+      desktopLiveAvailable: found?.context.desktopLiveAvailable ?? false,
       activeRunId: active?.runId ?? null,
       runs: journal.runs.map((run) => this.withLiveFixState(threadId, run)),
       profiles: project.profiles,
       authProfiles: project.authProfiles,
       dismissedFingerprints: project.dismissedFingerprints,
-      targets: [...targets],
-      adapters: [...adapters],
+      targets: [...(found?.targets ?? [])],
+      adapters: [...(found?.adapters ?? [])],
       modelChecks: [...this.store.readModelChecks()],
+      ...(!found?.at && this.looks.has(key) ? { looking: true } : {}),
     };
   }
 
@@ -330,11 +411,11 @@ export class TesterService {
     return check;
   }
 
-  async preflight(
-    setup: TesterSetup,
-    probe: AdapterProbeContext,
-  ): Promise<ResolvedRunCapabilities> {
-    const capabilities = await this.registry.resolveCapabilities(setup, probe);
+  async preflight(setup: TesterSetup, host: TesterHostBridge): Promise<ResolvedRunCapabilities> {
+    const capabilities = await this.registry.resolveCapabilities(
+      setup,
+      await this.contextFor(setup, host),
+    );
     if (!capabilities.ready || (await localAppAnswers(setup.url))) return capabilities;
     return {
       ...capabilities,
@@ -354,7 +435,7 @@ export class TesterService {
       resolvePlaywrightCli(host.cwd) !== null || detectWorkspacePlaywrightConfig(host.cwd) !== null;
     const hasTauriApp = detectTauriConfig(host.cwd) !== null;
     const hasElectronApp =
-      (await electronSurfaceAdapter.discoverTargets(await host.probeContext())).length > 0;
+      (await electronSurfaceAdapter.discoverTargets(bareContext(host))).length > 0;
     return {
       suggestions: buildDiffSuggestions(touchedFiles, hasWorkspacePlaywright),
       hasWorkspacePlaywright,
@@ -397,8 +478,6 @@ export class TesterService {
       throw new Error("Enable Juryrigg Tester in Settings → Omnitrix → Features first.");
     }
 
-    const probe = await host.probeContext();
-
     switch (action._tag) {
       case "profile": {
         const settings = this.store.readProjectSettings(host.projectId);
@@ -422,24 +501,17 @@ export class TesterService {
           host.projectId,
           "profiles",
           "state_changed",
-          probe,
         );
         return { state };
       }
 
       case "authProfile": {
-        return this.handleAuthProfile(threadId, action, host, probe);
+        return this.handleAuthProfile(threadId, action, host);
       }
 
       case "checkModel": {
         const modelCheck = await this.checkModel(action.modelSelection, host);
-        const state = await this.publishState(
-          threadId,
-          host.projectId,
-          "models",
-          "state_changed",
-          probe,
-        );
+        const state = await this.publishState(threadId, host.projectId, "models", "state_changed");
         return { state, modelCheck };
       }
 
@@ -453,30 +525,30 @@ export class TesterService {
               new AbortController().signal,
             ),
         });
-        return { state: await this.readState(threadId, host.projectId, probe), suggestedChecks };
+        return { state: await this.readState(threadId, host.projectId), suggestedChecks };
       }
 
       case "start": {
-        await this.startRun(threadId, action.id, action.setup, host, probe);
-        const state = await this.readState(threadId, host.projectId, probe);
+        await this.startRun(threadId, action.id, action.setup, host);
+        const state = await this.readState(threadId, host.projectId);
         return { state };
       }
 
       case "control": {
-        await this.handleControl(threadId, action, host, probe);
-        const state = await this.readState(threadId, host.projectId, probe);
+        await this.handleControl(threadId, action, host);
+        const state = await this.readState(threadId, host.projectId);
         return { state };
       }
 
       case "takeover": {
-        await this.handleTakeover(threadId, action, host, probe);
-        const state = await this.readState(threadId, host.projectId, probe);
+        await this.handleTakeover(threadId, action, host);
+        const state = await this.readState(threadId, host.projectId);
         return { state };
       }
 
       case "review": {
-        await this.handleReview(threadId, action, host, probe);
-        const state = await this.readState(threadId, host.projectId, probe);
+        await this.handleReview(threadId, action, host);
+        const state = await this.readState(threadId, host.projectId);
         return { state };
       }
 
@@ -487,9 +559,8 @@ export class TesterService {
           action.loopIndex,
           action.selectedPaths,
           host,
-          probe,
         );
-        const state = await this.readState(threadId, host.projectId, probe);
+        const state = await this.readState(threadId, host.projectId);
         return { state };
       }
 
@@ -502,7 +573,7 @@ export class TesterService {
           action.writeToWorkspace,
           host,
         );
-        const state = await this.readState(threadId, host.projectId, probe);
+        const state = await this.readState(threadId, host.projectId);
         return { state, exported };
       }
 
@@ -520,9 +591,8 @@ export class TesterService {
           run.id,
           (r) => ({ ...r, artifactDir }),
           "state_changed",
-          probe,
         );
-        const state = await this.readState(threadId, host.projectId, probe);
+        const state = await this.readState(threadId, host.projectId);
         return { state, artifactDir };
       }
     }
@@ -537,7 +607,6 @@ export class TesterService {
     runId: string,
     setup: TesterSetup,
     host: TesterHostBridge,
-    probe: AdapterProbeContext,
   ): Promise<void> {
     const journal = this.store.readJournal(threadId, this.activeRuns.get(threadId)?.runId ?? null);
     if (journal.runs.some((r) => r.id === runId)) return; // Idempotent duplicate start
@@ -548,7 +617,10 @@ export class TesterService {
       throw new Error("Four tests are already running in this environment.");
     }
 
-    const capabilities = await this.registry.resolveCapabilities(setup, probe);
+    const capabilities = await this.registry.resolveCapabilities(
+      setup,
+      await this.contextFor(setup, host),
+    );
     if (!capabilities.ready) {
       throw new Error(capabilities.setupReason ?? "Selected target or provider is not ready.");
     }
@@ -594,7 +666,7 @@ export class TesterService {
 
     const controller = createController(runId, threadId, host.projectId, setup);
     this.activeRuns.set(threadId, controller);
-    await this.publishState(threadId, host.projectId, runId, "session_state", probe);
+    await this.publishState(threadId, host.projectId, runId, "session_state");
 
     this.superviseRun(controller, setup, () =>
       this.executeLoopCycle(controller, setup, capabilities, host),
@@ -862,6 +934,25 @@ export class TesterService {
             (r) => ({
               ...r,
               phaseDetail: redactText(detail, { masker, maxLength: 180 }),
+            }),
+            "session_state",
+          );
+        },
+
+        setActivity: (kind, label, at) => {
+          this.patchRun(
+            threadId,
+            projectId,
+            runId,
+            (r) => ({
+              ...r,
+              activity: {
+                kind,
+                label: redactText(label, { masker, maxLength: 120 }),
+                point: at?.point ?? r.activity?.point ?? null,
+                size: at?.size ?? r.activity?.size ?? null,
+                at: Date.now(),
+              },
             }),
             "session_state",
           );
@@ -1539,7 +1630,6 @@ export class TesterService {
     threadId: string,
     action: Extract<TesterCommand["action"], { _tag: "control" }>,
     host: TesterHostBridge,
-    probe: AdapterProbeContext,
   ): Promise<void> {
     const active = this.activeRuns.get(threadId);
     if (!active || active.runId !== action.runId) return;
@@ -1573,7 +1663,6 @@ export class TesterService {
             remoteCancelStatus: remoteStatus,
           }),
           "session_state",
-          probe,
         );
       }
       return;
@@ -1597,7 +1686,6 @@ export class TesterService {
           },
         }),
         "takeover_updated",
-        probe,
       );
       return;
     }
@@ -1616,7 +1704,6 @@ export class TesterService {
             setup: { ...r.setup, testerModel: nextModel },
           }),
           "session_state",
-          probe,
         );
       }
       if (action.hint?.trim()) active.pendingHint = action.hint.trim();
@@ -1632,7 +1719,6 @@ export class TesterService {
           takeover: null,
         }),
         "takeover_updated",
-        probe,
       );
     }
   }
@@ -1641,7 +1727,6 @@ export class TesterService {
     threadId: string,
     action: Extract<TesterCommand["action"], { _tag: "takeover" }>,
     host: TesterHostBridge,
-    probe: AdapterProbeContext,
   ): Promise<void> {
     const active = this.activeRuns.get(threadId);
     if (!active || active.runId !== action.runId) return;
@@ -1656,7 +1741,6 @@ export class TesterService {
           activeTabId: action.tabId!,
         }),
         "session_state",
-        probe,
       );
       return;
     }
@@ -1679,7 +1763,6 @@ export class TesterService {
           },
         }),
         "takeover_updated",
-        probe,
       );
       return;
     }
@@ -1699,7 +1782,6 @@ export class TesterService {
           takeover: null,
         }),
         "takeover_updated",
-        probe,
       );
     }
   }
@@ -1708,7 +1790,6 @@ export class TesterService {
     threadId: string,
     action: Extract<TesterCommand["action"], { _tag: "review" }>,
     host: TesterHostBridge,
-    probe: AdapterProbeContext,
   ): Promise<void> {
     if (this.handoffLocks.has(threadId)) {
       throw new Error("Another ticket review or handoff is already in progress.");
@@ -1731,7 +1812,6 @@ export class TesterService {
             ),
           }),
           "tickets_updated",
-          probe,
         );
         return;
       }
@@ -1756,7 +1836,6 @@ export class TesterService {
             }),
           }),
           "tickets_updated",
-          probe,
         );
         this.store.saveProjectSettings(host.projectId, {
           ...settings,
@@ -1802,7 +1881,7 @@ export class TesterService {
         });
 
       if (action.mode === "handoff-and-retest") {
-        await this.fixAndRetest(run, commandId, send, host, probe);
+        await this.fixAndRetest(run, commandId, send, host);
         return;
       }
 
@@ -2091,7 +2170,6 @@ export class TesterService {
     loopIndex: number,
     selectedPaths: ReadonlyArray<string> | undefined,
     host: TesterHostBridge,
-    probe: AdapterProbeContext,
   ): Promise<void> {
     const lockKey = `${threadId}:${runId}:${loopIndex}`;
     if (this.undoLocks.has(lockKey)) {
@@ -2121,7 +2199,6 @@ export class TesterService {
           loops: r.loops.map((l) => (l.loopIndex === loopIndex ? { ...l, undo: undoState } : l)),
         }),
         "loop_updated",
-        probe,
       );
     } finally {
       this.undoLocks.delete(lockKey);
@@ -2161,7 +2238,6 @@ export class TesterService {
     threadId: string,
     action: Extract<TesterCommand["action"], { _tag: "authProfile" }>,
     host: TesterHostBridge,
-    probe: AdapterProbeContext,
   ): Promise<TesterCommandResult> {
     const settings = this.store.readProjectSettings(host.projectId);
 
@@ -2170,13 +2246,7 @@ export class TesterService {
         ...settings,
         authProfiles: settings.authProfiles.filter((p) => p.id !== action.profileId),
       });
-      const state = await this.publishState(
-        threadId,
-        host.projectId,
-        "auth",
-        "state_changed",
-        probe,
-      );
+      const state = await this.publishState(threadId, host.projectId, "auth", "state_changed");
       return { state };
     }
 
@@ -2184,7 +2254,7 @@ export class TesterService {
       const session = this.manualLogins.get(threadId);
       this.manualLogins.delete(threadId);
       await session?.handle.close().catch(() => {});
-      return { state: await this.readState(threadId, host.projectId, probe) };
+      return { state: await this.readState(threadId, host.projectId) };
     }
 
     if (action.mode === "begin-manual-login") {
@@ -2214,7 +2284,7 @@ export class TesterService {
         browserProfileId: profileKey,
         handle,
       });
-      const state = await this.readState(threadId, host.projectId, probe);
+      const state = await this.readState(threadId, host.projectId);
       return { state, manualLoginTabId: handle.tabId };
     }
 
@@ -2239,17 +2309,11 @@ export class TesterService {
         ...settings,
         authProfiles: nextProfiles,
       });
-      const state = await this.publishState(
-        threadId,
-        host.projectId,
-        "auth",
-        "state_changed",
-        probe,
-      );
+      const state = await this.publishState(threadId, host.projectId, "auth", "state_changed");
       return { state };
     }
 
-    const state = await this.readState(threadId, host.projectId, probe);
+    const state = await this.readState(threadId, host.projectId);
     return { state };
   }
 
@@ -2266,7 +2330,6 @@ export class TesterService {
       readonly preDirtyPaths: string[];
     }>,
     host: TesterHostBridge,
-    probe: AdapterProbeContext,
   ): Promise<void> {
     const { threadId, projectId } = host;
     const fixedLoop = run.activeLoop;
@@ -2291,7 +2354,6 @@ export class TesterService {
         phaseDetail: "The coding agent is fixing the bugs",
       }),
       "session_state",
-      probe,
     );
 
     let sent: Awaited<ReturnType<typeof send>>;
@@ -2312,7 +2374,6 @@ export class TesterService {
           phaseDetail: run.phaseDetail,
         }),
         "session_state",
-        probe,
       );
       throw err;
     }
@@ -2418,7 +2479,6 @@ export class TesterService {
     runId: string,
     update: (run: TesterRun) => TesterRun,
     eventKind: TesterEvent["kind"],
-    probe?: AdapterProbeContext,
   ): void {
     const active = this.activeRuns.get(threadId);
     const journal = this.store.readJournal(threadId, active?.runId ?? null);
@@ -2431,7 +2491,7 @@ export class TesterService {
       eventSeq: nextSeq,
       runs: updatedRuns,
     });
-    void this.publishState(threadId, projectId, runId, eventKind, probe);
+    void this.publishState(threadId, projectId, runId, eventKind);
   }
 
   private async publishState(
@@ -2439,11 +2499,10 @@ export class TesterService {
     projectId: string,
     sessionId: string,
     kind: TesterEvent["kind"],
-    probe?: AdapterProbeContext,
   ): Promise<TesterState> {
     const active = this.activeRuns.get(threadId);
     const journal = this.store.readJournal(threadId, active?.runId ?? null);
-    const state = await this.readState(threadId, projectId, probe);
+    const state = await this.readState(threadId, projectId);
     this.store.publishEvent(threadId, sessionId, kind, journal.eventSeq, state);
     return state;
   }

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
 import type { TesterTargetDescriptor } from "@t3tools/contracts";
+import { commandOnPath } from "../commandOnPath.ts";
 import type {
   AdapterProbeContext,
   SurfaceAvailability,
@@ -45,12 +45,6 @@ export function detectTauriConfig(cwd: string): TauriConfigSummary | null {
   return null;
 }
 
-function commandAvailable(cmd: string): boolean {
-  const probe = process.platform === "win32" ? "where" : "which";
-  const result = spawnSync(probe, [cmd], { stdio: "ignore", windowsHide: true });
-  return result.status === 0;
-}
-
 const TAURI_CAPABILITIES: SurfaceCapabilities = {
   supportsLiveStream: true,
   supportsTakeover: true,
@@ -88,7 +82,7 @@ export const tauriSurfaceAdapter: TargetSurfaceAdapter = {
       };
     }
     if (ctx.platform === "win32") {
-      const hasDriver = commandAvailable("tauri-driver") && commandAvailable("msedgedriver");
+      const hasDriver = commandOnPath("tauri-driver") && commandOnPath("msedgedriver");
       if (!hasDriver && !tauri.devUrl) {
         return {
           available: false,

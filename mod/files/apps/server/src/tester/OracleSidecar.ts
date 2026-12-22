@@ -30,6 +30,21 @@ const REACT_ERROR_PATTERNS = [
   /uncaught .*error boundary/i,
 ];
 
+/** Chrome's line for a request that got no answer at all, with the reason it gives. */
+const NO_ANSWER = /^Failed to load resource: net::(ERR_[A-Z_]+)/;
+/** The page or an extension dropped the request itself, so nothing is broken. */
+const DROPPED_ON_PURPOSE = new Set(["ERR_ABORTED", "ERR_BLOCKED_BY_CLIENT"]);
+const ASK_AGAIN_AFTER_MS = 800;
+
+/** Whether an address answers now. Any status counts: this only settles a lost connection. */
+async function answersNow(url: string): Promise<boolean> {
+  await new Promise((resolve) => setTimeout(resolve, ASK_AGAIN_AFTER_MS));
+  return fetch(url, { method: "HEAD", signal: AbortSignal.timeout(4_000) }).then(
+    () => true,
+    () => false,
+  );
+}
+
 export interface OracleSidecarOptions {
   readonly cwd: string;
   readonly allowedOrigins: ReadonlySet<string>;
@@ -245,6 +260,15 @@ export class OracleSidecar {
         return;
       }
       const loc = message.location();
+      const ownResource = Boolean(loc.url) && this.isAllowedUrl(loc.url);
+      // onResponse reports the app's own failed requests, with more to go on.
+      if (ownResource && text.startsWith("Failed to load resource: the server responded")) return;
+      const noAnswer = NO_ANSWER.exec(text)?.[1];
+      if (noAnswer && DROPPED_ON_PURPOSE.has(noAnswer)) return;
+      if (noAnswer && ownResource) {
+        this.trackRead(this.reportIfUnreachable(loc.url, noAnswer));
+        return;
+      }
       const locFrames = loc.url
         ? parseStackFrames(
             `at ${loc.url}:${(loc.lineNumber ?? 0) + 1}:${(loc.columnNumber ?? 0) + 1}`,
@@ -271,6 +295,8 @@ export class OracleSidecar {
       const status = response.status();
       const method = response.request().method();
       const route = this.safeRoute(rawUrl);
+      // Browsers ask for this on their own, and hardly any local app has one.
+      if (route === "/favicon.ico") return;
 
       if (status >= 400) {
         const readWork = (async () => {
@@ -685,6 +711,24 @@ export class OracleSidecar {
   close(): void {
     this.closed = true;
     this.detach();
+  }
+
+  /** One dropped connection is a hiccup. A request that still gets no answer is a bug. */
+  private async reportIfUnreachable(url: string, reason: string): Promise<void> {
+    const page = this.page?.url() ?? url;
+    if (await answersNow(url)) return;
+    if (this.closed || this.pausedForSensitive) return;
+    const route = this.safeRoute(url);
+    this.pushSignal({
+      kind: "console_error",
+      severity: "high",
+      message: `Couldn't load ${route}: no answer from the server`,
+      detail: `${url} failed with ${reason}, and still didn't answer a moment later.`,
+      routeOrScreen: this.safeRoute(page),
+      causalKey: `unreachable:${normalizeForFingerprint(route)}`,
+      stackFrames: [],
+      request: null,
+    });
   }
 
   private trackRead(work: Promise<void>): void {

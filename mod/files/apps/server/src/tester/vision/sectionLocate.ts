@@ -1,10 +1,5 @@
 import type { LogicalRect, LogicalSize } from "@t3tools/contracts";
 
-export interface CropMapping {
-  readonly searchArea: LogicalRect;
-  readonly scale: number;
-}
-
 /**
  * Merges a primary target area box with optional surrounding reference landmark boxes
  * (Midscene `section-locate.ts` `mergeSearchAreaResults` pattern).
@@ -70,33 +65,4 @@ export function expandSearchArea(
     width: Math.max(4, Math.round(right - left)),
     height: Math.max(4, Math.round(bottom - top)),
   };
-}
-
-/**
- * Projects a fine-locate bounding box inside a zoomed/cropped search area back into
- * full-viewport logical coordinates (`section-locate.ts` back-projection).
- */
-export function projectFineBoxFromSection(
-  fineBoxInCrop: LogicalRect,
-  mapping: CropMapping,
-  viewport: LogicalSize,
-): LogicalRect {
-  const scale = mapping.scale > 0 ? mapping.scale : 1;
-  const left = Math.max(
-    0,
-    Math.min(viewport.width - 2, Math.round(mapping.searchArea.left + fineBoxInCrop.left / scale)),
-  );
-  const top = Math.max(
-    0,
-    Math.min(viewport.height - 2, Math.round(mapping.searchArea.top + fineBoxInCrop.top / scale)),
-  );
-  const width = Math.max(
-    4,
-    Math.min(viewport.width - left, Math.round(fineBoxInCrop.width / scale)),
-  );
-  const height = Math.max(
-    4,
-    Math.min(viewport.height - top, Math.round(fineBoxInCrop.height / scale)),
-  );
-  return { left, top, width, height };
 }

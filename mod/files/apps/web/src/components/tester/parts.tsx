@@ -1,4 +1,5 @@
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
+import { useGT } from "gt-react";
 import { ChevronRightIcon, type LucideIcon } from "lucide-react";
 import { type ReactNode, useId } from "react";
 
@@ -42,12 +43,17 @@ export function ChoiceCard(props: {
     | undefined;
   readonly badge?: string | undefined;
   readonly disabled?: boolean;
+  /** A click or tap, not the arrow keys, which only pass over the cards. */
+  readonly onPress?: (() => void) | undefined;
 }) {
   const Icon = props.icon;
   return (
     <RadioPrimitive.Root
       value={props.value}
       disabled={props.disabled ?? false}
+      onClick={(event) => {
+        if (event.detail > 0) props.onPress?.();
+      }}
       className={cn(
         "flex min-h-11 w-full min-w-0 cursor-pointer items-start gap-2.5 rounded-lg border border-border bg-card px-3 py-2.5 text-left outline-none transition-colors",
         "hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
@@ -85,6 +91,36 @@ export function ChoiceCard(props: {
   );
 }
 
+/** Points at the one thing that needs the person now. It stays out of the way when nothing does. */
+export function NextUp(props: { readonly active: boolean; readonly children: ReactNode }) {
+  const gt = useGT();
+  return (
+    <div
+      data-next={props.active || undefined}
+      className={cn(
+        "relative rounded-xl transition-shadow duration-200 motion-reduce:transition-none",
+        props.active && "tester-next-glow -mx-2 p-2 pt-3.5",
+      )}
+    >
+      {props.active ? (
+        <span className="-top-2.5 absolute left-3 z-10 rounded-full bg-primary px-2 py-0.5 font-medium text-primary-foreground text-xs">
+          {gt("Next")}
+        </span>
+      ) : null}
+      {props.children}
+    </div>
+  );
+}
+
+/** The footer's main button. It glows once nothing else needs the person first. */
+export function NextButton(props: { readonly active: boolean; readonly children: ReactNode }) {
+  return (
+    <span className={cn("ml-auto inline-flex rounded-lg", props.active && "tester-next-glow")}>
+      {props.children}
+    </span>
+  );
+}
+
 /** A short choice where every option fits on one line. */
 export function Segments<T extends string>(props: {
   readonly label: string;
@@ -114,6 +150,8 @@ export function Segments<T extends string>(props: {
 export function Field(props: {
   readonly label: string;
   readonly help?: string | undefined;
+  /** The help says what's wrong with the answer. */
+  readonly invalid?: boolean;
   readonly children: (ids: {
     readonly id: string;
     readonly describedBy: string | undefined;
@@ -128,7 +166,14 @@ export function Field(props: {
       </label>
       {props.children({ id, describedBy: props.help ? helpId : undefined })}
       {props.help ? (
-        <p id={helpId} className="text-muted-foreground text-xs leading-relaxed">
+        <p
+          id={helpId}
+          role={props.invalid === undefined ? undefined : "status"}
+          className={cn(
+            "text-xs leading-relaxed",
+            props.invalid ? "text-destructive-foreground" : "text-muted-foreground",
+          )}
+        >
           {props.help}
         </p>
       ) : null}
@@ -140,11 +185,19 @@ export function Field(props: {
 export function Group(props: {
   readonly title: string;
   readonly help?: string | undefined;
+  /** Puts a small control beside its title when there's room. */
+  readonly inline?: boolean;
   readonly children: ReactNode;
 }) {
   return (
-    <section className="space-y-2">
-      <div>
+    <section
+      className={
+        props.inline
+          ? "flex flex-col items-start gap-2 @md/tester:flex-row @md/tester:items-center @md/tester:justify-between @md/tester:gap-6"
+          : "space-y-2"
+      }
+    >
+      <div className="min-w-0">
         <h4 className="font-medium text-foreground text-sm">{props.title}</h4>
         {props.help ? <p className="mt-0.5 text-muted-foreground text-xs">{props.help}</p> : null}
       </div>

@@ -1,7 +1,8 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { ResolvedRunCapabilities, TesterSetup } from "@t3tools/contracts";
+import { commandOnPath } from "../commandOnPath.ts";
 import { redactText } from "../secretMask.ts";
 import type {
   AdapterProbeContext,
@@ -23,10 +24,8 @@ function findMaestroFlows(cwd: string): string[] {
 }
 
 function agentDeviceInstalled(cwd: string): boolean {
-  const probe = process.platform === "win32" ? "where" : "which";
   return (
-    existsSync(join(cwd, "node_modules", ".bin", "agent-device")) ||
-    spawnSync(probe, ["agent-device"], { stdio: "ignore", windowsHide: true }).status === 0
+    existsSync(join(cwd, "node_modules", ".bin", "agent-device")) || commandOnPath("agent-device")
   );
 }
 

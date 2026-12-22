@@ -163,7 +163,12 @@ export type OmnitrixServerConfigPatch = {
               readonly autoStartHeadlessDaemon?: boolean | undefined;
             }
           | undefined;
-        readonly appTester?: { readonly enabled?:boolean | undefined } | undefined;
+        readonly appTester?:
+          | {
+              readonly enabled?: boolean | undefined;
+              readonly desktopLiveView?: boolean | undefined;
+            }
+          | undefined;
         readonly promptEnhancer?: { readonly enabled?: boolean | undefined } | undefined;
         readonly previewStudio?:
           | {
@@ -292,9 +297,7 @@ function normalizeNotchPrefs(
     showClips: asBool(input["showClips"], base.showClips),
     autoPeekOnLowUsage: asBool(input["autoPeekOnLowUsage"], base.autoPeekOnLowUsage),
     drawerHotkey:
-      typeof input["drawerHotkey"] === "string"
-        ? input["drawerHotkey"].trim()
-        : base.drawerHotkey,
+      typeof input["drawerHotkey"] === "string" ? input["drawerHotkey"].trim() : base.drawerHotkey,
     defaultView:
       defaultView === "overview" ||
       defaultView === "waiting" ||
@@ -518,8 +521,7 @@ export function updateOmnitrixServerConfig(
                 current.modules.inlineMediaAndReasoning.enabled,
             },
             projectsRail: {
-              enabled:
-                patch.modules?.projectsRail?.enabled ?? current.modules.projectsRail.enabled,
+              enabled: patch.modules?.projectsRail?.enabled ?? current.modules.projectsRail.enabled,
               collapsibleIconRail:
                 patch.modules?.projectsRail?.collapsibleIconRail ??
                 current.modules.projectsRail.collapsibleIconRail,

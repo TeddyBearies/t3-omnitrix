@@ -58,13 +58,19 @@ import { useThreadShell } from "~/state/entities";
 import { useEnvironment } from "~/state/environments";
 import { useTesterPreflight, useTesterSession } from "~/state/testerAtoms";
 import {
+  NO_TRIAGE,
+  type TesterScreen,
+  updateTesterScreen,
+  useTesterMemory,
+} from "~/state/testerMemory";
+import {
   ALL_TESTER_ANSWERS,
   resolveTesterPreferences,
   testerProjectKey,
   useTesterPreferencesStore,
 } from "~/testerPreferencesStore";
 import { buildThreadRouteParams } from "~/threadRoutes";
-import { JuryriggIcon } from "./Juryrigg";
+import { JuryriggDial, JuryriggIcon } from "./Juryrigg";
 import { Field } from "./parts";
 import { FixProgress } from "./results/FixProgress";
 import { TesterResults } from "./results/TesterResults";
@@ -178,16 +184,10 @@ function TesterWorkspace({ threadRef, visible }: TesterPanelProps) {
   const { preflight, check } = useTesterPreflight(threadRef, runnable);
 
   // The screen follows the run until the person picks another one.
-  const [picked, setPicked] = useState<{
-    readonly view: TesterView;
-    readonly during: string;
-  } | null>(null);
-  const [pastRunId, setPastRunId] = useState<string | null>(null);
-  const [selection, setSelection] = useState<{
-    readonly runId: string;
-    readonly seq: number;
-  } | null>(null);
-  const [signInTabId, setSignInTabId] = useState<string | null>(null);
+  const threadKey = scopedThreadKey(threadRef);
+  const { picked, pastRunId, selection, signInTabId, openStep, triage, tip } =
+    useTesterMemory(threadKey).screen;
+  const go = (patch: Partial<TesterScreen>) => updateTesterScreen(threadKey, patch);
   const [naming, setNaming] = useState(false);
   /** Set by a shortcut: start as soon as the setup is known to work. */
   const [autoStart, setAutoStart] = useState(false);
@@ -216,12 +216,14 @@ function TesterWorkspace({ threadRef, visible }: TesterPanelProps) {
         ? "watch"
         : natural;
   const show = (next: TesterView) => {
-    if (next !== "watch") setSelection(null);
-    setPicked({ view: next, during: moment });
+    go({
+      picked: { view: next, during: moment },
+      ...(next === "watch" ? {} : { selection: null }),
+    });
   };
 
   const selectStep = (seq: number | null) =>
-    setSelection(run && seq !== null ? { runId: run.id, seq } : null);
+    go({ selection: run && seq !== null ? { runId: run.id, seq } : null });
   const runId = run?.id ?? null;
   const loadEvidence = useStableCallback((seq: number) => {
     if (runId) void loadStepEvidence(runId, seq);
@@ -249,14 +251,13 @@ function TesterWorkspace({ threadRef, visible }: TesterPanelProps) {
   const startRun = async (next: TesterSetup) => {
     const result = await dispatchCommand({ _tag: "start", id: randomUUID(), setup: next });
     if (!result) return;
-    setPastRunId(null);
-    setSelection(null);
-    setPicked(null);
+    go({ pastRunId: null, selection: null, picked: null });
   };
   const editSetup = (next?: TesterSetup) => {
     if (next) {
       store.replaceSetup(projectKey, next, { chosen: ALL_TESTER_ANSWERS, setupDone: true });
       setSetupVersion((version) => version + 1);
+      go({ openStep: null });
     }
     show("setup");
   };
@@ -278,20 +279,19 @@ function TesterWorkspace({ threadRef, visible }: TesterPanelProps) {
 
   const running = activeRun !== null && isRunActive(activeRun);
   const runShortcut = useStableCallback((shortcut: TesterShortcut) => {
-    setPastRunId(null);
-    setSelection(null);
+    go({ pastRunId: null, selection: null });
     if (shortcut === "test-changes" && !running) {
       store.answer(projectKey, { runMode: "diff-sweep" }, ["goal"]);
       setSetupVersion((version) => version + 1);
       // Someone who never finished the setup gets the questions, not a surprise test.
       setAutoStart(preferences.setupDone);
-      setPicked({
-        view: "setup",
-        during: `${activeRun?.id ?? ""}:${resolveTesterView(activeRun)}`,
+      go({
+        picked: { view: "setup", during: `${activeRun?.id ?? ""}:${resolveTesterView(activeRun)}` },
+        ...(preferences.setupDone ? { openStep: null } : {}),
       });
       return;
     }
-    setPicked(null);
+    go({ picked: null });
     if (!running) return;
     if (shortcut === "take-control") setWantsControl(true);
     if (shortcut === "stop") {
@@ -343,7 +343,7 @@ function TesterWorkspace({ threadRef, visible }: TesterPanelProps) {
   const busy = session.busy || !connected;
 
   const body = () => {
-    if (!state || !session.suggestions) {
+    if (!state) {
       return session.error ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
           <p className="max-w-sm text-foreground text-sm">{session.error}</p>
@@ -359,8 +359,8 @@ function TesterWorkspace({ threadRef, visible }: TesterPanelProps) {
         </div>
       ) : (
         <div className="flex flex-1 items-center justify-center" role="status">
-          <Spinner size="lg" tone="muted" />
-          <span className="sr-only">{gt("Looking for your app")}</span>
+          <JuryriggDial state="running" className="size-16" />
+          <span className="sr-only">{gt("Opening Juryrigg")}</span>
         </div>
       );
     }
@@ -374,7 +374,7 @@ function TesterWorkspace({ threadRef, visible }: TesterPanelProps) {
           notice={notice}
           suggestedName={parseAddress(setup.url)?.host ?? ""}
           onCancel={() => {
-            setSignInTabId(null);
+            go({ signInTabId: null });
             void dispatchCommand({ _tag: "authProfile", mode: "cancel-manual-login" });
           }}
           onSave={async (name) => {
@@ -384,7 +384,7 @@ function TesterWorkspace({ threadRef, visible }: TesterPanelProps) {
               name,
             });
             if (!result) return;
-            setSignInTabId(null);
+            go({ signInTabId: null });
             const saved = result.state.authProfiles.find((profile) => profile.name === name);
             if (saved) store.answer(projectKey, { authProfileId: saved.id });
           }}
@@ -421,6 +421,9 @@ function TesterWorkspace({ threadRef, visible }: TesterPanelProps) {
           onCheck={check}
           onCommand={dispatchCommand}
           onAnswer={(patch, chosen) => store.answer(projectKey, patch, chosen)}
+          open={openStep}
+          onOpen={(step) => go({ openStep: step })}
+          onSettled={(settled) => store.update(projectKey, { settled })}
           onDone={() => store.replaceSetup(projectKey, setup, { setupDone: true })}
           onStart={async () => {
             store.replaceSetup(projectKey, setup, { setupDone: true });
@@ -430,9 +433,8 @@ function TesterWorkspace({ threadRef, visible }: TesterPanelProps) {
           autoStart={autoStart}
           onAutoStartUsed={() => setAutoStart(false)}
           onAskAgentToStartApp={composer ? askAgentToStartApp : null}
-          onLookAgain={() => {
-            void session.refresh();
-            void check();
+          onLookAgain={async () => {
+            await Promise.all([session.refresh(), check()]);
           }}
           onOpenDevices={() => useRightPanelStore.getState().open(threadRef, "device")}
           onSignIn={async () => {
@@ -441,7 +443,7 @@ function TesterWorkspace({ threadRef, visible }: TesterPanelProps) {
               mode: "begin-manual-login",
               url: runnable.url,
             });
-            if (result?.manualLoginTabId) setSignInTabId(result.manualLoginTabId);
+            if (result?.manualLoginTabId) go({ signInTabId: result.manualLoginTabId });
           }}
           onChangeDefaultModel={(on) =>
             store.setDefaultModel(environmentId, on ? (setup.testerModel ?? null) : null)
@@ -453,6 +455,8 @@ function TesterWorkspace({ threadRef, visible }: TesterPanelProps) {
       return (
         <TesterWatch
           key={run.id}
+          tip={tip?.runId === run.id ? tip.text : ""}
+          onTip={(text) => go({ tip: { runId: run.id, text } })}
           threadRef={threadRef}
           run={run}
           visible={visible}
@@ -493,9 +497,13 @@ function TesterWorkspace({ threadRef, visible }: TesterPanelProps) {
         />
       );
     }
+    const round = `${run.id}:${run.activeLoop}`;
+    const current = triage?.round === round ? triage : NO_TRIAGE;
     return (
       <TesterResults
-        key={`${run.id}:${run.activeLoop}`}
+        key={round}
+        triage={current}
+        onTriage={(patch) => go({ triage: { ...current, ...patch, round } })}
         run={run}
         readOnly={isPast}
         narrow={narrow}
@@ -507,8 +515,10 @@ function TesterWorkspace({ threadRef, visible }: TesterPanelProps) {
         onLoadEvidence={loadEvidence}
         onCommand={dispatchCommand}
         onSeeStep={(seq) => {
-          setSelection({ runId: run.id, seq });
-          setPicked({ view: "watch", during: moment });
+          go({
+            selection: { runId: run.id, seq },
+            picked: { view: "watch", during: moment },
+          });
         }}
         onRun={startRun}
         onEditSetup={() => (isPast ? editSetup(run.setup) : show("setup"))}
@@ -555,8 +565,7 @@ function TesterWorkspace({ threadRef, visible }: TesterPanelProps) {
             variant="ghost"
             className="ml-auto min-w-0"
             onClick={() => {
-              setPastRunId(null);
-              setPicked(null);
+              go({ pastRunId: null, picked: null });
             }}
           >
             {gt("Back to the latest")}
@@ -642,9 +651,7 @@ function TesterWorkspace({ threadRef, visible }: TesterPanelProps) {
                     <MenuItem
                       key={past.id}
                       onClick={() => {
-                        setPastRunId(past.id);
-                        setPicked(null);
-                        setSelection(null);
+                        go({ pastRunId: past.id, picked: null, selection: null });
                       }}
                     >
                       <span className="min-w-0">
@@ -663,6 +670,7 @@ function TesterWorkspace({ threadRef, visible }: TesterPanelProps) {
             <MenuItem
               onClick={() => {
                 store.reset(projectKey);
+                go({ openStep: undefined });
                 setSetupVersion((version) => version + 1);
                 show("setup");
               }}

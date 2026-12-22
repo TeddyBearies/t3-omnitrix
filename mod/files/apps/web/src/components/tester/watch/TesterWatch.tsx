@@ -58,15 +58,17 @@ export interface TesterWatchProps {
   readonly onResize: (ratio: number) => void;
   readonly onOpenFile: (path: string) => void;
   readonly onSeeResults: () => void;
+  /** What they've typed for the tester while they have control. */
+  readonly tip: string;
+  readonly onTip: (tip: string) => void;
 }
 
 export function TesterWatch(props: TesterWatchProps) {
   const gt = useGT();
   const resolve = useMessages();
-  const { run, narrow, busy, onCommand } = props;
+  const { run, narrow, busy, onCommand, tip, onTip } = props;
   const browserRef = useRef<ServerBrowserHandle | null>(null);
   const splitRef = useRef<HTMLDivElement | null>(null);
-  const [tip, setTip] = useState("");
   const active = isRunActive(run);
   const paused = run.phase === "paused_human";
   const inControl = paused && run.takeover?.owner === "human";
@@ -82,7 +84,7 @@ export function TesterWatch(props: TesterWatchProps) {
   };
   const carryOn = (modelSelection?: ModelSelection) => {
     const hint = tip.trim();
-    setTip("");
+    onTip("");
     if (inControl && !modelSelection) {
       browserRef.current?.releaseControl();
       void onCommand({ _tag: "takeover", runId: run.id, mode: "handback", hint });
@@ -207,7 +209,7 @@ export function TesterWatch(props: TesterWatchProps) {
                     placeholder={gt("Add a tip (optional)")}
                     value={tip}
                     maxLength={500}
-                    onChange={(event) => setTip(event.target.value)}
+                    onChange={(event) => onTip(event.target.value)}
                     onKeyDown={(event) => {
                       if (event.key === "Enter") carryOn();
                     }}

@@ -1,73 +1,22 @@
 import type { LogicalPoint, LogicalRect, LogicalSize } from "@t3tools/contracts";
 
-export interface PreparedImageGeometry {
-  readonly contentSize: LogicalSize;
-  readonly preparedSize: LogicalSize;
-  readonly blockSize: number;
-  readonly scaleX: number;
-  readonly scaleY: number;
-}
-
 /**
- * Computes model-aligned padded image dimensions (Midscene `image-preprocess` pattern)
- * so returned bounding boxes clip cleanly back to `contentSize` and map accurately
- * into logical CSS/device pixels.
- */
-export function prepareImageGeometry(
-  logicalSize: LogicalSize,
-  shotSize: LogicalSize,
-  blockSize = 28,
-): PreparedImageGeometry {
-  const safeBlock = Math.max(1, Math.round(blockSize));
-  const contentW = Math.max(1, Math.round(shotSize.width));
-  const contentH = Math.max(1, Math.round(shotSize.height));
-  const preparedW = Math.ceil(contentW / safeBlock) * safeBlock;
-  const preparedH = Math.ceil(contentH / safeBlock) * safeBlock;
-
-  return {
-    contentSize: { width: contentW, height: contentH },
-    preparedSize: { width: preparedW, height: preparedH },
-    blockSize: safeBlock,
-    scaleX: logicalSize.width / contentW,
-    scaleY: logicalSize.height / contentH,
-  };
-}
-
-/**
- * Projects a normalized `[0..1000]` or prepared-pixel bounding box `[x1, y1, x2, y2]`
- * back into clipped logical coordinates (`LogicalRect`).
+ * Turns a model's `[x1, y1, x2, y2]`, given in thousandths of the picture, into the app's own
+ * pixels. The model sees the picture exactly as taken, so no padding or scale comes into it.
  */
 export function projectBboxToLogical(
   bbox: readonly [number, number, number, number],
-  geometry: PreparedImageGeometry,
-  coordSpace: "normalized-1000" | "prepared-px" = "normalized-1000",
+  size: LogicalSize,
 ): LogicalRect {
-  const [rawX1, rawY1, rawX2, rawY2] = bbox;
-  const x1Prep =
-    coordSpace === "normalized-1000" ? (rawX1 / 1000) * geometry.preparedSize.width : rawX1;
-  const y1Prep =
-    coordSpace === "normalized-1000" ? (rawY1 / 1000) * geometry.preparedSize.height : rawY1;
-  const x2Prep =
-    coordSpace === "normalized-1000" ? (rawX2 / 1000) * geometry.preparedSize.width : rawX2;
-  const y2Prep =
-    coordSpace === "normalized-1000" ? (rawY2 / 1000) * geometry.preparedSize.height : rawY2;
-
-  const clampedX1 = Math.max(0, Math.min(geometry.contentSize.width, Math.min(x1Prep, x2Prep)));
-  const clampedY1 = Math.max(0, Math.min(geometry.contentSize.height, Math.min(y1Prep, y2Prep)));
-  const clampedX2 = Math.max(
-    clampedX1 + 1,
-    Math.min(geometry.contentSize.width, Math.max(x1Prep, x2Prep)),
-  );
-  const clampedY2 = Math.max(
-    clampedY1 + 1,
-    Math.min(geometry.contentSize.height, Math.max(y1Prep, y2Prep)),
-  );
-
+  const along = (value: number, length: number) =>
+    Math.max(0, Math.min(length, (value / 1000) * length));
+  const [x1, x2] = [along(bbox[0], size.width), along(bbox[2], size.width)].sort((a, b) => a - b);
+  const [y1, y2] = [along(bbox[1], size.height), along(bbox[3], size.height)].sort((a, b) => a - b);
   return {
-    left: Math.round(clampedX1 * geometry.scaleX),
-    top: Math.round(clampedY1 * geometry.scaleY),
-    width: Math.max(2, Math.round((clampedX2 - clampedX1) * geometry.scaleX)),
-    height: Math.max(2, Math.round((clampedY2 - clampedY1) * geometry.scaleY)),
+    left: Math.round(x1!),
+    top: Math.round(y1!),
+    width: Math.max(2, Math.round(x2! - x1!)),
+    height: Math.max(2, Math.round(y2! - y1!)),
   };
 }
 

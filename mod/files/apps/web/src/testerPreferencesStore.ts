@@ -14,6 +14,8 @@ export type TesterSetupPatch = { [K in keyof TesterSetup]?: TesterSetup[K] | und
 export interface TesterProjectPreferences {
   readonly setup: TesterSetup;
   readonly chosen: ReadonlyArray<TesterAnswer>;
+  /** The setup questions the person has been through so far, in any order. */
+  readonly settled: ReadonlyArray<string>;
   /** Whether every question was answered once, so a visit can open on the summary. */
   readonly setupDone: boolean;
   readonly showOverlays: boolean;
@@ -56,6 +58,7 @@ export const ALL_TESTER_ANSWERS: ReadonlyArray<TesterAnswer> = [
 const DEFAULT_PREFERENCES: TesterProjectPreferences = {
   setup: createDefaultTesterSetup(""),
   chosen: [],
+  settled: [],
   setupDone: false,
   showOverlays: true,
   diagnosticsOpen: false,
@@ -166,6 +169,7 @@ export const useTesterPreferencesStore = create<TesterPreferencesState>()(
             ...current,
             setup: DEFAULT_PREFERENCES.setup,
             chosen: [],
+            settled: [],
             setupDone: false,
           }));
         },

@@ -10,12 +10,8 @@ import type {
   VlmMessageRequest,
   VlmMessageResponse,
 } from "../types.ts";
-import { prepareImageGeometry, projectBboxToLogical, rectCenter } from "./imagePreprocess.ts";
-import {
-  expandSearchArea,
-  mergeSearchAreaResults,
-  projectFineBoxFromSection,
-} from "./sectionLocate.ts";
+import { projectBboxToLogical, rectCenter } from "./imagePreprocess.ts";
+import { expandSearchArea, mergeSearchAreaResults } from "./sectionLocate.ts";
 import type { TaskCache } from "./taskCache.ts";
 
 export interface LocateRequest {
@@ -41,6 +37,23 @@ export interface LocateResult {
   readonly searchAreaRect: LogicalRect | null;
   readonly semanticLocator: SemanticLocatorSnapshot | null;
   readonly estimatedCostUsd: number;
+}
+
+function isWithin(point: LogicalPoint, area: LogicalRect): boolean {
+  return (
+    point.x >= area.left &&
+    point.x <= area.left + area.width &&
+    point.y >= area.top &&
+    point.y <= area.top + area.height
+  );
+}
+
+/** The model answered twice, and neither answer could be used. */
+export class ModelReplyError extends Error {
+  override readonly name = "ModelReplyError";
+  constructor(reply: string) {
+    super(`The AI's answer couldn't be read: ${reply.slice(0, 160)}`);
+  }
 }
 
 /**
@@ -85,9 +98,7 @@ export async function parseJsonWithSemanticRetry<T>(
     };
   }
 
-  throw new Error(
-    `Model did not return valid structured JSON after retry: ${lastRaw.slice(0, 160)}`,
-  );
+  throw new ModelReplyError(lastRaw);
 }
 
 /**
@@ -176,23 +187,23 @@ export async function resolveElementWaterfall(
   }
 
   // Tier 4: AI Locate (+ Two-Stage Section Crop/Zoom when deepLocate is enabled)
-  const geometry = prepareImageGeometry(observation.logicalSize, observation.shotSize);
+  const size = observation.logicalSize;
   const controlSummary = (domControls ?? []).slice(0, 45).map((c) => ({
     index: c.index,
     role: c.role,
     label: c.label,
     ...(c.testId ? { testId: c.testId } : {}),
     bbox: [
-      Math.round((c.rect.left / observation.logicalSize.width) * 1000),
-      Math.round((c.rect.top / observation.logicalSize.height) * 1000),
-      Math.round(((c.rect.left + c.rect.width) / observation.logicalSize.width) * 1000),
-      Math.round(((c.rect.top + c.rect.height) / observation.logicalSize.height) * 1000),
+      Math.round((c.rect.left / size.width) * 1000),
+      Math.round((c.rect.top / size.height) * 1000),
+      Math.round(((c.rect.left + c.rect.width) / size.width) * 1000),
+      Math.round(((c.rect.top + c.rect.height) / size.height) * 1000),
     ],
   }));
 
   const locateSchemaPrompt = [
     `Locate the UI element described as: "${prompt}".`,
-    `Viewport logical size: ${observation.logicalSize.width}x${observation.logicalSize.height}.`,
+    `Viewport logical size: ${size.width}x${size.height}.`,
     `Return ONLY JSON: {"controlIndex": number | null, "bbox": [x1, y1, x2, y2], "references": [[x1,y1,x2,y2]]} using 0..1000 normalized coordinates.`,
     `Visible controls: ${JSON.stringify(controlSummary)}`,
   ].join("\n");
@@ -253,21 +264,25 @@ export async function resolveElementWaterfall(
     const matched = domControls!.find((c) => c.index === pass1.controlIndex)!;
     targetRect = matched.rect;
   } else {
-    const initialRect = projectBboxToLogical(pass1.bbox!, geometry, "normalized-1000");
+    const initialRect = projectBboxToLogical(pass1.bbox!, size);
     if (deepLocate) {
-      const refRects = pass1.references.map((r) =>
-        projectBboxToLogical(r, geometry, "normalized-1000"),
-      );
+      const refRects = pass1.references.map((r) => projectBboxToLogical(r, size));
       const merged = mergeSearchAreaResults(initialRect, refRects);
-      searchAreaRect = expandSearchArea(merged, observation.logicalSize);
-      // Pass 2 fine locate projected within the expanded search section
+      searchAreaRect = expandSearchArea(merged, size);
+      // The second look gets the same whole picture, so it answers in the same coordinates.
+      const toThousandths = [
+        Math.round((searchAreaRect.left / size.width) * 1000),
+        Math.round((searchAreaRect.top / size.height) * 1000),
+        Math.round(((searchAreaRect.left + searchAreaRect.width) / size.width) * 1000),
+        Math.round(((searchAreaRect.top + searchAreaRect.height) / size.height) * 1000),
+      ];
       const finePrompt = [
-        `Refine exact bounds for "${prompt}" inside search region (${searchAreaRect.left},${searchAreaRect.top},${searchAreaRect.width}x${searchAreaRect.height}).`,
-        `Return ONLY JSON: {"bbox":[x1,y1,x2,y2]} in 0..1000 coordinates relative to the search region.`,
+        `Give the exact bounds of "${prompt}". It should be inside [${toThousandths.join(", ")}].`,
+        `Return ONLY JSON: {"bbox":[x1,y1,x2,y2]} in 0..1000 coordinates of the whole picture.`,
       ].join("\n");
       const fine = await parseJsonWithSemanticRetry(
         {
-          systemPrompt: "Refine the target element bounding box inside the search section.",
+          systemPrompt: "Refine the target element's bounding box. Look closely at the given area.",
           userPrompt: finePrompt,
           imageBase64: observation.screenshotBase64,
           imageMime: observation.mime,
@@ -284,23 +299,11 @@ export async function resolveElementWaterfall(
         },
       ).catch(() => null);
 
-      if (fine) {
-        totalCost += fine.costUsd;
-        const [x1 = 0, y1 = 0, x2 = 0, y2 = 0] = fine.data;
-        const fineInCrop: LogicalRect = {
-          left: Math.round((x1 / 1000) * searchAreaRect.width),
-          top: Math.round((y1 / 1000) * searchAreaRect.height),
-          width: Math.max(4, Math.round(((x2 - x1) / 1000) * searchAreaRect.width)),
-          height: Math.max(4, Math.round(((y2 - y1) / 1000) * searchAreaRect.height)),
-        };
-        targetRect = projectFineBoxFromSection(
-          fineInCrop,
-          { searchArea: searchAreaRect, scale: 1 },
-          observation.logicalSize,
-        );
-      } else {
-        targetRect = initialRect;
-      }
+      const fineRect = fine ? projectBboxToLogical(fine.data, size) : null;
+      if (fine) totalCost += fine.costUsd;
+      // An answer outside the area it was asked about is a misread, so the first one stands.
+      targetRect =
+        fineRect && isWithin(rectCenter(fineRect), searchAreaRect) ? fineRect : initialRect;
     } else {
       targetRect = initialRect;
     }

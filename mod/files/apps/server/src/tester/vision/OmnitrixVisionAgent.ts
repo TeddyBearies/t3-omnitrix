@@ -1,16 +1,24 @@
 import { join } from "node:path";
 import type { Page } from "playwright-core";
-import type { BugTicket, LogicalRect, OracleSignal, VerificationRecipe } from "@t3tools/contracts";
+import type {
+  BugTicket,
+  LogicalPoint,
+  LogicalRect,
+  OracleSignal,
+  VerificationRecipe,
+} from "@t3tools/contracts";
+import { sleepAbortable } from "../LoopController.ts";
 import { OracleSidecar } from "../OracleSidecar.ts";
 import { extractAllowedOrigin, redactText } from "../secretMask.ts";
+import { StaleScreenError } from "../surfaces/WebSurface.ts";
 import type {
   AtomicObservation,
   ProviderRunOutcome,
   TargetSurface,
   TesterRunContext,
 } from "../types.ts";
-import { computeFrameSampleSignature, computeVisualDelta } from "./imagePreprocess.ts";
-import { resolveElementWaterfall } from "./locateProtocol.ts";
+import { computeFrameSampleSignature, computeVisualDelta, rectCenter } from "./imagePreprocess.ts";
+import { ModelReplyError, resolveElementWaterfall } from "./locateProtocol.ts";
 import {
   LOOK_ONLY_BLOCKED,
   planNextAction,
@@ -36,6 +44,42 @@ const INTERACTIVE_CONTROL_SELECTOR =
 
 const STUCK_DELTA_THRESHOLD = 0.02;
 const STUCK_CONSECUTIVE_LIMIT = 3;
+/** How many times in a row it may miss before a check gives up. */
+const MAX_MISSES = 3;
+/** Long enough to see where the pointer is going before it clicks. */
+const POINTER_TRAVEL_MS = 350;
+const RETRY_NAVIGATION_MS = 1_000;
+
+/** Lost connections that a dev server causes while it restarts. */
+const CONNECTION_HICCUP =
+  /net::ERR_(CONNECTION_RESET|SOCKET_NOT_CONNECTED|NETWORK_CHANGED|EMPTY_RESPONSE)/;
+
+/** Nothing on the page can be tried again once its browser is gone. */
+function isBrowserGone(error: unknown): boolean {
+  return error instanceof Error && /has been closed|Target closed|crashed/i.test(error.message);
+}
+
+function sameControl(a: VisibleControlInfo, b: VisibleControlInfo): boolean {
+  return a.role === b.role && a.label === b.label && a.testId === b.testId;
+}
+
+/** The one control that is still the same after the page changed, or null when that's a guess. */
+function findAgain(
+  before: ReadonlyArray<VisibleControlInfo>,
+  now: ReadonlyArray<VisibleControlInfo>,
+  aim: LogicalPoint,
+): VisibleControlInfo | null {
+  const target = before.find(
+    ({ rect }) =>
+      aim.x >= rect.left &&
+      aim.x <= rect.left + rect.width &&
+      aim.y >= rect.top &&
+      aim.y <= rect.top + rect.height,
+  );
+  if (!target) return null;
+  const matches = now.filter((control) => sameControl(control, target));
+  return matches.length === 1 ? matches[0]! : null;
+}
 
 async function readVisibleControls(
   page: Page,
@@ -437,7 +481,12 @@ export class OmnitrixVisionAgent {
         await surface.setViewport(isDesktop ? 1280 : 390, isDesktop ? 800 : 844);
       }
       if (surface.navigate && targetUrl) {
-        await surface.navigate(targetUrl);
+        const open = () => surface.navigate!(targetUrl);
+        await open().catch(async (error: unknown) => {
+          if (!CONNECTION_HICCUP.test(String(error))) throw error;
+          await sleepAbortable(RETRY_NAVIGATION_MS, ctx.signal);
+          await open();
+        });
       }
     });
 
@@ -446,7 +495,15 @@ export class OmnitrixVisionAgent {
     let prevSig: Uint8Array | null = null;
     let stuckCount = 0;
     let flowFailed = false;
+    let misses = 0;
     const maxSteps = Math.max(1, ctx.setup.stepLimit);
+    /** Notes a miss for the model and looks again, until it has missed too often in a row. */
+    const lookAgain = (error: unknown, note: string) => {
+      ctx.signal.throwIfAborted();
+      misses += 1;
+      if (misses > MAX_MISSES || isBrowserGone(error)) throw error;
+      history.push(note);
+    };
 
     for (let stepIdx = 0; stepIdx < maxSteps; stepIdx++) {
       ctx.signal.throwIfAborted();
@@ -456,6 +513,7 @@ export class OmnitrixVisionAgent {
 
       const signalStartIdx = oracle.getSignals().length;
       const obsStart = Date.now();
+      ctx.setActivity("looking", "Looking at the page");
       const beforeObs: AtomicObservation = await runWithTakeoverGuard(() =>
         surface.observe({ includeFrame: true }),
       );
@@ -594,6 +652,7 @@ export class OmnitrixVisionAgent {
       }
 
       const userHint = ctx.consumeTakeoverHint();
+      ctx.setActivity("thinking", "Deciding what to do next", { size: beforeObs.logicalSize });
       const planned = await planNextAction({
         flow,
         setup: ctx.setup,
@@ -607,7 +666,12 @@ export class OmnitrixVisionAgent {
         imageBase64: beforeObs.screenshotBase64,
         imageMime: beforeObs.mime,
         askModel: (req) => ctx.askModel(req),
+      }).catch((error: unknown) => {
+        if (!(error instanceof ModelReplyError)) throw error;
+        lookAgain(error, "Your last reply couldn't be read. Reply with one JSON object only.");
+        return null;
       });
+      if (!planned) continue;
 
       const action = planned.action;
       let actionCost = planned.costUsd;
@@ -714,6 +778,7 @@ export class OmnitrixVisionAgent {
 
       if (action.type === "verify") {
         const expected = expectedText || action.expectedText || "";
+        ctx.setActivity("checking", shortTitle(`Checking: ${action.assertion}`, 80));
         let verified = true;
         if (expected && page) {
           verified = await page
@@ -806,6 +871,10 @@ export class OmnitrixVisionAgent {
 
       // Execute interactive actions (`click`, `type`, `press`, `scroll`) with 4-tier Locate waterfall
       if (action.type === "click" || action.type === "type") {
+        const doing =
+          action.type === "click"
+            ? `Clicking ${action.targetPrompt}`
+            : `Typing into ${action.targetPrompt}`;
         const located = await resolveElementWaterfall(
           {
             prompt: action.targetPrompt,
@@ -821,7 +890,12 @@ export class OmnitrixVisionAgent {
             cache: this.cache,
             askModel: (req) => ctx.askModel({ ...req, role: "locate" }),
           },
-        );
+        ).catch((error: unknown) => {
+          if (!(error instanceof ModelReplyError)) throw error;
+          lookAgain(error, `Couldn't find "${action.targetPrompt}" on screen. Try something else.`);
+          return null;
+        });
+        if (!located) continue;
         actionCost += located.estimatedCostUsd;
 
         ctx.setPhaseDetail(
@@ -830,22 +904,53 @@ export class OmnitrixVisionAgent {
             : `Type into ${action.targetPrompt}`,
         );
 
-        await runWithTakeoverGuard(async () => {
-          if (located.semanticLocator?.playwrightLocator && surface.clickSemantic) {
-            await surface
-              .clickSemantic(located.semanticLocator.playwrightLocator, {
-                expectedGeneration: beforeObs.generation,
-              })
-              .catch(() =>
-                surface.click(located.point, { expectedGeneration: beforeObs.generation }),
-              );
-          } else {
-            await surface.click(located.point, { expectedGeneration: beforeObs.generation });
-          }
-          if (action.type === "type") {
-            await surface.type(action.text, { clear: action.clear });
-          }
-        });
+        const pointAt = async (point: LogicalPoint) => {
+          ctx.setActivity(action.type === "click" ? "clicking" : "typing", doing, {
+            point,
+            size: beforeObs.logicalSize,
+          });
+          await sleepAbortable(POINTER_TRAVEL_MS, ctx.signal);
+        };
+        const act = (point: LogicalPoint, locator: string | undefined, generation: number) =>
+          runWithTakeoverGuard(async () => {
+            const aimed = { expectedGeneration: generation };
+            if (locator && surface.clickSemantic) {
+              await surface.clickSemantic(locator, aimed).catch(() => surface.click(point, aimed));
+            } else {
+              await surface.click(point, aimed);
+            }
+            if (action.type === "type") await surface.type(action.text, { clear: action.clear });
+          });
+
+        try {
+          await pointAt(located.point);
+          await act(
+            located.point,
+            located.semanticLocator?.playwrightLocator,
+            beforeObs.generation,
+          ).catch(async (error: unknown) => {
+            if (!(error instanceof StaleScreenError) || !page) throw error;
+            // Thinking takes long enough for a page to reload. The same control may just have moved.
+            const generation = surface.getGeneration();
+            const now = await readVisibleControls(page, allowedOrigins);
+            const again = findAgain(domState.controls, now.controls, located.point);
+            if (!again) throw error;
+            const point = rectCenter(again.rect);
+            await pointAt(point);
+            await act(point, undefined, generation);
+          });
+          misses = 0;
+        } catch (error) {
+          lookAgain(
+            error,
+            error instanceof StaleScreenError
+              ? `The page changed before "${action.targetPrompt}" could be used. This is how it looks now.`
+              : `Couldn't use "${action.targetPrompt}". It may be covered or gone. Try another way.`,
+          );
+          // The page moved, not the test, so this doesn't use up one of its steps.
+          if (error instanceof StaleScreenError) stepIdx -= 1;
+          continue;
+        }
 
         // Allow brief settle for network/render signals
         if (page) {
@@ -917,17 +1022,25 @@ export class OmnitrixVisionAgent {
       }
 
       if (action.type === "press" || action.type === "scroll") {
+        const middle = {
+          x: Math.round(beforeObs.logicalSize.width / 2),
+          y: Math.round(beforeObs.logicalSize.height / 2),
+        };
+        if (action.type === "press") ctx.setActivity("pressing", `Pressing ${action.key}`);
+        else {
+          ctx.setActivity("scrolling", `Scrolling ${action.direction}`, {
+            point: middle,
+            size: beforeObs.logicalSize,
+          });
+        }
         await runWithTakeoverGuard(async () => {
           if (action.type === "press") {
             await surface.keyPress(action.key);
           } else {
-            await surface.scroll(
-              {
-                x: Math.round(beforeObs.logicalSize.width / 2),
-                y: Math.round(beforeObs.logicalSize.height / 2),
-              },
-              { dx: 0, dy: action.direction === "up" ? -action.amountPx : action.amountPx },
-            );
+            await surface.scroll(middle, {
+              dx: 0,
+              dy: action.direction === "up" ? -action.amountPx : action.amountPx,
+            });
           }
         });
         const afterObs = await runWithTakeoverGuard(() => surface.observe({ includeFrame: true }));
@@ -956,6 +1069,7 @@ export class OmnitrixVisionAgent {
           oracleSignalIds: newSignals.map((s) => s.id),
         });
         onStepSeq(step.seq);
+        misses = 0;
         history.push(label);
       }
     }

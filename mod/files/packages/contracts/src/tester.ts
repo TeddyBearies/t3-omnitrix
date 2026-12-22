@@ -223,6 +223,8 @@ export const TesterTargetDescriptor = Schema.Struct({
   ]),
   available: Schema.Boolean,
   detail: Schema.String,
+  /** A coding agent's own server. It can be tested when asked for, but is never the guess. */
+  isCodingAgent: Schema.optional(Schema.Boolean),
   setupHint: Schema.optional(Schema.String),
   deviceHostId: Schema.optional(Schema.String),
   deviceId: Schema.optional(Schema.String),
@@ -554,6 +556,25 @@ export const TesterTakeoverPrompt = Schema.Struct({
 });
 export type TesterTakeoverPrompt = typeof TesterTakeoverPrompt.Type;
 
+/** What the tester is doing at this moment, for the pointer people follow on the live view. */
+export const TesterActivity = Schema.Struct({
+  kind: Schema.Literals([
+    "looking",
+    "thinking",
+    "clicking",
+    "typing",
+    "pressing",
+    "scrolling",
+    "checking",
+  ]),
+  label: Schema.String,
+  /** Where the pointer is on the app's own screen, whose size is `size`. */
+  point: Schema.NullOr(LogicalPoint),
+  size: Schema.NullOr(LogicalSize),
+  at: Schema.Number,
+});
+export type TesterActivity = typeof TesterActivity.Type;
+
 export const TesterRun = Schema.Struct({
   id: ShortId,
   eventSeq: Schema.Int,
@@ -584,6 +605,7 @@ export const TesterRun = Schema.Struct({
   modelCallsWithImage: Schema.optional(Schema.Int),
   /** Time spent testing, without pauses, fixing or rebuilding. */
   testingMs: Schema.optional(Schema.Number),
+  activity: Schema.optional(Schema.NullOr(TesterActivity)),
   /** The checks this run set out to do, in order, with where each one got to. */
   checks: Schema.optional(
     Schema.Array(
@@ -615,6 +637,8 @@ export const TesterState = Schema.Struct({
   targets: Schema.Array(TesterTargetDescriptor),
   adapters: Schema.Array(TesterAdapterDescriptor),
   modelChecks: Schema.optional(Schema.Array(TesterModelCheck)),
+  /** Set while the first look for running apps is under way, so none listed isn't none there. */
+  looking: Schema.optional(Schema.Boolean),
 });
 export type TesterState = typeof TesterState.Type;
 
@@ -644,6 +668,8 @@ export type TesterEvent = typeof TesterEvent.Type;
 
 export const TesterRead = Schema.Struct({
   threadId: ThreadId,
+  /** Waits for a new look at what is running instead of answering with what is known. */
+  fresh: Schema.optional(Schema.Boolean),
 });
 export type TesterRead = typeof TesterRead.Type;
 

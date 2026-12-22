@@ -16,7 +16,7 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { selectsPlanAgent } from "~/modelSelection";
 import type { TesterAnswer, TesterSetupPatch } from "~/testerPreferencesStore";
-import { Field, MoreOptions, SwitchRow } from "../parts";
+import { Field, MoreOptions, NextUp, SwitchRow } from "../parts";
 import { hasAddress, type ModelReason, modelSight } from "./setupFlow.logic";
 import type { TesterModels } from "./useTesterModels";
 
@@ -27,6 +27,8 @@ export function AiStep(props: {
   readonly modelChecks: ReadonlyArray<TesterModelCheck>;
   /** Why this model is filled in, or null once the person chose it. */
   readonly reason: ModelReason | null;
+  /** The model needs the person now. */
+  readonly isNext: boolean;
   readonly isDefault: boolean;
   readonly supportsPrice: boolean;
   readonly onAnswer: (patch: TesterSetupPatch, chosen: ReadonlyArray<TesterAnswer>) => void;
@@ -46,9 +48,11 @@ export function AiStep(props: {
             "Juryrigg uses the AI accounts and API services you've already added to T3. None is ready right now.",
           )}
         </p>
-        <Button size="sm" variant="outline" onClick={connect}>
-          {gt("Connect an AI")}
-        </Button>
+        <NextUp active={props.isNext}>
+          <Button size="sm" variant="outline" onClick={connect}>
+            {gt("Connect an AI")}
+          </Button>
+        </NextUp>
       </div>
     );
   }
@@ -67,35 +71,39 @@ export function AiStep(props: {
 
   return (
     <div className="space-y-5">
-      <div className="space-y-2 rounded-lg border border-border bg-card p-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <ModelChoice
-            environmentId={environmentId}
-            models={models}
-            selection={selection}
-            needsSight={!hasAddress(setup.surfaceKind)}
-            modelChecks={props.modelChecks}
-            label={gt("The AI that runs the test")}
-            onChange={chooseModel}
-          />
-          {reasonText ? <span className="text-muted-foreground text-xs">{reasonText}</span> : null}
+      <NextUp active={props.isNext}>
+        <div className="space-y-2 rounded-lg border border-border bg-card p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <ModelChoice
+              environmentId={environmentId}
+              models={models}
+              selection={selection}
+              needsSight={!hasAddress(setup.surfaceKind)}
+              modelChecks={props.modelChecks}
+              label={gt("The AI that runs the test")}
+              onChange={chooseModel}
+            />
+            {reasonText ? (
+              <span className="text-muted-foreground text-xs">{reasonText}</span>
+            ) : null}
+          </div>
+          {problem ? (
+            <p className="text-sm text-warning-foreground">{problem}</p>
+          ) : (
+            <SightLine
+              sight={setup.textOnly ? "text-only" : modelSight(selection, props.modelChecks)}
+              textOnly={setup.textOnly === true}
+              canGoTextOnly={hasAddress(setup.surfaceKind)}
+              onTextOnly={(textOnly) => onAnswer({ textOnly: textOnly || undefined }, [])}
+            />
+          )}
+          <p className="text-muted-foreground text-xs">
+            {setup.textOnly
+              ? gt("Only page text and buttons are sent, never screenshots.")
+              : models.destination(selection)}
+          </p>
         </div>
-        {problem ? (
-          <p className="text-sm text-warning-foreground">{problem}</p>
-        ) : (
-          <SightLine
-            sight={setup.textOnly ? "text-only" : modelSight(selection, props.modelChecks)}
-            textOnly={setup.textOnly === true}
-            canGoTextOnly={hasAddress(setup.surfaceKind)}
-            onTextOnly={(textOnly) => onAnswer({ textOnly: textOnly || undefined }, [])}
-          />
-        )}
-        <p className="text-muted-foreground text-xs">
-          {setup.textOnly
-            ? gt("Only page text and buttons are sent, never screenshots.")
-            : models.destination(selection)}
-        </p>
-      </div>
+      </NextUp>
 
       <Button size="sm" variant="outline" onClick={connect}>
         {gt("Connect another account or API service")}

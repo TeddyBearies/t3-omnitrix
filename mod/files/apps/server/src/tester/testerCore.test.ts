@@ -25,15 +25,10 @@ import { executeSafeUndoFix, threeWayInverseMerge } from "./UndoEngine.ts";
 import {
   computeFrameSampleSignature,
   computeVisualDelta,
-  prepareImageGeometry,
   projectBboxToLogical,
 } from "./vision/imagePreprocess.ts";
 import { parseJsonWithSemanticRetry, resolveElementWaterfall } from "./vision/locateProtocol.ts";
-import {
-  expandSearchArea,
-  mergeSearchAreaResults,
-  projectFineBoxFromSection,
-} from "./vision/sectionLocate.ts";
+import { expandSearchArea, mergeSearchAreaResults } from "./vision/sectionLocate.ts";
 import { TaskCache } from "./vision/taskCache.ts";
 import type { AtomicObservation, TargetSurface } from "./types.ts";
 
@@ -78,22 +73,23 @@ describe("secretMask (Aho-Corasick + maskTree)", () => {
 });
 
 describe("Vision core (imagePreprocess, sectionLocate, TaskCache, 4-tier waterfall)", () => {
-  it("pads to model block size and clips projected bounding boxes safely to logical bounds", () => {
-    const geom = prepareImageGeometry(
-      { width: 1280, height: 800 },
-      { width: 1280, height: 800 },
-      28,
-    );
-    expect(geom.preparedSize.width % 28).toBe(0);
-    expect(geom.preparedSize.height % 28).toBe(0);
-
-    const rect = projectBboxToLogical([500, 500, 1200, 1200], geom, "normalized-1000");
-    expect(rect.left).toBeGreaterThan(600);
-    expect(rect.left + rect.width).toBeLessThanOrEqual(1280);
-    expect(rect.top + rect.height).toBeLessThanOrEqual(800);
+  it.each([
+    { width: 1280, height: 800 },
+    { width: 390, height: 844 },
+  ])("puts the model's answer on the same spot of a $width x $height screen", (size) => {
+    // A button along the bottom, where the smallest scaling mistake would miss it.
+    expect(projectBboxToLogical([0, 940, 1000, 1000], size)).toEqual({
+      left: 0,
+      top: Math.round(size.height * 0.94),
+      width: size.width,
+      height: Math.round(size.height * 0.06),
+    });
+    const outside = projectBboxToLogical([500, 500, 1200, 1200], size);
+    expect(outside.left + outside.width).toBe(size.width);
+    expect(outside.top + outside.height).toBe(size.height);
   });
 
-  it("merges, expands, and back-projects 2-stage sectionLocate regions accurately", () => {
+  it("merges and expands the area for a second look", () => {
     const primary = { left: 400, top: 300, width: 80, height: 32 };
     const ref = { left: 320, top: 280, width: 60, height: 24 };
     const merged = mergeSearchAreaResults(primary, [ref]);
@@ -102,13 +98,6 @@ describe("Vision core (imagePreprocess, sectionLocate, TaskCache, 4-tier waterfa
 
     const expanded = expandSearchArea(merged, { width: 1280, height: 800 });
     expect(expanded.width).toBeGreaterThanOrEqual(240);
-    const fine = projectFineBoxFromSection(
-      { left: 40, top: 30, width: 60, height: 28 },
-      { searchArea: expanded, scale: 1 },
-      { width: 1280, height: 800 },
-    );
-    expect(fine.left).toBe(expanded.left + 40);
-    expect(fine.top).toBe(expanded.top + 30);
   });
 
   it("detects <2% visual delta on identical frames and high delta on distinct frames", () => {

@@ -39,6 +39,37 @@ const MASK_RED = "#DF0231";
 const MASK_SHADE = "#C0022B";
 const LENS_GREEN = "#95F400";
 
+function MaskArt() {
+  return (
+    <>
+      <path
+        d="M8.5 13.08 15.87 20.48 14.97 22.3 24.01 18.33 32.98 22.27 32.13 20.51 39.5 13.08 35.79 23.23 38.66 21.75 33.29 28.22 33.41 25.17 30.45 30.22 24.01 34.92 20.82 31.7 13.92 34.16 17.63 30.02 17.23 30.13 14.15 25.29 14.15 28.13 9.43 21.69 11.81 23Z"
+        fill={MASK_RED}
+      />
+      <path d="M22.94 27.26 13.92 34.16 14.39 33.7Z" fill={MASK_SHADE} />
+      <path
+        d="M16.13 16.79C17.52 15.87 19.35 15.2 21.35 15.11L22.68 15.11Q23.35 15.11 23.2 15.66L22.65 17.78Q22.56 17.98 22.22 18.07L17.95 19.29Q17.58 19.4 17.34 19.06L16.1 17.08Q16.01 16.91 16.13 16.79ZM24.94 15.23C26.77 14.91 29 15.31 30.74 16.13Q31.41 16.42 31.84 16.76Q32.11 16.91 31.84 17.29L30.66 19.03Q30.42 19.43 30.02 19.29L25.75 18.01Q25.49 17.95 25.41 17.72L24.8 15.69Q24.68 15.34 24.94 15.23ZM15.52 23.52 22.83 26.71 18.27 27.52ZM32.16 23.52 24.71 26.8 29.26 27.7Z"
+        fill={LENS_GREEN}
+      />
+    </>
+  );
+}
+
+/** The mask by itself, to place inside another drawing. */
+export function JuryriggMask(props: {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}) {
+  // Cropped to the mask, which leaves out the room its ring needs.
+  return (
+    <svg {...props} viewBox="8 9 32 32">
+      <MaskArt />
+    </svg>
+  );
+}
+
 export type JuryriggState = "setup" | "running" | "attention" | "bad" | "good";
 
 const TONES: Readonly<Record<JuryriggState, string>> = {
@@ -103,15 +134,7 @@ export function JuryriggDial(props: {
             />
           ))}
         </g>
-        <path
-          d="M8.5 13.08 15.87 20.48 14.97 22.3 24.01 18.33 32.98 22.27 32.13 20.51 39.5 13.08 35.79 23.23 38.66 21.75 33.29 28.22 33.41 25.17 30.45 30.22 24.01 34.92 20.82 31.7 13.92 34.16 17.63 30.02 17.23 30.13 14.15 25.29 14.15 28.13 9.43 21.69 11.81 23Z"
-          fill={MASK_RED}
-        />
-        <path d="M22.94 27.26 13.92 34.16 14.39 33.7Z" fill={MASK_SHADE} />
-        <path
-          d="M16.13 16.79C17.52 15.87 19.35 15.2 21.35 15.11L22.68 15.11Q23.35 15.11 23.2 15.66L22.65 17.78Q22.56 17.98 22.22 18.07L17.95 19.29Q17.58 19.4 17.34 19.06L16.1 17.08Q16.01 16.91 16.13 16.79ZM24.94 15.23C26.77 14.91 29 15.31 30.74 16.13Q31.41 16.42 31.84 16.76Q32.11 16.91 31.84 17.29L30.66 19.03Q30.42 19.43 30.02 19.29L25.75 18.01Q25.49 17.95 25.41 17.72L24.8 15.69Q24.68 15.34 24.94 15.23ZM15.52 23.52 22.83 26.71 18.27 27.52ZM32.16 23.52 24.71 26.8 29.26 27.7Z"
-          fill={LENS_GREEN}
-        />
+        <MaskArt />
       </svg>
       {Badge ? (
         <span className="absolute -right-[4%] -bottom-[4%] flex size-[40%] items-center justify-center rounded-full bg-background">
@@ -141,17 +164,12 @@ export function JuryriggHeader(props: {
 }
 
 /** Who this is, said plainly, for people who don't know the name. */
-export function JuryriggIntro(props: { readonly done: number; readonly total: number }) {
+export function JuryriggIntro() {
   const gt = useGT();
   return (
-    <header className="flex items-center gap-3.5 pb-3">
-      <JuryriggDial state="setup" progress={props} />
-      <div className="min-w-0">
-        <h2 className="font-semibold text-foreground text-base">{gt("Juryrigg")}</h2>
-        <p className="text-muted-foreground text-sm">
-          {gt("Your app tester. It finds what breaks, then helps get it fixed.")}
-        </p>
-      </div>
-    </header>
+    <p className="pb-1 text-center text-muted-foreground text-sm">
+      <span className="font-semibold text-foreground">{gt("Juryrigg")}</span>{" "}
+      {gt("is your app tester. It finds what breaks, then helps get it fixed.")}
+    </p>
   );
 }

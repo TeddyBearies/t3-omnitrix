@@ -52,10 +52,18 @@ index b6f422c5d68f4dd5bbcd95b1cd66812745957462..3e4313493c19da38da4ef5b38b6cf011
 +    : import("./main").then(({ startup }) => startup)
 +).catch(showBootError);
 diff --git a/apps/web/src/browser/ServerBrowserSurface.tsx b/apps/web/src/browser/ServerBrowserSurface.tsx
-index 868da347164ab460430c7d37ee55f6819e31bc07..0c9e530df2093bdbad91f680687adc7cbacb97c0 100644
+index 868da347164ab460430c7d37ee55f6819e31bc07..b6b3a44081aaa141de5be06aec8f36f3cf6bb1a2 100644
 --- a/apps/web/src/browser/ServerBrowserSurface.tsx
 +++ b/apps/web/src/browser/ServerBrowserSurface.tsx
-@@ -51,6 +51,8 @@ export interface ServerBrowserHandle {
+@@ -25,6 +25,7 @@ import {
+   type KeyboardEvent,
+   type MouseEvent,
+   type PointerEvent,
++  type ReactNode,
+   type Ref,
+   useEffect,
+   useEffectEvent,
+@@ -51,6 +52,8 @@ export interface ServerBrowserHandle {
    readonly reload: (options?: { readonly ignoreCache?: boolean }) => void;
    readonly stopLoading: () => void;
    readonly viewport: (setting: PreviewViewportSetting) => void;
@@ -64,7 +72,24 @@ index 868da347164ab460430c7d37ee55f6819e31bc07..0c9e530df2093bdbad91f680687adc7c
    readonly canvas: () => HTMLCanvasElement | null;
  }
  
-@@ -325,6 +327,8 @@ export function ServerBrowserSurface(props: {
+@@ -158,6 +161,8 @@ export function ServerBrowserSurface(props: {
+   readonly onControl?: (control: PreviewStreamControl | null) => void;
+   readonly onPopup?: (tabId: string) => void;
+   readonly className?: string;
++  /** Drawn over the page itself, clear of the control bar. It must not take the pointer. */
++  readonly overlay?: ReactNode;
+   readonly pdfUrl?: string | null;
+   readonly ref?: Ref<ServerBrowserHandle>;
+ }) {
+@@ -174,6 +179,7 @@ export function ServerBrowserSurface(props: {
+     onControl,
+     onPopup,
+     className,
++    overlay,
+     pdfUrl = null,
+     ref,
+   } = props;
+@@ -325,6 +331,8 @@ export function ServerBrowserSurface(props: {
          send({ type: "reload", ...(options?.ignoreCache ? { ignoreCache: true } : {}) }),
        stopLoading: () => send({ type: "stopLoading" }),
        viewport: (setting) => send({ type: "viewport", setting }),
@@ -73,6 +98,14 @@ index 868da347164ab460430c7d37ee55f6819e31bc07..0c9e530df2093bdbad91f680687adc7c
        canvas: () => (!pdfUrl && hasFrameRef.current ? canvasRef.current : null),
      }),
      [pdfUrl, send],
+@@ -822,6 +830,7 @@ export function ServerBrowserSurface(props: {
+             controller={control?.controller === "agent" ? "agent" : "none"}
+           />
+         ) : null}
++        {overlay}
+         {/* Pin top-left to avoid focus scrolling; 16px prevents iOS focus zoom. */}
+         <textarea
+           ref={inputRef}
 diff --git a/apps/web/src/closedViewStore.ts b/apps/web/src/closedViewStore.ts
 index 2578922db3d1187e29106e29e20d19129d23c8d1..1ba42353454b6350979024f962bde76485721131 100644
 --- a/apps/web/src/closedViewStore.ts
@@ -544,7 +577,7 @@ index f6062475ac25b09d5adc5ff71b6bec1872b6f2ef..9d4b646d9f6be63ed6ad8dcb0ec9618e
        chip
      ) : (
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..e7052be1c67047956590bf26f02a9f364b7caabf 100644
+index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..56762b1f23f4da8b46da09354dc7ee4ce72ee8e7 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
 @@ -81,6 +81,7 @@ import {
@@ -564,7 +597,12 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..e7052be1c67047956590bf26f02a9f36
  import {
    PanelLayoutControls,
    type PanelLayoutControlsProps,
-@@ -2421,6 +2424,8 @@ export default function ChatView(props: ChatViewProps) {
+@@ -2418,9 +2421,13 @@ export default function ChatView(props: ChatViewProps) {
+         branchPullRequest: activeThreadShell?.branchPullRequest ?? activeThread.branchPullRequest,
+       })
+     : null;
++  const omnitrixConfig = useOmnitrixConfig();
++  const testerEnabled = omnitrixConfig.modules.appTester.enabled;
    const {
      activateRightPanelSurfaceStable,
      addDeviceSurfaceStable,
@@ -573,7 +611,7 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..e7052be1c67047956590bf26f02a9f36
      addDiffSurfaceStable,
      addFilesSurfaceStable,
      addPullRequestSurfaceStable,
-@@ -3247,37 +3252,50 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3247,37 +3254,50 @@ export default function ChatView(props: ChatViewProps) {
      );
  
    const pendingSidebarFileDrops = useSidebarPendingFileDropStore((state) => state.pending);
@@ -638,12 +676,9 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..e7052be1c67047956590bf26f02a9f36
    ]);
  
    const addDroppedFilesToComposer = useStableCallback(
-@@ -3366,11 +3384,21 @@ export default function ChatView(props: ChatViewProps) {
-     onToggleThreadPanel: toggleThreadPanelStable,
+@@ -3367,10 +3387,18 @@ export default function ChatView(props: ChatViewProps) {
      onToggleRightPanel: toggleRightPanelStable,
    } satisfies PanelLayoutControlsProps;
-+  const omnitrixConfig = useOmnitrixConfig();
-+  const testerEnabled = omnitrixConfig.modules.appTester.enabled;
    const panelToggleControls = (
 -    <PanelLayoutControls
 -      {...panelToggleControlProps}
@@ -868,7 +903,7 @@ index 0ecc4ece2d0c22889694e468f5221a92d4b279aa..a174fb1d46dfb2a63864d4768cfe2246
          <span className="flex pointer-fine:invisible pointer-fine:in-data-highlighted:visible">
            {props.settings}
 diff --git a/apps/web/src/components/RightPanelTabs.tsx b/apps/web/src/components/RightPanelTabs.tsx
-index 2ce8f22f63f5e88da3858d49f1aa088d88da84d9..2d6f83cf37211927aaf9aa1bca999dd8d5123de4 100644
+index 2ce8f22f63f5e88da3858d49f1aa088d88da84d9..514de3749d24bd7cac849dbbfd658dd0653d2d16 100644
 --- a/apps/web/src/components/RightPanelTabs.tsx
 +++ b/apps/web/src/components/RightPanelTabs.tsx
 @@ -53,6 +53,7 @@ import {
@@ -984,7 +1019,21 @@ index 2ce8f22f63f5e88da3858d49f1aa088d88da84d9..2d6f83cf37211927aaf9aa1bca999dd8
      ...(props.onAddSideChat
        ? [
            {
-@@ -1642,6 +1678,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
+@@ -1431,7 +1467,12 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
+       <div
+         className={cn(
+           "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 pl-2",
+-          props.mode === "inline" && !props.layoutControls ? "pr-28" : "pr-3",
++          props.mode === "inline" && !props.layoutControls
++            ? // The Juryrigg button adds one more control to the floating row.
++              props.onAddTester
++              ? "pr-36"
++              : "pr-28"
++            : "pr-3",
+           ownsDesktopTitleBar && "drag-region",
+           ownsDesktopTitleBar && "wco:pr-(--workspace-native-controls-inset)",
+           props.mode === "inline" && props.maximized && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+@@ -1642,6 +1683,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
              onAddPullRequest={props.onAddPullRequest}
              onAddPullRequests={props.onAddPullRequests}
              onAddDevice={props.onAddDevice}
@@ -992,7 +1041,7 @@ index 2ce8f22f63f5e88da3858d49f1aa088d88da84d9..2d6f83cf37211927aaf9aa1bca999dd8
              onAddSideChat={props.onAddSideChat}
              browserAvailable={props.browserAvailable}
              terminalAvailable={props.terminalAvailable}
-@@ -1650,6 +1687,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
+@@ -1650,6 +1692,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
              pullRequestAvailable={props.pullRequestAvailable}
              pullRequestsAvailable={props.pullRequestsAvailable}
              deviceAvailable={props.deviceAvailable}
@@ -29459,10 +29508,18 @@ index 4acdfc14e2cb43a8480093dcafb4de404d8cfc85..c09ce47a58441a97505994336b9a26c3
 +  "7648761533264401": "Playable Action Wheel Studio"
  }
 diff --git a/apps/web/src/index.css b/apps/web/src/index.css
-index 05541d3970d1aad77b906204987a202d5f09e360..e60cc5e2f63a2a8580765f847455db33656751d5 100644
+index 05541d3970d1aad77b906204987a202d5f09e360..7e951a08fab16a9e6d6b882b94fcf659d2f5e9bc 100644
 --- a/apps/web/src/index.css
 +++ b/apps/web/src/index.css
-@@ -2649,3 +2649,135 @@ code {
+@@ -248,6 +248,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+   --color-diff-deletion-foreground: var(--diff-deletion-foreground);
+   --color-info-foreground: var(--info-foreground);
+   --color-info: var(--info);
++  --color-juryrigg: #c0022b;
+   --color-guest: var(--guest);
+   --color-guest-foreground: var(--guest-foreground);
+   --color-guest-surface: var(--guest-surface);
+@@ -2649,3 +2650,155 @@ code {
  .messages-timeline-scroll:focus-visible {
    outline: none;
  }
@@ -29597,6 +29654,26 @@ index 05541d3970d1aad77b906204987a202d5f09e360..e60cc5e2f63a2a8580765f847455db33
 +  min-height: 0 !important;
 +  padding: 0 !important;
 +  overflow: hidden !important;
++}
++
++/* Juryrigg Tester: the field or button that needs the person next. */
++@keyframes tester-next-glow {
++  50% {
++    box-shadow:
++      0 0 0 2px var(--primary),
++      0 0 0 6px color-mix(in srgb, var(--primary) 12%, transparent);
++  }
++}
++.tester-next-glow {
++  box-shadow:
++    0 0 0 2px var(--primary),
++    0 0 0 5px color-mix(in srgb, var(--primary) 28%, transparent);
++  animation: tester-next-glow 2s ease-in-out infinite;
++}
++@media (prefers-reduced-motion: reduce) {
++  .tester-next-glow {
++    animation: none;
++  }
 +}
 diff --git a/apps/web/src/projectIconOptions.ts b/apps/web/src/projectIconOptions.ts
 index d68f9d8590f03d00833ad875366ac386ade78cb3..feaf843db6225e521f960ad50b51b60ef452f427 100644
