@@ -1,7 +1,7 @@
 // Goop's look: the popup's header is one big blob of his slime, shaped after him (the flame of his head, shoulder spikes,
-// finger-like drips) and shaded like him (lime rim, deeper pools, wet streaks), drawn here. Goop himself, under his
-// anti-gravity projector, is src/art/goop.svg as supplied: it is loaded, never redrawn. The pool rises around him in a
-// cut-crystal collar (neck()), in his own green, so the two are one body.
+// finger-like drips) and shaded like him (lime rim, deeper pools, wet streaks), with his anti-gravity saucer over it.
+// Goop rises out of the pool as part of it (goopHead): one ink line runs round both. His outline is the curve of
+// src/art/goop.svg down to where he goes under, and his face is loaded from that file.
 
 const NS = 'http://www.w3.org/2000/svg';
 
@@ -91,8 +91,8 @@ const BUBBLES = [[27, 86, 4.6], [33, 74, 2.2], [24, 100, 1.8], [345, -42, 6.5], 
 const gooFill = (id, b) =>
   `<linearGradient id="${id}" x1="0" y1="0" x2="${GOO_WIDTH * 0.3}" y2="${b}" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#6fd612"/><stop offset=".5" stop-color="${CORE}"/><stop offset="1" stop-color="#2a951c"/></linearGradient>`;
 
-// Where his middle meets the pool's surface (y = 62), per layout: see .mascot in popup.css.
-const RISE = { compact: 278, tall: 269 };
+// Where his middle meets the pool's surface (y = 62), per layout: see .sunk in popup.css.
+const RISE = { compact: 266, tall: 256 };
 
 /** A flat, many-sided ripple hanging from the pool's surface under him: his green, thinning out. */
 const ripple = (cx, w, h, opacity) => facet(`${cx - w} 56 ${cx + w} 56 ${cx + w * 0.72} ${62 + h * 0.62} ${cx + w * 0.3} ${62 + h} ${cx - w * 0.36} ${62 + h * 0.94} ${cx - w * 0.76} ${62 + h * 0.56}`, SKIN, opacity);
@@ -152,43 +152,75 @@ export function gooPanel(name, b) {
   return div(`goo-size ${name}`, drawing, window, drop);
 }
 
-/**
- * The pool drawn up around him, in goop.svg's own coordinates so that it fits him at any size. Its crest is exactly his
- * green, so there is no seam; a few large straight faces shade it like the logo. It thins out downwards into the pool.
- */
-export function neck() {
-  const left = '300 803 372 790 416 726';
-  const right = '980 736 1006 786 1090 803';
-  const body = `M${left} 540 800 694 768 850 802 ${right} 1010 868 860 898 690 884 520 900 370 866Z`;
-  const edge = (points) => `<path d="M${points}" fill="none" stroke="${INK}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`;
+// Goop, in goop.svg's own coordinates. The pool's surface crosses them at y = 801, where his sides flare out into it.
+const GOOP_VIEW = '410 190 592 768';
+const SILHOUETTE =
+  'M345 801C385 801 407 790 409.5 760C410 742 412 724 416 709C436 640 486 609 539 565C632 508 681 421 723 346' + // the left foot, then goop.svg
+  'Q716 443 772 501C814 544 891 552 943 605C989.5 652 990.4 715 973.6 764C966 788 1000 801 1045 801'; // and the right foot
+
+/** His body: the same slime, ink and wet streaks as the pool, fading into it at the bottom. */
+export function goopHead() {
+  const ink = (d, color, width) => line(d, color, width, ' vector-effect="non-scaling-stroke"');
+  const body = `${SILHOUETTE}L1010 862L380 862Z`;
   return svg(
-    'goo-neck',
+    'goop-art',
     GOOP_VIEW,
-    `<linearGradient id="neck-fade" x1="0" y1="812" x2="0" y2="904" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient>
-    <mask id="neck-mask" maskUnits="userSpaceOnUse" x="280" y="700" width="830" height="220"><rect x="280" y="700" width="830" height="220" fill="url(#neck-fade)"/></mask>
-    <g mask="url(#neck-mask)">
-      <path d="${body}" fill="${SKIN}"/>
-      ${facet('416 726 540 800 372 790', '#c6fb55')}${facet('540 800 694 768 640 884', DEEP, 0.3)}
-      ${facet('694 768 850 802 640 884', '#c6fb55', 0.5)}${facet('980 736 1006 786 850 802', DEEP, 0.55)}
-      ${facet('850 802 1006 786 1090 803 900 872', DEEP, 0.34)}
-    </g>
-    ${edge(left)}${edge(right)}
-    <path d="M326 806 378 797 408 752" fill="none" stroke="${GLOSS}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`,
+    `<linearGradient id="head-fade" x1="0" y1="806" x2="0" y2="862" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient>
+    <mask id="head-mask" maskUnits="userSpaceOnUse" x="300" y="300" width="800" height="580"><rect x="300" y="300" width="800" height="580" fill="url(#head-fade)"/></mask>
+    <clipPath id="head-clip"><path d="${body}"/></clipPath>
+    <g id="slime">
+      <g mask="url(#head-mask)">
+        <path d="${body}" fill="${SKIN}"/>
+        <g clip-path="url(#head-clip)">
+          ${facet('390 742 540 800 330 815', '#c6fb55')}${facet('540 800 694 772 640 862', DEEP, 0.3)}
+          ${facet('694 772 850 802 640 862', '#c6fb55', 0.55)}${facet('1000 700 1040 830 850 802', DEEP, 0.55)}
+          ${facet('943 605 1000 690 973.6 764 938 690', DEEP, 0.42)}
+        </g>
+      </g>
+      ${ink(SILHOUETTE, INK, 3)}
+      ${ink('M437 704C455 660 494 628 540 594', GLOSS, 3.5)}${ink('M652 476C678 446 696 418 710 390', GLOSS, 2.5)}
+    </g>`,
   );
 }
 
-// The part of goop.svg's canvas that he fills, so he can be sized by his own edges.
-const GOOP_VIEW = '410 190 592 768';
-
-/** Goop from the supplied file, inline so that his projector, its lights and his slime can each be moved. */
-export async function goopArt() {
+/** The eyes and spots from the supplied file, laid on the body. Its own body and projector are not used here. */
+export async function goopFace() {
   const response = await fetch(new URL('../art/goop.svg', import.meta.url));
-  const art = node(await response.text());
-  art.querySelector('title')?.remove();
-  art.removeAttribute('role');
-  art.removeAttribute('aria-labelledby');
-  art.setAttribute('class', 'goop-art');
-  art.setAttribute('viewBox', GOOP_VIEW);
-  art.setAttribute('aria-hidden', 'true');
-  return art;
+  const [, ...face] = node(await response.text()).querySelectorAll('#slime path');
+  return face.map((path) => document.importNode(path, true));
 }
+
+/* ----------------------------------------------------------------- saucer */
+
+const HULL = '#5b5f6c';
+const SHINE = '#a9afbd';
+const EDGE = '#07090c';
+const AMBER = '#f7da6a';
+const PORT_RING = 'M29.3 36.2C36 29.5 47 27.2 58.5 27.8C72 28.6 84 34 91.5 41.6C90 45 87.5 46 85 46C80 43 76 41.5 70 40.5C65 39.5 62 39 58 39C52 39.5 48 41 45 41.2C40 41.5 32 39 29.3 36.2Z';
+
+/**
+ * His saucer, the scanner. The ports are one dashed line along the dark ring under the brim, clipped to the ring: move
+ * the dashes and they travel round, so it spins. One whole turn of the pattern is LIGHT_STEP.
+ */
+export const LIGHT_STEP = 36;
+export const ufo = () =>
+  svg(
+    'ufo-art',
+    '-2 -2 124 86',
+    `<clipPath id="ufo-ring"><path d="${PORT_RING}"/></clipPath>
+    <g fill="${HULL}" stroke="${EDGE}" stroke-width="1.6" stroke-linejoin="round">
+      <path d="M36 39C46 43.5 50.4 50 50.4 62H64.3C65 52 70.5 45.5 85 43Z"/>
+      <path d="M49.8 61.5H65L64 69C60 70.6 54.6 70.6 50.6 69Z" fill="${EDGE}"/>
+      <path d="M50.8 69.3C54.5 70.6 60 70.6 63.6 69.3C63 75.5 60.5 81 57 81S51.4 75.5 50.8 69.3Z" fill="${AMBER}"/>
+      <path d="M0 25.5C.5 20.5 8 17.4 18 15.9C28 14.4 40 13.6 60 14.6S96 21 108 28C116 32.6 121 35 119.6 38.4C117.4 43.8 104 46.6 91 45.6C70 44 45 41 29 36.6C13 32.2 -.4 30 0 25.5Z"/>
+      <path d="M34.8 15.5C38 9 47 5.6 54 3C59 .8 63 -.4 67 .6C73 2 79 7.6 84.5 13.6C87.5 16.6 89.5 18 90.8 19.8C76 23 50 21.4 34.8 15.5Z"/>
+    </g>
+    ${line('M37.6 12.2C52 17 70 18.4 86 15.6', EDGE, 1.1)}
+    <g fill="${SHINE}">
+      <path d="M68 2.6C73 5 79 10 82.6 14L78.6 14.3C75.6 10 72 5.8 68 2.6Z"/>
+      <path d="M90 21.6C101 25.8 112 32 117 35.6C120 38 117.6 41.6 111.6 43.2C115.4 40.2 114.8 37.8 111.2 35.6C104 31 98 25.8 90 21.6Z"/>
+      <path d="M73 42.4C66.8 48 63.6 53.6 63 60.6H59.8C60.4 52 65.2 45.6 73 42.4Z"/>
+    </g>
+    <path d="${PORT_RING}" fill="${EDGE}"/>
+    <g clip-path="url(#ufo-ring)"><path class="ufo-lights" d="M28 37C38 32.8 48 32.4 60 33S82 39 90 45.5" pathLength="100" fill="none" stroke="${AMBER}" stroke-width="7.4" stroke-dasharray="0 8 16 12"/></g>`,
+  );

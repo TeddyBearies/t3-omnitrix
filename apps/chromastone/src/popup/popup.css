@@ -80,12 +80,12 @@ h2, h3, p { margin: 0; }
 
 /* ------------------------------------------------------------------ hero */
 /* Edge to edge, with the drips hanging over the list, so the goo belongs to the page instead of sitting on it. */
-.hero { position: relative; z-index: 1; flex: none; height: 214px; margin: 0 -14px; overflow-x: clip; pointer-events: none; }
+.hero { position: relative; z-index: 1; flex: none; height: 226px; margin: 0 -14px; overflow-x: clip; pointer-events: none; }
 #app.stage .hero { height: 368px; margin-bottom: 6px; }
 .goo { position: absolute; inset: 0; }
 
-.goo-wrap { position: absolute; left: 0; top: 44px; width: 380px; transform-origin: 50% 100%; transition: filter 0.3s; }
-#app.stage .goo-wrap { top: 60px; }
+.goo-wrap { position: absolute; left: 0; top: 58px; width: 380px; transform-origin: 50% 100%; transition: filter 0.3s; will-change: transform; }
+#app.stage .goo-wrap { top: 92px; }
 .goo-size { position: relative; }
 .goo-size.tall, #app.stage .goo-size.compact { display: none; }
 #app.stage .goo-size.tall { display: block; }
@@ -94,26 +94,19 @@ h2, h3, p { margin: 0; }
 .scanline { display: block; width: 100%; height: 34px; opacity: 0; background: linear-gradient(transparent, rgb(243 255 214 / 80%), transparent); }
 .goo-drop { position: absolute; width: 12px; height: 15px; opacity: 0; border-radius: 50% 50% 50% 50% / 62% 62% 40% 40%; background: #a6ee2b; box-shadow: 0 0 0 1.5px #0f4d10; }
 
-/* Goop, from the supplied artwork. He keeps its colours; the two rims only separate him from what is behind him. */
-/* .sunk and .goo-neck share goop.svg's frame, placed so that the pool's surface crosses him just under his eyes. */
-.sunk, .goo-neck { position: absolute; left: 234px; top: -33px; width: 92px; aspect-ratio: 592 / 768; }
-#app.stage .sunk, #app.stage .goo-neck { left: 211px; top: -62px; width: 120px; }
-.sunk { clip-path: inset(-20% -20% 14% -20%); }
-.goo-neck { overflow: visible; }
-.mascot { pointer-events: auto; cursor: pointer; transform-origin: 55% 82%; }
+/* .sunk holds Goop, placed so that the pool's surface crosses him at his base; .mascot pivots there. */
+.sunk { position: absolute; left: 222px; top: -33px; width: 92px; aspect-ratio: 592 / 768; }
+#app.stage .sunk { left: 198px; top: -62px; width: 120px; }
+.mascot { pointer-events: auto; cursor: pointer; transform-origin: 48% 79.6%; will-change: transform; }
 .goop-art { display: block; width: 100%; height: auto; overflow: visible; }
-.goop-art #slime { filter: drop-shadow(1.5px 0 0 #0f4d10) drop-shadow(-1.5px 0 0 #0f4d10) drop-shadow(0 -1.5px 0 #0f4d10) drop-shadow(0 1.5px 0 #0f4d10); transform-box: fill-box; transform-origin: 50% 100%; }
-.goop-art #projector { filter: drop-shadow(0 0 1px var(--rim)) drop-shadow(0 0 1px var(--rim)); }
-.beam {
-  position: absolute; left: 210px; top: 25px; width: 150px; height: 120px; opacity: 0; transform-origin: 50% 0;
-  clip-path: polygon(44% 0, 56% 0, 100% 100%, 0 100%); transition: opacity 0.2s;
-  background: linear-gradient(color-mix(in srgb, var(--tint, #eaff8a) 85%, transparent), transparent);
-}
-#app.stage .beam { left: 202px; top: 27px; height: 200px; }
-.ring { position: absolute; left: 25px; top: 4px; width: 100px; height: 14px; border: 2px solid #fbffe6; border-radius: 50%; opacity: 0; }
+.ufo { position: absolute; left: 238px; top: -1px; width: 68px; pointer-events: auto; cursor: grab; touch-action: none; transform-origin: 48% 60%; will-change: transform; }
+.ufo:active { cursor: grabbing; }
+#app.stage .ufo { left: 216px; top: -2px; width: 94px; }
+.ufo svg { display: block; width: 100%; height: auto; overflow: visible; }
+.lift { position: absolute; left: 0; top: 0; width: 8px; height: 10px; opacity: 0; border-radius: 50% 50% 50% 50% / 62% 62% 40% 40%; background: #95f400; box-shadow: 0 0 0 1.5px #0f4d10; pointer-events: none; }
 
-.hero-copy { position: absolute; left: 34px; right: 30px; top: 106px; display: flex; flex-direction: column; gap: 7px; color: var(--goo-ink); pointer-events: auto; }
-#app.stage .hero-copy { top: 140px; height: 182px; justify-content: center; align-items: center; gap: 12px; text-align: center; }
+.hero-copy { position: absolute; left: 34px; right: 30px; top: 120px; display: flex; flex-direction: column; gap: 7px; color: var(--goo-ink); pointer-events: auto; }
+#app.stage .hero-copy { top: 172px; height: 182px; justify-content: center; align-items: center; gap: 12px; text-align: center; }
 .hero :focus-visible { outline-color: var(--goo-ink); }
 .say { line-height: 1.1; white-space: nowrap; }
 .say b { font-size: 25px; font-weight: 700; letter-spacing: -0.028em; font-variant-numeric: tabular-nums; }
@@ -151,21 +144,14 @@ h2, h3, p { margin: 0; }
 @keyframes pop { from { transform: scale(0); } }
 
 /* ------------------------------------------------- what the goo is up to */
-.goop.excited .beam { opacity: 0.7; }
-.goop.peek .beam { opacity: 0.5; }
-.goop.peek #projector-lights { fill: var(--tint); }
+.goop.peek .ufo-lights { stroke: var(--tint); }
 .goop.stuck .goo-wrap { filter: saturate(0.25) brightness(0.9); }
-.goop.stuck .goop-art { transform: rotate(6deg); transform-origin: 50% 82%; } /* the projector has lost its grip */
+.goop.stuck .ufo-art { transform: rotate(16deg); } /* the saucer has lost its grip */
+.goop.stuck .goop-art { transform: scaleY(0.86); transform-origin: 48% 79.6%; }
 
-/* loading is the one moment that loops: the lights run, his slime is tugged and the beam sweeps */
-.goop.scanning #projector-lights path { animation: blink 0.6s linear infinite; }
-.goop.scanning #projector-lights path:nth-child(2) { animation-delay: -0.4s; }
-.goop.scanning #projector-lights path:nth-child(3) { animation-delay: -0.2s; }
-.goop.scanning #slime { animation: tug 0.7s ease-in-out infinite alternate; }
-.goop.scanning .beam { opacity: 0.9; animation: sweep 0.7s ease-in-out infinite alternate; }
-@keyframes blink { 50% { opacity: 0.15; } }
-@keyframes tug { to { transform: scale(0.97, 1.06); } }
-@keyframes sweep { from { transform: rotate(16deg); } to { transform: rotate(-16deg); } }
+/* loading is the one moment that loops: the lights run while the saucer hunts (motion.js) */
+.goop.scanning .ufo-lights { animation: run 0.6s linear infinite; }
+@keyframes run { to { stroke-dashoffset: -36; } } /* LIGHT_STEP in art.js */
 
 .droplet { position: fixed; left: -7px; top: -7px; width: 14px; height: 14px; border-radius: 50%; pointer-events: none; z-index: 10; box-shadow: 0 0 0 1.5px #0f4d10; }
 

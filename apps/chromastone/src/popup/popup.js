@@ -1,6 +1,6 @@
 import { DEFAULTS } from '../core/defaults.js';
 import { loadSettings, saveSettings } from '../core/settings.js';
-import { goopArt, gooPanel, neck } from './art.js';
+import { goopFace, goopHead, gooPanel, ufo } from './art.js';
 import { faviconNode, siteStack } from './favicon.js';
 import { icon } from './icons.js';
 import { createGoopMotion } from './motion.js';
@@ -141,6 +141,7 @@ function paintHero() {
 
   hero.classList.toggle('happy', state.phase === 'applied' || allTidy());
   hero.classList.toggle('stuck', state.phase === 'error');
+  if (state.phase === 'error') motion.drop();
 
   const [big, sub] = speech(model);
   $('#say-big').textContent = big;
@@ -171,10 +172,11 @@ function paintHero() {
   paintChecking();
 }
 
-/** Lights, beam and a turning Rescan icon while the tabs are read, without redrawing anything. */
+/** A hunting saucer and a turning Rescan icon while the tabs are read, without redrawing anything. */
 function paintChecking() {
   const visible = state.checking && (state.asked || state.slow);
   hero.classList.toggle('scanning', visible);
+  motion.hunt(visible);
   hero.classList.toggle('reading', state.phase === 'loading' && state.slow);
   $('#app').classList.toggle('checking', visible);
   panel.inert = state.checking; // the plan on screen is about to be replaced
@@ -683,18 +685,18 @@ async function init() {
   // The goo is drawn before waiting on anything. It is drawn twice, small for reviewing a plan and tall for a result;
   // CSS shows the one that fits.
   const wrap = h('div', { class: 'goo-wrap' }, gooPanel('compact', 146), gooPanel('tall', 272));
-  const beam = h('div', { class: 'beam' }, h('i', { class: 'ring' }), h('i', { class: 'ring' }), h('i', { class: 'ring' }));
-  const mascot = h('div', { class: 'mascot', onclick: () => motion.poke() });
-  // He sits inside the pool's layer, so they slosh as one; the neck covers where he goes under.
-  wrap.append(h('div', { class: 'sunk' }, mascot), neck());
-  $('#goo').append(wrap, beam);
+  const drops = [1, 2, 3].map(() => h('i', { class: 'lift' }));
+  const head = goopHead();
+  const mascot = h('div', { class: 'mascot', onclick: () => motion.poke() }, head);
+  const saucer = h('div', { class: 'ufo' }, ufo());
+  // He sits inside the pool's layer, so they slosh as one.
+  wrap.append(h('div', { class: 'sunk' }, mascot));
+  $('#goo').append(wrap, ...drops, saucer);
   motion = createGoopMotion(hero);
   $('#btn-settings').append(icon('sliders'));
   // He is decoration: the tabs never wait for him.
-  goopArt().then((art) => {
-    mascot.append(art);
-    motion.arrive();
-  }, console.warn);
+  goopFace().then((face) => head.querySelector('#slime').append(...face), console.warn);
+  motion.arrive();
   motion.wake();
   for (const sign of ['pointermove', 'keydown']) document.addEventListener(sign, motion.wake, { passive: true });
 

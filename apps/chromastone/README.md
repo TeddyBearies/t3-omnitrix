@@ -88,13 +88,15 @@ Two pieces of supplied artwork, used as they are, live in `src/art/`:
 
 - `chromastone.svg` is the logo (toolbar icons, header, the Omnitrix card). The popup's shell takes its armour violets,
   crystal pink and cut corners from it.
-- `goop.svg` is Goop under his projector. He does the scanning.
+- `goop.svg` gives Goop his outline and face. The popup draws him rising out of the slime as one piece with it, under the
+  animated saucer (drawn in `art.js` in place of the file's projector).
 
 Goop's part stays green: under him is one blob of slime (drawn in `src/popup/art.js`) with a flame-shaped spike, lumpy
 flanks and uneven finger drips, then the group ticks and **Goop it**. Type follows the T3 Omnitrix app.
 
-- **It moves like slime.** It pours in when the popup opens, braces and springs back when you press **Goop it**, and catches
-  droplets in your group colours. The projector's lights and beam take the colour of the group you point at.
+- **It moves like slime.** The saucer flies in, grips him and drags him about; he is on a spring under it, so he stretches, leans
+  and wobbles after it. Drag the saucer yourself and he follows. Press **Goop it** and the pool braces, catches droplets in
+  your group colours and springs back. The saucer's lights take the colour of the group you point at.
 - **The run shows itself.** Afterwards the goo grows and holds one chip per group it made.
 - **The goo meter** shows every tab as a slice, in the colour Chrome will give its group. Hover a row and its slice lights up.
 - **Costs next to nothing to leave open.** No animation runs forever once your tabs are read, gestures stop after 20 seconds

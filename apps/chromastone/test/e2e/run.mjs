@@ -523,7 +523,7 @@ try {
     assert.equal(await popup.$eval('#meter', (e) => e.hidden), true, 'no empty meter on an error');
     await popup.evaluate(() => sessionStorage.removeItem('forceScanError'));
 
-    // Reading: the projector beams down while the tabs are read.
+    // Reading: the saucer hunts over him while the tabs are read.
     await popup.evaluate(() => sessionStorage.setItem('slowScan', '1'));
     await popup.goto(POPUP, { waitUntil: 'domcontentloaded' });
     await popup.waitForSelector('.goop.scanning');
