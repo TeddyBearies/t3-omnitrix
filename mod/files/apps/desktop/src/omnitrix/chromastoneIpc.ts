@@ -21,9 +21,11 @@ const isChromeInstalled = () =>
 
 const status = () => readChromastoneStatus(NodeOS.homedir(), isChromeInstalled());
 
-const openChrome = () =>
+// Chrome ignores chrome:// addresses on its command line, but takes them from `open`, running or not.
+const openChrome = (page: unknown) =>
   new Promise<void>((resolve, reject) => {
-    NodeChildProcess.execFile("/usr/bin/open", ["-a", "Google Chrome"], (error) =>
+    const url = page === "shortcuts" ? "chrome://extensions/shortcuts" : "chrome://extensions";
+    NodeChildProcess.execFile("/usr/bin/open", ["-a", "Google Chrome", url], (error) =>
       error ? reject(error) : resolve(),
     );
   });
@@ -31,17 +33,20 @@ const openChrome = () =>
 export function registerChromastoneIpc(
   isTrustedSender: (event: Electron.IpcMainInvokeEvent) => boolean,
 ): void {
-  const handle = (channel: string, action: () => void | Promise<void>) => {
+  const handle = (channel: string, action: (argument: unknown) => void | Promise<void>) => {
     Electron.ipcMain.removeHandler(channel);
-    Electron.ipcMain.handle(channel, async (event): Promise<DesktopOmnitrixChromastoneResult> => {
-      if (!isTrustedSender(event)) return { ok: false, error: "Untrusted caller" };
-      try {
-        await action();
-        return { ok: true, status: status() };
-      } catch (error) {
-        return { ok: false, error: error instanceof Error ? error.message : String(error) };
-      }
-    });
+    Electron.ipcMain.handle(
+      channel,
+      async (event, argument): Promise<DesktopOmnitrixChromastoneResult> => {
+        if (!isTrustedSender(event)) return { ok: false, error: "Untrusted caller" };
+        try {
+          await action(argument);
+          return { ok: true, status: status() };
+        } catch (error) {
+          return { ok: false, error: error instanceof Error ? error.message : String(error) };
+        }
+      },
+    );
   };
   handle("omnitrix:chromastone-status", () => {});
   handle("omnitrix:chromastone-install", () => installChromastone(NodeOS.homedir()));

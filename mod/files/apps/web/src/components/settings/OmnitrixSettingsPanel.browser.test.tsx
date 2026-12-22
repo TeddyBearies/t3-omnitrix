@@ -248,8 +248,14 @@ it("walks through installing the Chromastone extension", async () => {
     status: { ...status, installed: true },
   }));
   const read = vi.fn(async () => ({ ok: true as const, status }));
+  // like the app, every later call reports what is on disk
+  const openChrome = vi.fn(async () => ({
+    ok: true as const,
+    status: { ...status, installed: true },
+  }));
+  const reveal = vi.fn(async () => ({ ok: true as const, status: { ...status, installed: true } }));
   vi.stubGlobal("desktopBridge", {
-    omnitrix: { chromastone: { status: read, install, reveal: read, openChrome: read } },
+    omnitrix: { chromastone: { status: read, install, reveal, openChrome } },
   });
   try {
     await using screen = await render(<OmnitrixSettingsPanel />);
@@ -259,15 +265,14 @@ it("walks through installing the Chromastone extension", async () => {
       '[data-feature-id="chromastone"] img[src*="svgView"]',
     );
     await vi.waitFor(() => expect(logo?.naturalWidth).toBeGreaterThan(0));
-    await expect
-      .element(screen.getByRole("button", { name: "Show folder in Finder" }))
-      .toBeDisabled();
-    await screen.getByRole("button", { name: "Install", exact: true }).click();
+    await expect.element(screen.getByRole("button", { name: "Show folder" })).toBeDisabled();
+    await screen.getByRole("button", { name: "Set up Chromastone" }).click();
     await expect.element(screen.getByText("Version 0.1.0 installed.")).toBeInTheDocument();
-    await expect
-      .element(screen.getByRole("button", { name: "Show folder in Finder" }))
-      .toBeEnabled();
+    await expect.element(screen.getByRole("button", { name: "Show folder" })).toBeEnabled();
     expect(install).toHaveBeenCalledOnce();
+    // one press also takes you to Chrome's page and shows the folder to drag there
+    await vi.waitFor(() => expect(reveal).toHaveBeenCalledOnce());
+    expect(openChrome).toHaveBeenCalledWith("extensions");
   } finally {
     vi.unstubAllGlobals();
   }
