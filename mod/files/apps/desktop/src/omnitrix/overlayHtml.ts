@@ -96,6 +96,11 @@ export function buildNotchOverlayHtml(input: {
           <div class="tab-tools" id="tabTools">
             <div class="search-row">
               <label class="field">${notchIconSvg("search", 14)}<input id="clipSearch" type="search" placeholder="Search clips" aria-label="Search clips" autocomplete="off" spellcheck="false" /><kbd>/</kbd></label>
+              <div class="clip-views" id="clipViews" role="radiogroup" aria-label="Clips layout">
+                <button type="button" role="radio" data-clip-view="grid" aria-checked="false" title="Grid · big previews" aria-label="Grid with big previews">${notchIconSvg("layout-grid", 14)}</button>
+                <button type="button" role="radio" data-clip-view="comfy" aria-checked="true" title="List · small previews" aria-label="List with small previews">${notchIconSvg("layout-list", 14)}</button>
+                <button type="button" role="radio" data-clip-view="compact" aria-checked="false" title="Compact · icons only" aria-label="Compact list, icons only">${notchIconSvg("list", 14)}</button>
+              </div>
               <button type="button" class="square-btn" id="openScreenshotsBtn" title="Open Screenshots folder" aria-label="Open Screenshots folder">${notchIconSvg("folder", 14)}</button>
             </div>
             <div class="clip-filters" id="clipFilters" role="group" aria-label="Filter clips">

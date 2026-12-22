@@ -54,6 +54,7 @@ ${NOTCH_LOGIC_SOURCE}
   const tabTools = document.getElementById("tabTools");
   const clipSearch = document.getElementById("clipSearch");
   const clipFilters = document.getElementById("clipFilters");
+  const clipViews = document.getElementById("clipViews");
   const openScreenshotsBtn = document.getElementById("openScreenshotsBtn");
   const tabBody = document.getElementById("tabBody");
   const chatView = document.getElementById("chatView");
@@ -141,9 +142,18 @@ ${NOTCH_LOGIC_SOURCE}
   let clipboardOn = false;
   let clipQuery = "";
   let clipFilter = "all";
+  // "grid" = big previews, "comfy" = small previews, "compact" = icons only. Saved in settings.
+  let clipView = "comfy";
   let externalDragging = false;
   let copiedId = null;
   const selectedClips = new Set();
+  // Select mode: rows show checkboxes and a click selects instead of copying.
+  let clipSelecting = false;
+  // The clip the arrow keys are on (an id, so it follows the clip when it moves to the top).
+  let clipCursor = null;
+  // While set, an Undo bar is offered for the last remove or clear.
+  let clipUndo = null;
+  let clipUndoTimer = null;
   let clipTargets = false;
   let dragRoute = "";
   let clipNotice = "";
@@ -833,45 +843,130 @@ ${NOTCH_LOGIC_SOURCE}
   function clipThumb(c) {
     return c.thumb ? '<img src="' + escapeHtml(c.thumb) + '" alt="" />' : '<span class="clip-ico">' + clipIcon(c, 14) + '</span>';
   }
+  // The big preview in a grid tile: the image, the start of the text, or a large file icon.
+  function clipTileMedia(c) {
+    if (c.thumb) return '<span class="clip-tile-media"><img src="' + escapeHtml(c.thumb) + '" alt="" /></span>';
+    if (c.kind === "text" || c.kind === "link") {
+      return '<span class="clip-tile-media text"><span>' + escapeHtml(String(c.text || c.preview || "").slice(0, 320)) + '</span></span>';
+    }
+    return '<span class="clip-tile-media">' + clipIcon(c, 26) + '</span>';
+  }
+  // Grid footers name the clip; text tiles already show their words above, so just say what it is.
+  function clipTileLabel(c) {
+    if (c.kind === "link") {
+      try { return new URL(c.text).hostname.replace(/^www[.]/, ""); } catch { return "Link"; }
+    }
+    if (c.kind === "text") return "Text";
+    return c.name || c.preview;
+  }
+  function syncClipViewButtons() {
+    if (!clipViews) return;
+    clipViews.querySelectorAll("[data-clip-view]").forEach((el) => {
+      el.setAttribute("aria-checked", String(el.dataset.clipView === clipView));
+    });
+  }
+  const CLIP_LIMIT = 20;
+  const CLIP_RETENTION = "Clips stay until you quit Omnitrix, pinned ones too. Screenshots are also saved in your Screenshots folder.";
+  // Chips only for kinds you have, each with its count. One kind alone needs no chips at all.
+  function syncClipFilters() {
+    if (!clipFilters) return;
+    let shown = 0;
+    clipFilters.querySelectorAll("[data-clip-filter]").forEach((el) => {
+      const f = el.dataset.clipFilter || "all";
+      const count = f === "all" ? clips.length : filterClips(clips, "", f).length;
+      const visible = f === "all" || count > 0 || f === clipFilter;
+      el.hidden = !visible;
+      if (visible && f !== "all") shown += 1;
+      let badge = el.querySelector(".clip-filter-count");
+      if (!badge) {
+        badge = document.createElement("span");
+        badge.className = "clip-filter-count";
+        el.appendChild(badge);
+      }
+      setText(badge, f === "all" || count === 0 ? "" : String(count));
+    });
+    clipFilters.hidden = shown < 2 && clipFilter === "all";
+  }
+  // "· 14 lines" for longer text, so a one-line preview does not hide how much is there.
+  function clipLines(c) {
+    if (c.kind !== "text" || typeof c.text !== "string") return 0;
+    const lines = c.text.trim().split("\\n").length;
+    return lines > 1 ? lines : 0;
+  }
+  function visibleClips() {
+    return filterClips(clips, clipQuery, clipFilter);
+  }
+  function clipUndoBar() {
+    return clipUndo
+      ? '<div class="clip-undo" role="status"><span>' + escapeHtml(clipUndo) + '</span><button type="button" data-act="undo-clips">Undo</button></div>'
+      : "";
+  }
   function renderClipsTab() {
     tabBody.setAttribute("data-drop", "clips");
     if (dragRoute === "clips") {
       setHtml(tabBody, '<div class="clips-drop"><span class="clips-drop-ico">' + ico("clipboard", 20) + '</span><b>Drop to save to Clips</b><span>Hover “Threads” to send to a chat instead</span></div>');
       return;
     }
+    syncClipFilters();
+    const notice = clipNotice ? '<div class="thread-section-label" role="status">' + escapeHtml(clipNotice) + '</div>' : "";
     if (clips.length === 0) {
-      setHtml(tabBody, '<div class="empty">Drop a file, link, or selected text onto the notch or watch to save it.'
+      clipSelecting = false;
+      setHtml(tabBody, notice + clipUndoBar() + '<div class="empty">Drop a file, link, or selected text onto the notch or watch to save it.'
         + (clipboardOn ? '' : '<br/><button type="button" data-act="clip-on">Also collect copied items</button>')
-        + '</div>');
+        + '<span class="empty-note">' + escapeHtml(CLIP_RETENTION) + '</span></div>');
       return;
     }
-    const list = filterClips(clips, clipQuery, clipFilter);
+    const list = visibleClips();
     if (list.length === 0) {
       const emptyMsg = clipQuery
         ? 'No clips match “' + escapeHtml(clipQuery) + '”.'
         : clipFilter === "screenshots"
           ? 'No screenshots captured yet. Take a screenshot or drop one in your Screenshots folder.<br/><button type="button" data-act="open-screenshots-folder">Open Screenshots folder</button>'
           : 'No clips in this filter.';
-      setHtml(tabBody, '<div class="empty">' + emptyMsg + '</div>');
+      setHtml(tabBody, notice + clipUndoBar() + '<div class="empty">' + emptyMsg + '</div>');
       return;
     }
-    const html = '<p class="clip-retention">Clips stay until you quit Omnitrix, including pinned clips. Screenshots are also saved in your Screenshots folder.</p>' + list.map((c) =>
-      '<div class="clip-row' + (c.pinned ? " pinned" : "") + '" data-clip="' + escapeHtml(c.id) + '">'
-      + '<input type="checkbox" aria-label="Select ' + escapeHtml(c.name || c.preview) + '" data-select-clip="' + escapeHtml(c.id) + '" ' + (selectedClips.has(c.id) ? "checked" : "") + ' />'
-      + clipThumb(c)
-      + '<span class="clip-text">' + escapeHtml(c.preview) + '</span>'
-      + (c.source === "screenshot" ? '<span class="clip-tag">Shot</span>' : '')
-      + '<span class="row-time">' + (copiedId === c.id ? "Copied" : escapeHtml(relTime(c.copiedAt))) + '</span>'
-      + '<span class="clip-actions">'
-      + (c.kind !== "file" ? '<button type="button" class="icon-btn" title="Copy" aria-label="Copy clip" data-act="copy-clip" data-clip="' + escapeHtml(c.id) + '">' + ico("copy", 13) + '</button>' : '')
-      + '<button type="button" class="icon-btn" title="Attach to…" aria-label="Attach clip" data-act="send-clip" data-clip="' + escapeHtml(c.id) + '">' + ico("corner-down-left", 13) + '</button>'
-      + '<button type="button" class="icon-btn" title="Remove" aria-label="Remove clip" data-act="remove-clip" data-clip="' + escapeHtml(c.id) + '">' + ico("x", 13) + '</button>'
-      + '<button type="button" class="icon-btn pin-btn' + (c.pinned ? " on" : "") + '" title="' + (c.pinned ? "Unpin" : "Pin for this session") + '" aria-label="' + (c.pinned ? "Unpin" : "Pin") + '" data-act="pin-clip" data-clip="' + escapeHtml(c.id) + '">' + ico(c.pinned ? "pin-off" : "pin", 13) + '</button>'
-      + '</span>'
-      + '</div>'
-    ).join("") + '<button type="button" class="more-row" data-act="clear-clips">' + (clips.some((c) => c.pinned) ? "Clear unpinned" : "Clear history") + '</button>';
-    const actions = selectedClips.size ? '<button type="button" class="more-row" data-act="attach-selected">Attach selected (' + selectedClips.size + ')…</button>' : "";
-    setHtml(tabBody, (clipNotice ? '<div class="thread-section-label" role="status">' + escapeHtml(clipNotice) + '</div>' : "") + actions + html);
+    if (clipCursor && !list.some((c) => c.id === clipCursor)) clipCursor = null;
+    const grid = clipView === "grid";
+    const selecting = clipSelecting || selectedClips.size > 0;
+    const rows = list.map((c, i) => {
+      const id = escapeHtml(c.id);
+      const label = escapeHtml(c.name || c.preview);
+      const lines = !grid && clipView !== "compact" ? clipLines(c) : 0;
+      const hint = selecting ? "Click to select" : c.kind === "file" ? "⌘-click to select" : "Click to copy · ⌘-click to select";
+      return '<div class="clip-row' + (grid ? " clip-tile" : "") + (c.pinned ? " pinned" : "") + (copiedId === c.id ? " copied" : "")
+        + (clipCursor === c.id ? " kb-active" : "") + (selectedClips.has(c.id) ? " selected" : "")
+        + '" title="' + hint + (i < 9 && !selecting ? " (⌘" + (i + 1) + ")" : "") + '" data-clip="' + id + '">'
+        + '<input type="checkbox" aria-label="Select ' + label + '" data-select-clip="' + id + '" ' + (selectedClips.has(c.id) ? "checked" : "") + ' />'
+        + (grid ? clipTileMedia(c) : clipView === "compact" ? '<span class="clip-ico">' + clipIcon(c, 13) + '</span>' : clipThumb(c))
+        + (grid ? '<span class="clip-tile-foot">' : '')
+        + '<span class="clip-text">' + escapeHtml(grid ? clipTileLabel(c) : c.preview) + '</span>'
+        + (lines ? '<span class="clip-meta">' + lines + ' lines</span>' : '')
+        + (c.source === "screenshot" ? '<span class="clip-tag">Shot</span>' : '')
+        + '<span class="row-time">' + (copiedId === c.id ? "Copied" : escapeHtml(relTime(c.copiedAt))) + '</span>'
+        + (grid ? '</span>' : '')
+        + '<span class="clip-actions">'
+        + '<button type="button" class="icon-btn" title="Attach to… (⌘↩)" aria-label="Attach clip" data-act="send-clip" data-clip="' + id + '">' + ico("corner-down-left", 13) + '</button>'
+        + '<button type="button" class="icon-btn pin-btn' + (c.pinned ? " on" : "") + '" title="' + (c.pinned ? "Unpin (P)" : "Pin for this session (P)") + '" aria-label="' + (c.pinned ? "Unpin" : "Pin") + '" data-act="pin-clip" data-clip="' + id + '">' + ico(c.pinned ? "pin-off" : "pin", 13) + '</button>'
+        + '<button type="button" class="icon-btn" title="Remove (⌫)" aria-label="Remove clip" data-act="remove-clip" data-clip="' + id + '">' + ico("x", 13) + '</button>'
+        + '</span>'
+        + '</div>';
+    }).join("");
+    const nearFull = clips.length >= CLIP_LIMIT - 2;
+    const foot = selecting
+      ? '<div class="clip-foot selecting" role="toolbar" aria-label="Selected clips">'
+        + '<span class="clip-count">' + (selectedClips.size ? selectedClips.size + " selected" : "Click clips to select") + '</span>'
+        + '<button type="button" class="clip-foot-primary" data-act="attach-selected"' + (selectedClips.size ? "" : " disabled") + '>Attach…</button>'
+        + '<button type="button" data-act="select-done">Done</button></div>'
+      : '<div class="clip-foot">'
+        + '<button type="button" data-act="select-clips">Select</button>'
+        + '<span class="clip-count' + (nearFull ? " near-full" : "") + '" title="' + escapeHtml(CLIP_RETENTION + " Older clips make room for new ones after " + CLIP_LIMIT + ".") + '">'
+        + clips.length + ' / ' + CLIP_LIMIT + '</span>'
+        + '<button type="button" data-act="clear-clips">' + (clips.some((c) => c.pinned) ? "Clear unpinned" : "Clear history") + '</button></div>';
+    setHtml(tabBody, notice + clipUndoBar()
+      + '<div class="clip-list view-' + clipView + (selecting ? " selecting" : "") + '">' + rows + '</div>' + foot);
+    const active = clipCursor ? tabBody.querySelector(".clip-row.kb-active") : null;
+    if (active && active.scrollIntoView) active.scrollIntoView({ block: "nearest" });
   }
 
   // ---------- Attach picker (1A): replaces the whole drawer body while you choose a chat ----------
@@ -955,6 +1050,7 @@ ${NOTCH_LOGIC_SOURCE}
     const ids = attachIds.slice();
     closeAttach(true);
     selectedClips.clear();
+    clipSelecting = false;
     if (env && id) openChat(env, id);
     else openChat();
     addChatClips(chatKey(chat), ids);
@@ -997,10 +1093,88 @@ ${NOTCH_LOGIC_SOURCE}
     Array.from(tabBody.querySelectorAll("[data-select-clip]")).find((el) => el.dataset.selectClip === id)?.focus();
   });
 
+  function clipsShown() {
+    return activeTab === "clips" && !chat && !attachOpen;
+  }
+  function toggleClipSelection(id) {
+    if (selectedClips.has(id)) selectedClips.delete(id);
+    else selectedClips.add(id);
+    renderClipsTab();
+  }
+  function endClipSelecting() {
+    clipSelecting = false;
+    selectedClips.clear();
+    renderClipsTab();
+  }
+  // Removing and clearing can be undone for a few seconds.
+  function offerClipUndo(text) {
+    clearTimeout(clipUndoTimer);
+    clipUndo = text;
+    clipUndoTimer = setTimeout(() => {
+      clipUndo = null;
+      if (clipsShown()) renderClipsTab();
+    }, 5000);
+  }
+  function removeClip(clipId) {
+    if (clipCursor === clipId) {
+      const list = visibleClips();
+      const at = list.findIndex((c) => c.id === clipId);
+      const next = list[at + 1] || list[at - 1];
+      clipCursor = next ? next.id : null;
+    }
+    void bridge.updateClip("remove", clipId).then((ok) => {
+      if (ok) offerClipUndo("Clip removed");
+      if (clipsShown()) renderClipsTab();
+    }, () => {
+      clipNotice = "Couldn’t remove clip";
+      renderClipsTab();
+    });
+  }
+  function undoClipRemoval() {
+    clearTimeout(clipUndoTimer);
+    clipUndo = null;
+    void bridge.updateClip("restore", "").then((ok) => {
+      if (!ok) clipNotice = "Those clips are gone now";
+      if (clipsShown()) renderClipsTab();
+    }, () => undefined);
+    renderClipsTab();
+  }
+
+  // Copies a clip back to the clipboard and shows "Copied" on its row for a moment.
+  let copiedTimer = null;
+  function copyClip(clipId) {
+    const done = (ok) => {
+      clearTimeout(copiedTimer);
+      if (ok) {
+        copiedId = clipId;
+        clipNotice = "";
+        copiedTimer = setTimeout(() => {
+          copiedId = null;
+          if (activeTab === "clips" && !chat && !attachOpen) renderClipsTab();
+        }, 1400);
+      } else {
+        clipNotice = "Couldn’t copy clip";
+      }
+      if (activeTab === "clips" && !chat && !attachOpen) renderClipsTab();
+    };
+    void bridge.updateClip("copy", clipId).then(done, () => done(false));
+  }
+
   // One delegated listener for everything inside the tab body, so re-rendering never loses handlers.
   tabBody.addEventListener("click", (e) => {
     const el = e.target && e.target.closest ? e.target.closest("[data-act]") : null;
-    if (!el) return;
+    if (!el) {
+      // A plain click on a clip row copies it, like any clipboard manager. ⌘- or shift-click selects.
+      const row = e.target && e.target.closest ? e.target.closest(".clip-row[data-clip]") : null;
+      if (!row || (e.target.closest && e.target.closest("input"))) return;
+      const clip = clips.find((c) => c.id === row.getAttribute("data-clip"));
+      if (!clip) return;
+      clipCursor = clip.id;
+      if (e.metaKey || e.shiftKey || clipSelecting || selectedClips.size > 0) return toggleClipSelection(clip.id);
+      if (clip.kind !== "file") copyClip(clip.id);
+      else renderClipsTab();
+      return;
+    }
     e.stopPropagation();
     const act = el.getAttribute("data-act");
     const env = el.getAttribute("data-env");
@@ -1048,24 +1222,13 @@ ${NOTCH_LOGIC_SOURCE}
       bridge.dispatchAction({ type: "set-clipboard", surface: "notch", enabled: true });
       return render();
     }
-    if (act === "copy-clip" && clipId) {
-      void bridge.updateClip("copy", clipId).then((ok) => {
-        if (ok) copiedId = clipId;
-        else clipNotice = "Couldn’t copy clip";
-        if (activeTab === "clips" && !chat) renderClipsTab();
-      }).catch(() => {
-        clipNotice = "Couldn’t copy clip";
-        if (activeTab === "clips" && !chat) renderClipsTab();
-      });
-      return;
+    if (act === "remove-clip" && clipId) return removeClip(clipId);
+    if (act === "undo-clips") return undoClipRemoval();
+    if (act === "select-clips") {
+      clipSelecting = true;
+      return renderClipsTab();
     }
-    if (act === "remove-clip" && clipId) {
-      void bridge.updateClip("remove", clipId).catch(() => {
-        clipNotice = "Couldn’t remove clip";
-        renderClipsTab();
-      });
-      return;
-    }
+    if (act === "select-done") return endClipSelecting();
     if (act === "pin-clip" && clipId) {
       const clip = clips.find((c) => c.id === clipId);
       return bridge.dispatchAction({ type: "pin-clip", id: clipId, pinned: !(clip && clip.pinned) });
@@ -1078,7 +1241,12 @@ ${NOTCH_LOGIC_SOURCE}
     if (act === "open-screenshots-folder") {
       return bridge.dispatchAction({ type: "open-screenshots-folder" });
     }
-    if (act === "clear-clips") return bridge.dispatchAction({ type: "clear-clips" });
+    if (act === "clear-clips") {
+      const cleared = clips.filter((c) => !c.pinned).length;
+      bridge.dispatchAction({ type: "clear-clips" });
+      if (cleared) offerClipUndo(cleared === 1 ? "1 clip cleared" : cleared + " clips cleared");
+      return;
+    }
     if (act === "open-t3") {
       bridge.dispatchAction({ type: "deep-link", route: "new" });
       return setMode("compact");
@@ -1087,7 +1255,22 @@ ${NOTCH_LOGIC_SOURCE}
 
   clipSearch.addEventListener("input", () => {
     clipQuery = clipSearch.value;
+    clipCursor = null;
     renderClipsTab();
+  });
+  // From search: ↓ moves into the list, Return copies the top match.
+  clipSearch.addEventListener("keydown", (e) => {
+    const list = visibleClips();
+    if (e.key === "ArrowDown" && list.length) {
+      e.preventDefault();
+      clipCursor = list[0].id;
+      clipSearch.blur();
+      renderClipsTab();
+    } else if (e.key === "Enter" && !e.isComposing && list.length && list[0].kind !== "file") {
+      e.preventDefault();
+      clipCursor = list[0].id;
+      copyClip(list[0].id);
+    }
   });
   if (clipFilters) {
     clipFilters.addEventListener("click", (e) => {
@@ -1101,6 +1284,25 @@ ${NOTCH_LOGIC_SOURCE}
       });
       renderClipsTab();
       applyAdaptiveSize();
+    });
+  }
+  if (clipViews) {
+    clipViews.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-clip-view]");
+      if (!btn || btn.dataset.clipView === clipView) return;
+      clipView = btn.dataset.clipView;
+      syncClipViewButtons();
+      bridge.dispatchAction({ type: "set-notch-clip-view", view: clipView });
+      renderClipsTab();
+      applyAdaptiveSize();
+    });
+    clipViews.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      e.preventDefault();
+      const order = ["grid", "comfy", "compact"];
+      const next = order[(order.indexOf(clipView) + (e.key === "ArrowRight" ? 1 : 2)) % 3];
+      clipViews.querySelector('[data-clip-view="' + next + '"]')?.click();
+      clipViews.querySelector('[data-clip-view="' + next + '"]')?.focus();
     });
   }
   if (openScreenshotsBtn) {
@@ -2687,6 +2889,53 @@ ${NOTCH_LOGIC_SOURCE}
     } catch { showCaptureNotice("Couldn’t capture the drop"); }
   });
 
+  // Clips keys: ↑/↓ move, Return copies, ⌘Return attaches, ⌫ removes, P pins, ⌘1–9 copy the nth clip.
+  function clipKeys(e) {
+    const list = visibleClips();
+    if (!list.length) return;
+    const at = list.findIndex((c) => c.id === clipCursor);
+    const current = at >= 0 ? list[at] : null;
+    const plain = !e.metaKey && !e.ctrlKey && !e.altKey;
+    if (e.metaKey && e.key >= "1" && e.key <= "9") {
+      const clip = list[Number(e.key) - 1];
+      if (!clip || clip.kind === "file") return;
+      e.preventDefault();
+      clipCursor = clip.id;
+      return copyClip(clip.id);
+    }
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && plain) {
+      e.preventDefault();
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      clipCursor = list[at < 0 ? (step > 0 ? 0 : list.length - 1) : (at + step + list.length) % list.length].id;
+      return renderClipsTab();
+    }
+    if (!current) return;
+    if (e.key === "Enter" && e.metaKey) {
+      e.preventDefault();
+      selectedClips.clear();
+      selectedClips.add(current.id);
+      return openAttach([current.id]);
+    }
+    if (e.key === "Enter" && plain) {
+      e.preventDefault();
+      if (clipSelecting || selectedClips.size > 0) return toggleClipSelection(current.id);
+      if (current.kind !== "file") copyClip(current.id);
+      return;
+    }
+    if (e.key === " " && plain) {
+      e.preventDefault();
+      return toggleClipSelection(current.id);
+    }
+    if ((e.key === "Backspace" || e.key === "Delete") && plain) {
+      e.preventDefault();
+      return removeClip(current.id);
+    }
+    if ((e.key === "p" || e.key === "P") && plain) {
+      e.preventDefault();
+      return bridge.dispatchAction({ type: "pin-clip", id: current.id, pinned: !current.pinned });
+    }
+  }
+
   // ---------- Keyboard ----------
   // Esc steps back (chat → list → closed). Not typing: ←/→ tabs, ↑/↓ rows, Enter opens, A allows, / searches clips.
   window.addEventListener("keydown", (e) => {
@@ -2713,9 +2962,14 @@ ${NOTCH_LOGIC_SOURCE}
         projectScope = "";
         kbIndex = 0;
         renderThreadsTab();
-      } else if (document.activeElement === clipSearch && clipSearch.value) {
+      } else if (activeTab === "clips" && (clipSelecting || selectedClips.size > 0)) {
+        endClipSelecting();
+      } else if (activeTab === "clips" && clipSearch.value) {
         clipSearch.value = "";
         clipQuery = "";
+        renderClipsTab();
+      } else if (activeTab === "clips" && clipCursor) {
+        clipCursor = null;
         renderClipsTab();
       } else {
         setMode("compact");
@@ -2745,6 +2999,7 @@ ${NOTCH_LOGIC_SOURCE}
       bridge.setMouseInteractive(true, true);
       return setTimeout(() => clipSearch.focus(), 20);
     }
+    if (activeTab === "clips") return clipKeys(e);
     if (activeTab !== "threads") return;
     if (e.key === "/") {
       e.preventDefault();
@@ -2835,6 +3090,10 @@ ${NOTCH_LOGIC_SOURCE}
       cfg.notchPinnedThreads.forEach((key) => pinnedThreads.add(key));
     }
     clipboardOn = Boolean(cfg.notchClipboard);
+    if (cfg.notchClipView === "grid" || cfg.notchClipView === "comfy" || cfg.notchClipView === "compact") {
+      clipView = cfg.notchClipView;
+    }
+    syncClipViewButtons();
     if (!gotDefaults || cfg.notchDefaultView !== previous.notchDefaultView) {
       viewScope = cfg.notchDefaultView || "overview";
     }

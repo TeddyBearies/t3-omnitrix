@@ -191,8 +191,8 @@
     },
     {
       "file": "05-packages.patch",
-      "sha256": "4d14d1ba3aa6a004bab8053facc9ab46ee26dccab5364c7a55b816653a966bd3",
-      "bytes": 123287,
+      "sha256": "ab369e7fd9561335d8111ce898ebbdca426b51f31b3c864e1c2d5ef233b0bded",
+      "bytes": 123537,
       "fileCount": 43,
       "files": [
         ".gitignore",
@@ -259,18 +259,18 @@
     },
     {
       "path": "apps/desktop/src/omnitrix/OmnitrixOverlayManager.ts",
-      "sha256": "db1990448f748bbc3db2de477a691aa6cf3c828c859121fde4de86af38c7b995",
-      "bytes": 66959
+      "sha256": "74d592578989a6ae3dcaac770be0696e8a40d30a97e88d3be38a2f626531988a",
+      "bytes": 67280
     },
     {
       "path": "apps/desktop/src/omnitrix/clipboardHistory.test.ts",
-      "sha256": "e8c7c8653b728006761a18f3390f832a4d806e5862503714fc9dd952bca64b79",
-      "bytes": 3291
+      "sha256": "051aa214a452a4c091dffa11f268915ef3b460e16a4760a3e35feebc55779f6c",
+      "bytes": 7634
     },
     {
       "path": "apps/desktop/src/omnitrix/clipboardHistory.ts",
-      "sha256": "fa0dc62c1c6898bf0955b19f368ca548c5449d1c1bc4b95cf306e54c2f4b24a4",
-      "bytes": 12841
+      "sha256": "74adc2e237caa9c07d1fec2a9c37235b197c7089f60e28c95ac0740a0d4279be",
+      "bytes": 18370
     },
     {
       "path": "apps/desktop/src/omnitrix/dialGeometry.test.ts",
@@ -309,8 +309,8 @@
     },
     {
       "path": "apps/desktop/src/omnitrix/notchIcons.ts",
-      "sha256": "4665e6107d050c8961c452509610413efaa01f7ff17da930ac502433abd09ed3",
-      "bytes": 6669
+      "sha256": "591b7cc8067a9a904047a443b2e0929b32f7576c07a678acadd4a5e7e2b4cc95",
+      "bytes": 7211
     },
     {
       "path": "apps/desktop/src/omnitrix/notchLogic.test.ts",
@@ -324,18 +324,18 @@
     },
     {
       "path": "apps/desktop/src/omnitrix/notchOverlay.dom.test.ts",
-      "sha256": "4fc6f36fb6ee5c11e214d35d36c668bb8bda7997a78b20616d2331f9ff268d8d",
-      "bytes": 53319
+      "sha256": "c54eac948abff5d4bb00152860edae407c04fd293f4f16fb1283ae9d6ab0333b",
+      "bytes": 57432
     },
     {
       "path": "apps/desktop/src/omnitrix/notchScript.ts",
-      "sha256": "74955f3d2dd3201729d69707deb695dcbec68bb66d953f46bad05695d349eae1",
-      "bytes": 134728
+      "sha256": "be4cc771cb21a5df1dde65d832f84842c8223bb682bb4717dffba1ce19775a10",
+      "bytes": 145876
     },
     {
       "path": "apps/desktop/src/omnitrix/notchStyles.ts",
-      "sha256": "9758027c1e957330e7999758369840c3bc6de8ddf8af5ed7bc4384fc25188531",
-      "bytes": 58897
+      "sha256": "d1f5de4eaa0d75890c3c7649d8d36e6e8ce91f12939a2d6def368b3bd538a778",
+      "bytes": 64668
     },
     {
       "path": "apps/desktop/src/omnitrix/omnitrixOverlaySmoke.e2e.mjs",
@@ -344,8 +344,8 @@
     },
     {
       "path": "apps/desktop/src/omnitrix/overlayHtml.ts",
-      "sha256": "74350965e35cb7f46b72bc1b5469b535b57ac64b24f8688e6f8d276259b7fb02",
-      "bytes": 11791
+      "sha256": "7b3696aba9c514c990a3aeef0e4b381846903be5b9e28255b0c23ecc8739d159",
+      "bytes": 12522
     },
     {
       "path": "apps/desktop/src/omnitrix/screenshotWatcher.test.ts",
@@ -674,8 +674,8 @@
     },
     {
       "path": "apps/web/src/components/omnitrix/OmnitrixDesktopBridge.tsx",
-      "sha256": "2ee856b5a9d9e4a7715707336fb4ff1200d149d70d4d3a46e5c503b7686515c9",
-      "bytes": 60229
+      "sha256": "8a319816ec951bb7ba801d16fe953aa4e77b632a7f87ade156c6dae3087c292c",
+      "bytes": 60444
     },
     {
       "path": "apps/web/src/components/omnitrix/OmnitrixDesktopDialRoot.tsx",
@@ -734,13 +734,13 @@
     },
     {
       "path": "apps/web/src/components/omnitrix/notchPreferences.test.ts",
-      "sha256": "2d81c94fb3a56709d31bcf969060ac6b1fe8f17cdf1d280350fb7b39752c0328",
-      "bytes": 1930
+      "sha256": "fc098a686a2a1f939cff8e16484ce234232b8fc3294ac446d646987c658f21a8",
+      "bytes": 2127
     },
     {
       "path": "apps/web/src/components/omnitrix/notchPreferences.ts",
-      "sha256": "d92cdf1bec52ab460dc04f134cbeb132df6b1b3bae4e483a028343e1cdb3df69",
-      "bytes": 5545
+      "sha256": "038762afa0d65f0ce7c3e72ceac8818ca79da9e2fc72aef325ccedec6b652218",
+      "bytes": 5899
     },
     {
       "path": "apps/web/src/components/omnitrix/notchSendAttachments.ts",

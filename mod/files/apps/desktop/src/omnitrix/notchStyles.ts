@@ -922,9 +922,96 @@ export function buildNotchStyles(input: {
   .tab-body.drop-hover .clips-drop { border: 1.5px solid #6EE7B7; background: #12251D; }
   .tab-body.drop-hover .clips-drop span:not(.clips-drop-ico) { color: #A7F3D0; }
   .clip-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .clip-actions { display: flex; gap: 3px; }
-  .clip-row .row-time { display: none; }
-  .clip-retention { margin: 0; color: var(--muted); font-size: 10px; }
+  /* Rows stay calm: the time shows until you hover or arrow onto a row, then its actions do. */
+  .clip-actions { display: none; gap: 3px; }
+  .clip-row:hover .clip-actions, .clip-row:focus-within .clip-actions, .clip-row.kb-active .clip-actions { display: flex; }
+  .clip-row .row-time { flex-shrink: 0; color: var(--muted); font-size: 10px; }
+  .clip-row:hover .row-time, .clip-row:focus-within .row-time, .clip-row.kb-active .row-time { display: none; }
+  .clip-row.copied { border-color: rgba(52, 211, 153, 0.55); }
+  .clip-row.copied .row-time { display: inline; color: #6ee7b7; font-weight: 600; }
+  .clip-row.kb-active { background: #12251D; border-color: #2C6B52; }
+  .clip-row.selected { background: rgba(16, 185, 129, 0.12); border-color: rgba(52, 211, 153, 0.45); }
+  .clip-meta { flex-shrink: 0; color: var(--muted); font-size: 10px; }
+  .clip-row input[type="checkbox"] { display: none; flex-shrink: 0; margin: 0; accent-color: #10B981; }
+  .selecting .clip-row input[type="checkbox"] { display: block; }
+  .clip-filter-count { margin-left: 4px; opacity: 0.7; font-variant-numeric: tabular-nums; }
+  .clip-filter-count:empty { display: none; }
+  .clip-filter[hidden], .clip-filters[hidden] { display: none; }
+  .clip-foot {
+    position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 6px; flex-shrink: 0;
+    margin-top: 2px; padding: 4px 2px 0; background: linear-gradient(transparent, var(--obsidian) 35%);
+  }
+  .clip-foot button {
+    border: none; background: transparent; color: var(--muted); cursor: pointer;
+    font: inherit; font-size: 10.5px; font-weight: 600; padding: 5px 6px; border-radius: 7px;
+  }
+  .clip-foot button:hover:not(:disabled) { color: #6EE7B7; }
+  .clip-foot button:disabled { opacity: 0.45; cursor: default; }
+  .clip-foot .clip-foot-primary { background: #12251D; color: #A7F3D0; }
+  .clip-count { flex: 1; text-align: center; color: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+  .clip-foot.selecting .clip-count { text-align: left; padding-left: 4px; color: var(--text); }
+  .clip-count.near-full { color: #FCD34D; }
+  .clip-undo {
+    position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding: 5px 6px 5px 10px; border-radius: 9px;
+    background: #12251D; border: 1px solid #2C6B52; color: #A7F3D0; font-size: 10.5px;
+    animation: tabFadeIn 220ms var(--spring) both;
+  }
+  .clip-undo span { flex: 1; }
+  .clip-undo button {
+    border: none; border-radius: 6px; padding: 3px 8px; cursor: pointer;
+    background: rgba(16, 185, 129, 0.22); color: #ECFDF5; font: inherit; font-size: 10.5px; font-weight: 650;
+  }
+  .clip-undo button:hover { background: rgba(16, 185, 129, 0.36); }
+  .empty-note { display: block; margin-top: 8px; font-size: 10px; opacity: 0.75; }
+  /* Layout toggle: grid (big previews) · list (small previews) · compact (icons only). */
+  .clip-views {
+    display: flex; align-items: center; gap: 2px; height: 32px; padding: 2px; flex-shrink: 0; box-sizing: border-box;
+    background: #101412; border: 1px solid #232b27; border-radius: 10px;
+  }
+  .clip-views button {
+    width: 26px; height: 26px; display: grid; place-items: center; cursor: pointer;
+    border: 0; border-radius: 7px; background: none; color: #7d8681;
+    transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
+  }
+  .clip-views button:hover { color: var(--text); }
+  .clip-views button[aria-checked="true"] { background: #12251D; color: #6EE7B7; }
+  .clip-list { display: flex; flex-direction: column; gap: 4px; flex-shrink: 0; }
+  .clip-list.view-compact { gap: 2px; }
+  .view-compact .clip-row { padding: 4px 8px; border-radius: 8px; gap: 7px; }
+  .view-compact .clip-ico { width: 18px; height: 18px; background: none; }
+  .view-compact .clip-actions .icon-btn { width: 20px; height: 20px; }
+  .view-compact .clip-row { font-size: 10.5px; min-height: 28px; box-sizing: border-box; }
+  .view-compact .clip-row input[type="checkbox"] { width: 12px; height: 12px; }
+  .clip-list.view-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .clip-tile {
+    position: relative; flex-direction: column; align-items: stretch; gap: 5px; padding: 5px; min-width: 0;
+  }
+  .clip-tile-media {
+    display: grid; place-items: center; height: 92px; overflow: hidden; border-radius: 7px;
+    background: #0c100e; color: var(--muted);
+  }
+  .clip-tile .clip-tile-media img { width: 100%; height: 100%; object-fit: cover; border: 0; border-radius: 0; }
+  .clip-tile-media.text {
+    display: block; padding: 7px 8px; box-sizing: border-box;
+    font-size: 10px; line-height: 1.35; color: #c9d1cc; text-align: left;
+  }
+  .clip-tile-media.text > span {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden;
+    white-space: pre-wrap; word-break: break-word;
+  }
+  .clip-tile-foot { display: flex; align-items: center; gap: 5px; min-width: 0; padding: 0 2px; font-size: 10.5px; }
+  .clip-tile .row-time, .clip-tile:hover .row-time, .clip-tile.kb-active .row-time { display: inline; }
+  .clip-tile .clip-tag { font-size: 8.5px; }
+  .clip-tile input[type="checkbox"] { position: absolute; top: 9px; left: 9px; z-index: 1; }
+  .clip-tile .clip-actions {
+    display: flex; position: absolute; top: 8px; right: 8px; padding: 2px; border-radius: 8px;
+    background: rgba(8, 11, 10, 0.82); opacity: 0; pointer-events: none; transition: opacity var(--dur-fast) ease;
+  }
+  .clip-tile:hover .clip-actions, .clip-tile:focus-within .clip-actions, .clip-tile.kb-active .clip-actions { opacity: 1; pointer-events: auto; }
+  /* Select mode: a click selects, so the row's own buttons step aside and the time stays. */
+  .selecting .clip-row .clip-actions { display: none; }
+  .selecting .clip-row .row-time { display: inline; }
+  .clip-tile.pinned .clip-tile-media { box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.35); }
   .clip-actions .icon-btn { width: 22px; height: 22px; border-radius: 6px; }
   .clip-row.pinned { border-color: rgba(16, 185, 129, 0.22); }
   .pin-btn.on { color: #6EE7B7; border-color: rgba(16, 185, 129, 0.45); }

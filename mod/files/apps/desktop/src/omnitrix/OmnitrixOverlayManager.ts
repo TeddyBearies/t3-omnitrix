@@ -208,6 +208,7 @@ function readInitialOverlayConfig(stateDir: string): DesktopOmnitrixOverlayConfi
         overviewResults: boolean;
         overviewRecent: boolean;
         chatHeight: number;
+        clipView: unknown;
       }>;
     };
     // Watch switched off: no dial window and no dial hotkey from the first frame, before the UI syncs.
@@ -298,6 +299,9 @@ function readInitialOverlayConfig(stateDir: string): DesktopOmnitrixOverlayConfi
       ...(typeof n?.overviewRecent === "boolean" ? { notchOverviewRecent: n.overviewRecent } : {}),
       ...(typeof n?.chatHeight === "number" && Number.isFinite(n.chatHeight)
         ? { notchChatHeight: n.chatHeight }
+        : {}),
+      ...(n?.clipView === "grid" || n?.clipView === "comfy" || n?.clipView === "compact"
+        ? { notchClipView: n.clipView }
         : {}),
     };
   } catch {
@@ -1402,6 +1406,8 @@ export function startOmnitrixOverlayManager(input: {
         },
       );
     }
+    // Brings back what the last remove or "Clear history" took, for the Undo toast.
+    if (action === "restore") return clipboardHistory.restore();
     if (typeof value !== "string") return false;
     if (action === "remove") return clipboardHistory.remove(value);
     if (action === "copy") return clipboardHistory.copy(value);

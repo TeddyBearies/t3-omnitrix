@@ -329,7 +329,7 @@ index c005fdd03900df4ef6ee9537ef7f4419209d5b12..806501cae822892176874e142ab34e90
  export * from "./review.ts";
  export * from "./mcpApps.ts";
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index 77a523c03608f6de2b0b87afbcb5230e53eec38e..72b15e601ddd5338d43196a413910fc64481df33 100644
+index 77a523c03608f6de2b0b87afbcb5230e53eec38e..6e21cf365145e7c713c233a9ef449734f529dc5a 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
 @@ -1,5 +1,6 @@
@@ -339,7 +339,7 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..72b15e601ddd5338d43196a413910fc6
  
  import { SnapShotSource } from "./chatAttachment.ts";
  import { EnvironmentId, PortSchema, TrimmedNonEmptyString } from "./baseSchemas.ts";
-@@ -1222,6 +1223,544 @@ export interface DesktopBridge {
+@@ -1222,6 +1223,550 @@ export interface DesktopBridge {
      onRequest: (listener: (request: DesktopAppActivationRequest) => void) => () => void;
    };
    preview: DesktopPreviewBridge;
@@ -401,6 +401,8 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..72b15e601ddd5338d43196a413910fc6
 +  readonly notchOverviewRecent?: boolean;
 +  /** Height in px of the notch chat's reading area, set by dragging its resize grip. */
 +  readonly notchChatHeight?: number;
++  /** Clips tab layout: big previews, small previews, or icons only. */
++  readonly notchClipView?: "grid" | "comfy" | "compact";
 +  readonly dialFileDrop?: boolean;
 +}
 +
@@ -822,6 +824,7 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..72b15e601ddd5338d43196a413910fc6
 +  | { readonly type: "mark-thread-seen"; readonly environmentId: string; readonly threadId: string }
 +  | { readonly type: "pin-notch-thread"; readonly key: string; readonly pinned: boolean }
 +  | { readonly type: "set-notch-chat-height"; readonly height: number }
++  | { readonly type: "set-notch-clip-view"; readonly view: "grid" | "comfy" | "compact" }
 +  | { readonly type: "open-settings" }
 +  | { readonly type: "open-model-settings" }
 +  | { readonly type: "open-new-thread-page" }
@@ -871,7 +874,10 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..72b15e601ddd5338d43196a413910fc6
 +  ) => Promise<DesktopOmnitrixCaptureResult>;
 +  readClips?: (ids: ReadonlyArray<string>) => Promise<DesktopOmnitrixClipContents>;
 +  listClips?: () => Promise<ReadonlyArray<DesktopOmnitrixClip>>;
-+  updateClip?: (action: "copy" | "remove" | "pin" | "unpin", id: string) => Promise<boolean>;
++  updateClip?: (
++    action: "copy" | "remove" | "pin" | "unpin" | "restore",
++    id: string,
++  ) => Promise<boolean>;
 +  attachClips?: (
 +    action: Extract<DesktopOmnitrixAction, { type: "attach-clips" }>,
 +  ) => Promise<boolean>;

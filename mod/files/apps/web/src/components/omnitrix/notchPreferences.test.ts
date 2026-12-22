@@ -46,6 +46,7 @@ describe("notch preferences", () => {
       notchOverviewResults: true,
       notchOverviewRecent: true,
       notchChatHeight: 372,
+      notchClipView: "comfy",
     });
   });
 
@@ -53,5 +54,7 @@ describe("notch preferences", () => {
     expect(normalizeNotchPreferences({ chatHeight: 9999 }).chatHeight).toBe(560);
     expect(normalizeNotchPreferences({ chatHeight: 20 }).chatHeight).toBe(160);
     expect(normalizeNotchPreferences({ chatHeight: "tall" }).chatHeight).toBe(372);
+    expect(normalizeNotchPreferences({ clipView: "grid" }).clipView).toBe("grid");
+    expect(normalizeNotchPreferences({ clipView: "huge" }).clipView).toBe("comfy");
   });
 });

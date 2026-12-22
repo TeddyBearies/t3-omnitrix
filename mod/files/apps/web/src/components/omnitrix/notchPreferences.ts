@@ -23,6 +23,8 @@ export interface OmnitrixNotchPreferences {
   readonly overviewRecent: boolean;
   /** Notch chat reading-area height in px, set by dragging its resize grip. */
   readonly chatHeight: number;
+  /** Clips tab layout: big previews, small previews, or icons only. */
+  readonly clipView: "grid" | "comfy" | "compact";
 }
 
 export const DEFAULT_OMNITRIX_NOTCH_PREFS: OmnitrixNotchPreferences = {
@@ -41,6 +43,7 @@ export const DEFAULT_OMNITRIX_NOTCH_PREFS: OmnitrixNotchPreferences = {
   overviewResults: true,
   overviewRecent: true,
   chatHeight: 372,
+  clipView: "comfy",
 };
 
 function bool(value: unknown, fallback: boolean): boolean {
@@ -61,6 +64,10 @@ export function normalizeNotchPreferences(raw: unknown): OmnitrixNotchPreference
       typeof input.chatHeight === "number" && Number.isFinite(input.chatHeight)
         ? Math.max(160, Math.min(560, Math.round(input.chatHeight)))
         : d.chatHeight,
+    clipView:
+      input.clipView === "grid" || input.clipView === "compact" || input.clipView === "comfy"
+        ? input.clipView
+        : d.clipView,
     pillOnNonNotch: bool(input.pillOnNonNotch, d.pillOnNonNotch),
     fileDrop: bool(input.fileDrop, d.fileDrop),
     preventMissionControl: bool(input.preventMissionControl, d.preventMissionControl),
@@ -131,6 +138,7 @@ export function notchPrefsToOverlayConfig(
   | "notchOverviewResults"
   | "notchOverviewRecent"
   | "notchChatHeight"
+  | "notchClipView"
 > {
   return {
     notchPillOnNonNotch: prefs.pillOnNonNotch,
@@ -148,5 +156,6 @@ export function notchPrefsToOverlayConfig(
     notchOverviewResults: prefs.overviewResults,
     notchOverviewRecent: prefs.overviewRecent,
     notchChatHeight: prefs.chatHeight,
+    notchClipView: prefs.clipView,
   };
 }
