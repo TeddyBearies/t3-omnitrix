@@ -15,4 +15,5 @@ export const DEFAULTS = {
   ungroupSingles: false,
   staleDays: 0, // 0 = off
   autoTidy: false,
+  chill: false, // Big Chill: sleep tabs left alone for an hour
 };

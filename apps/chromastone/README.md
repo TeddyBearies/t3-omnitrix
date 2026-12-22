@@ -73,13 +73,16 @@ Names are short, never repeat within a window, and colors are unique per window.
 - Duplicates are detected on a normalized URL (tracking parameters, `www`, fragments and trailing slashes ignored; YouTube
   timestamps and Google result parameters ignored). Playing tabs are never closed.
 - Only verifiably empty blank tabs are closed. An `about:blank` tab with a title is left alone.
-- Permissions are the minimum: `tabs` (read each tab's URL and title), `tabGroups`, `storage`, and `favicon` (the popup asks Chrome for each
+- **Big Chill** (off until you switch it on in Settings) puts tabs you haven't looked at for an hour to sleep, to free their memory. They
+  stay where they are and reload when clicked. The tab you are on, pinned tabs, tabs playing sound and meeting sites stay awake.
+  Something typed into a page but not sent can be lost when it reloads, so pin a tab you are halfway through.
+- Permissions are the minimum: `tabs` (read each tab's URL and title), `tabGroups`, `storage`, `alarms` (Big Chill's timer), and `favicon` (the popup asks Chrome for each
   site's logo, the same icon your tab strip shows). No host permissions and no content scripts; the extension itself never makes a network request.
 
 ## Settings
 
 Join groups you already have · Re-sort tabs already in groups (off by default, so your own groups stay as they are) ·
-Smallest group (2 or 3) · Emoji in names · Collapse afterwards · Duplicates (Ask / Close / Ignore) · Close blank tabs ·
+Smallest group (2 or 3) · Emoji in names · Collapse afterwards · Big Chill · Duplicates (Ask / Close / Ignore) · Close blank tabs ·
 Name unnamed groups · Park stale tabs (collapse tabs untouched for 3/7/14 days) · Auto-tidy.
 
 ## The look
@@ -117,7 +120,7 @@ published to the Chrome Web Store) is planned in [docs/OMNITRIX-INTEGRATION-PLAN
 ```sh
 pnpm install       # from the repo root; only needed for tests and icon generation
 npm test           # 50 unit tests incl. a 200-session fuzz run and a 1,500-tab performance check
-npm run e2e        # loads the real extension into an isolated Chromium and drives it (16 scenarios)
+npm run e2e        # loads the real extension into an isolated Chromium and drives it (17 scenarios, then one that puts real tabs to sleep)
 E2E_SCHEME=light npm run e2e   # the same run with the OS in light mode (the popup follows it)
 npm run icons      # regenerate icons/ from src/art/chromastone.svg
 npm run pack       # dist/chromastone-<version>.zip, ready for the Chrome Web Store or an Omnitrix release

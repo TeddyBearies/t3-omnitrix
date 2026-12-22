@@ -490,7 +490,7 @@ try {
     }));
     const names = info.commands.map((c) => c.name);
     assert.ok(names.includes('organize-now') && names.includes('_execute_action'), `commands: ${names}`);
-    assert.deepEqual([...info.manifest.permissions].sort(), ['favicon', 'storage', 'tabGroups', 'tabs']);
+    assert.deepEqual([...info.manifest.permissions].sort(), ['alarms', 'favicon', 'storage', 'tabGroups', 'tabs']);
     assert.equal(info.manifest.host_permissions, undefined, 'no host permissions: the extension never reads page content');
     assert.equal(info.manifest.content_scripts, undefined);
   });
@@ -636,6 +636,47 @@ try {
     await answered();
     assert.match(await note(), /Checked \d+ tabs/);
     assert.deepEqual(heights, [600, 600, 600, 600]);
+  });
+
+  await scenario('N   Big Chill is off until switched on, then picks only idle web tabs', async () => {
+    await resetClean();
+    await open([
+      ['http://github.com/a/b', 'a/b'],
+      ['http://github.com/a/c', 'a/c'],
+      ['http://www.youtube.com/watch?v=1', 'One - YouTube'],
+      ['http://www.youtube.com/watch?v=2', 'Two - YouTube'],
+    ]);
+    await openPopup();
+    const alarm = () => popup.evaluate(async () => !!(await chrome.alarms.get('big-chill')));
+    const asleep = () => popup.evaluate(async () => (await chrome.tabs.query({})).filter((t) => t.discarded).length);
+    assert.equal(await alarm(), false, 'off by default: nothing is scheduled');
+
+    await popup.click('#apply');
+    await popup.waitForSelector('.notice.ok');
+    await popup.click('#btn-settings');
+    await popup.click('label.setting.chill .switch');
+    await popup.waitForSelector('.toast.on');
+    assert.match(await popup.$eval('#toast', (e) => e.textContent), /nothing idle yet/);
+    await popup.waitForFunction(() => chrome.alarms.get('big-chill').then(Boolean));
+    assert.equal(await asleep(), 0, 'tabs used a moment ago stay awake');
+    await shot('12-big-chill.png');
+
+    // Two hours later. Chrome for Testing crashes if a tab under the test driver's debugger is put to sleep, so here
+    // the call is recorded instead; sleep.mjs does it for real.
+    const picked = await popup.evaluate(async () => {
+      const calls = [];
+      const real = chrome.tabs.discard;
+      chrome.tabs.discard = async (id) => (calls.push(id), { id });
+      const slept = await (await import('/src/core/chill.js')).sleepIdleTabs(Date.now() + 2 * 3600e3);
+      chrome.tabs.discard = real;
+      const tabs = await chrome.tabs.query({});
+      return { slept, urls: calls.map((id) => tabs.find((t) => t.id === id).url).sort() };
+    });
+    assert.equal(picked.slept, 4);
+    assert.ok(picked.urls.every((u) => u.startsWith('http://')), `only web pages, never the popup: ${picked.urls}`);
+
+    await popup.click('label.setting.chill .switch'); // still on Settings: switch it off again
+    await popup.waitForFunction(() => chrome.alarms.get('big-chill').then((a) => !a));
   });
 } finally {
   await context.close().catch(() => {});

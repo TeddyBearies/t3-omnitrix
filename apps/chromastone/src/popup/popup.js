@@ -23,6 +23,7 @@ const state = {
   checking: false, // the tabs are being read
   asked: false, // ...because you pressed Rescan
   slow: false, // ...and it is taking long enough to say so
+  asleep: 0, // tabs in view that Chrome has put to sleep
 };
 
 const hero = $('#hero'); // carries the goo's state: scanning, happy, stuck
@@ -165,6 +166,7 @@ function paintHero() {
       li.addEventListener('pointerleave', () => highlight([]));
       legend.append(li);
     }
+    if (state.settings.chill && state.asleep) legend.append(h('li', { class: 'asleep' }, icon('snow'), h('b', { text: state.asleep }), ' asleep'));
   }
 
   $('#scope').replaceChildren(...(state.phase === 'ready' && onMain ? [scopeToggle()] : []));
@@ -268,7 +270,7 @@ async function scan({ asked = false } = {}) {
     return render();
   }
   keepChoices(previous, res.plan);
-  Object.assign(state, { plan: res.plan, applied: null, last: res.last, phase: 'ready', message: '' });
+  Object.assign(state, { plan: res.plan, applied: null, last: res.last, asleep: res.asleep, phase: 'ready', message: '' });
   render();
   if (asked) {
     const tabs = Object.keys(res.plan.tabs).length;
@@ -585,6 +587,17 @@ async function store(patch, { affectsPlan = true } = {}) {
   flashSaved();
 }
 
+/** Switching Big Chill on does a first round straight away, and says what it did. */
+async function chillNow(on) {
+  if (!on) return;
+  try {
+    const { slept } = await send({ type: 'chill' });
+    toast(slept ? `Big Chill · ${plural(slept, 'tab')} asleep` : 'Big Chill on · nothing idle yet');
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
 function viewSettings() {
   const s = state.settings;
   const lead = (name, title, desc) => [
@@ -593,10 +606,13 @@ function viewSettings() {
   ];
 
   // Settings save at once; the plan is rebuilt when you leave this view.
-  const toggle = (name, key, title, desc, opts) => {
+  const toggle = (name, key, title, desc, opts = {}) => {
     const input = h('input', { class: 'switch', type: 'checkbox', checked: !!s[key], role: 'switch', 'aria-label': title });
-    input.addEventListener('change', () => store({ [key]: input.checked }, opts));
-    return h('label', { class: 'setting' }, lead(name, title, desc), input);
+    input.addEventListener('change', async () => {
+      await store({ [key]: input.checked }, opts);
+      opts.then?.(input.checked);
+    });
+    return h('label', { class: `setting ${key}` }, lead(name, title, desc), input);
   };
 
   const choice = (name, key, title, desc, options) => {
@@ -654,6 +670,7 @@ function viewSettings() {
         'featured',
         toggle('bolt', 'autoTidy', 'Auto-tidy new tabs', 'Quietly files new tabs into matching groups.', { affectsPlan: false }),
         toggle('fold', 'collapseAfter', 'Collapse groups afterwards', 'Never the group you are looking at.'),
+        toggle('snow', 'chill', 'Big Chill', 'Sleeps tabs unused for an hour. Pinned and playing tabs stay awake.', { then: chillNow }),
       ),
       section(
         'Grouping',

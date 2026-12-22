@@ -7,7 +7,7 @@
   "scripts": {
     "test": "node --test \"test/*.test.js\"",
     "icons": "node tools/make-icons.mjs",
-    "e2e": "node test/e2e/run.mjs",
+    "e2e": "node test/e2e/run.mjs && node test/e2e/sleep.mjs",
     "pack": "node tools/pack.mjs"
   },
   "devDependencies": {
