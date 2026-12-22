@@ -164,6 +164,12 @@ interface BrainstormStoreState {
   /** The "how to use this" card on the board was closed. */
   readonly stepsHidden: boolean;
   readonly setStepsHidden: (hidden: boolean) => void;
+  /** Tips the user has already done, anywhere. They tick themselves and never lock anything. */
+  readonly stepsDone: ReadonlyArray<string>;
+  readonly markStep: (id: string) => void;
+  /** Which surface of the pop-up opens: MagicPath or the notes board. */
+  readonly surface: "board" | "notes";
+  readonly setSurface: (surface: "board" | "notes") => void;
   readonly sessionMode: BrainstormSessionMode;
   readonly urlByProjectKey: Readonly<Record<string, string>>;
   readonly boardsByProjectKey: Readonly<Record<string, BrainstormProjectBoardsState>>;
@@ -210,6 +216,11 @@ export const useBrainstormStore = create<BrainstormStoreState>()(
       viewingProjectByThreadKey: {},
       stepsHidden: false,
       setStepsHidden: (stepsHidden) => set({ stepsHidden }),
+      stepsDone: [],
+      markStep: (id) =>
+        set((state) => (state.stepsDone.includes(id) ? state : { stepsDone: [...state.stepsDone, id] })),
+      surface: "board",
+      setSurface: (surface) => set({ surface }),
       watchProject: (projectKey, target) =>
         set((state) =>
           state.watchedProjects[projectKey]
@@ -481,7 +492,9 @@ export const useBrainstormStore = create<BrainstormStoreState>()(
       clearAllLiveBoards: () => set({ liveProjectKeys: [], liveBoardSlots: [] }),
       setTrayOpen: (trayOpen) => set({ trayOpen }),
       setTrayTab: (trayTab) => set({ trayTab }),
-      setPendingAction: (pendingAction) => set({ pendingAction }),
+      // The board has to be on screen for the action to run, so sending something shows it.
+      setPendingAction: (pendingAction) =>
+        set(pendingAction === null ? { pendingAction } : { pendingAction, surface: "board" }),
       consumePendingAction: (threadRef) => {
         const current = get().pendingAction;
         if (
@@ -500,6 +513,8 @@ export const useBrainstormStore = create<BrainstormStoreState>()(
       ),
       partialize: (state) => ({
         stepsHidden: state.stepsHidden,
+        stepsDone: state.stepsDone,
+        surface: state.surface,
         sessionMode: state.sessionMode,
         urlByProjectKey: state.urlByProjectKey,
         boardsByProjectKey: state.boardsByProjectKey,

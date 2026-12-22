@@ -51,7 +51,17 @@ export function buildArtifactIdeationPrompt(fullPath: string, itemName: string):
   return `${mention} Ideate visual screens and flows on the Brainstorm canvas based on ${itemName}.`;
 }
 
-export function buildBrainstormSnapshotFilename(url: string, now: Date = new Date()): string {
+/** The folder a scope's snapshots go in, so the tray can show "this board" on its own. */
+export function brainstormSnapshotFolder(scope: string): string {
+  const cleaned = scope.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+  return `artifacts/brainstorm/${cleaned || "project"}`;
+}
+
+export function buildBrainstormSnapshotFilename(
+  url: string,
+  now: Date = new Date(),
+  scope?: string,
+): string {
   let slug = "board";
   try {
     const parsed = new URL(url);
@@ -79,7 +89,9 @@ export function buildBrainstormSnapshotFilename(url: string, now: Date = new Dat
     pad(now.getMinutes()),
     pad(now.getSeconds()),
   ].join("");
-  return `artifacts/brainstorm-${slug}-${stamp}.png`;
+  return scope === undefined
+    ? `artifacts/brainstorm-${slug}-${stamp}.png`
+    : `${brainstormSnapshotFolder(scope)}/${slug}-${stamp}.png`;
 }
 
 export function base64ToUint8Array(base64: string): Uint8Array {

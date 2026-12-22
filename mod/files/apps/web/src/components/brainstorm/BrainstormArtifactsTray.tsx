@@ -1,4 +1,4 @@
-import type { DesktopOmnitrixClip, EnvironmentId } from "@t3tools/contracts";
+import type { DesktopOmnitrixClip, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import {
   ClipboardIcon,
   FileCode2Icon,
@@ -14,7 +14,7 @@ import {
   SparklesIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useAssetUrlState } from "~/assets/assetUrls";
 import { useBrainstormStore, type BrainstormTrayTab } from "~/brainstormStore";
@@ -28,12 +28,19 @@ import {
 } from "~/components/projectArtifacts";
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
-import { useServerConfigs } from "~/state/entities";
+import {
+  useQuietThreadVisibleTurnItems,
+  useServerConfigs,
+  useThreadCheckpointSummaries,
+  useThreadShell,
+} from "~/state/entities";
 import { projectEnvironment } from "~/state/projects";
 import { useProjectPathSearch } from "~/state/queries";
 import { useEnvironmentQuery } from "~/state/query";
 import type { Project } from "~/types";
 import { useNativeFileDrag } from "~/useNativeFileDrag";
+
+import { collectChatFiles } from "./chatFiles";
 
 const TRAY_ARTIFACT_LIMIT = 120;
 const TRAY_CATEGORIES: ReadonlyArray<{
@@ -77,6 +84,18 @@ interface BrainstormArtifactsTrayProps {
   readonly onIdeateArtifact?: ((project: Project, item: ArtifactItem) => void) | undefined;
   readonly onDropClip: (clip: DesktopOmnitrixClip) => void;
   readonly onClipToChat?: ((clip: DesktopOmnitrixClip) => void) | undefined;
+  /** Puts an artifact or clip on the free-form notes board. */
+  readonly onAddArtifactToNotes?: ((project: Project, item: ArtifactItem) => void) | undefined;
+  readonly onAddClipToNotes?: ((clip: DesktopOmnitrixClip) => void) | undefined;
+  /** Where this board's snapshots are saved; they count as this board's files. */
+  readonly boardFolder?: string | undefined;
+  /** The connected chat: what it made or changed counts too. */
+  readonly chatRef?: ScopedThreadRef | null | undefined;
+  /** What to call that narrower view, "This chat" or "This board". */
+  readonly scopeLabel?: string | undefined;
+  /** Wording and availability of the drop action. Defaults to dropping on the live canvas. */
+  readonly dropLabel?: string;
+  readonly dropEnabled?: boolean;
 }
 
 export function BrainstormArtifactsTray({
@@ -89,12 +108,21 @@ export function BrainstormArtifactsTray({
   onIdeateArtifact,
   onDropClip,
   onClipToChat,
+  onAddArtifactToNotes,
+  onAddClipToNotes,
+  boardFolder,
+  chatRef = null,
+  scopeLabel = "This board",
+  dropLabel = "Drop on Canvas",
+  dropEnabled = isElectron,
 }: BrainstormArtifactsTrayProps) {
   const activeTab = useBrainstormStore((state) => state.trayTab);
   const setTrayTab = useBrainstormStore((state) => state.setTrayTab);
   const clips = useOmnitrixClipStore((state) => state.clips);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<ArtifactCategoryId>("all");
+  // null until picked: the narrow view whenever it has something to show.
+  const [onlyMine, setOnlyMine] = useState<boolean | null>(null);
 
   const capabilities = useServerConfigs().get(environmentId)?.environment.capabilities;
   const hasLibrary = project !== null && capabilities?.artifactLibrary === true;
@@ -145,13 +173,71 @@ export function BrainstormArtifactsTray({
             ),
           ].map(classifyArtifact);
 
-  const filteredArtifacts = filterAndSortArtifacts(allArtifacts, {
-    query,
-    category,
-    folder: null,
-    extension: null,
-    sort: "newest",
+  // A chat in a worktree writes there, not in the project folder.
+  const shell = useThreadShell(chatRef);
+  const chatThread = shell === null ? null : chatRef;
+  const checkpoints = useThreadCheckpointSummaries(chatThread);
+  const turnItems = useQuietThreadVisibleTurnItems(chatThread);
+  const worktree = shell?.worktreePath ?? null;
+  const chatProject =
+    project === null || worktree === null ? project : { ...project, workspaceRoot: worktree };
+  const worktreeListed = useEnvironmentQuery(
+    hasLibrary && project && worktree !== null
+      ? projectEnvironment.listArtifacts({
+          environmentId: project.environmentId,
+          input: { cwd: worktree },
+        })
+      : null,
+  );
+  const chatPaths =
+    chatProject === null || chatThread === null
+      ? new Set<string>()
+      : collectChatFiles(chatProject.workspaceRoot, checkpoints, turnItems);
+  const seen = useRef(0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- relists the workspace when the chat writes another file
+  useEffect(() => {
+    if (chatPaths.size === seen.current) return;
+    seen.current = chatPaths.size;
+    listed.refresh();
+    worktreeListed.refresh();
+    images.refresh();
+    files.refresh();
   });
+
+  const chatCandidates: ArtifactItem[] =
+    worktree === null
+      ? allArtifacts
+      : hasLibrary
+        ? (worktreeListed.data?.files ?? []).map((file) => ({
+            ...classifyArtifact(file.path),
+            sizeBytes: file.byteLength,
+            modifiedAt: file.modifiedAt,
+          }))
+        : [...chatPaths].filter(isProjectArtifactPath).map(classifyArtifact);
+  const fromChat = chatCandidates.filter((item) => chatPaths.has(item.path));
+  const taken = new Set(fromChat.map((item) => item.path));
+  const mine = [
+    ...fromChat,
+    ...(boardFolder === undefined
+      ? []
+      : allArtifacts.filter(
+          (item) => item.path.startsWith(`${boardFolder}/`) && !taken.has(item.path),
+        )),
+  ];
+  const hasScope = boardFolder !== undefined || chatRef !== null;
+  const showMine = hasScope && (onlyMine ?? mine.length > 0);
+  const fromChatItems = new Set(fromChat);
+
+  const filteredArtifacts = filterAndSortArtifacts(
+    showMine ? mine : allArtifacts,
+    {
+      query,
+      category,
+      folder: null,
+      extension: null,
+      sort: "newest",
+    },
+  );
 
   const isLoading = listed.isPending || images.isPending || files.isPending;
 
@@ -217,6 +303,29 @@ export function BrainstormArtifactsTray({
                 className="h-7 w-full rounded-md border border-border/70 bg-background/80 pr-2 pl-6.5 text-[11px] text-foreground outline-none focus:border-amber-500/60"
               />
             </div>
+            {hasScope ? (
+              <div role="group" aria-label="Which files" className="flex gap-1">
+                {[
+                  { mine: true, label: scopeLabel, count: mine.length },
+                  { mine: false, label: "Whole project", count: allArtifacts.length },
+                ].map((option) => (
+                  <button
+                    key={option.label}
+                    type="button"
+                    aria-pressed={showMine === option.mine}
+                    onClick={() => setOnlyMine(option.mine)}
+                    className={cn(
+                      "flex-1 rounded-md border px-1.5 py-1 text-[11px] transition-colors",
+                      showMine === option.mine
+                        ? "border-amber-500/50 bg-amber-500/15 font-medium text-amber-700 dark:text-amber-300"
+                        : "border-border/70 bg-background/60 text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {option.label} <span className="font-mono opacity-70">{option.count}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
             <div className="flex flex-wrap gap-1">
               {TRAY_CATEGORIES.map((pill) => (
                 <button
@@ -248,18 +357,39 @@ export function BrainstormArtifactsTray({
               </div>
             ) : filteredArtifacts.length === 0 ? (
               <p className="p-3 text-center text-[11px] text-muted-foreground">
-                No matching artifacts in this workspace yet.
+                {showMine && mine.length === 0
+                  ? "Nothing here yet. Files the chat writes and board snapshots show up in this list."
+                  : "No matching artifacts in this workspace yet."}
               </p>
             ) : (
               <ul className="space-y-1">
                 {filteredArtifacts.slice(0, 60).map((item) => (
                   <TrayArtifactRow
                     key={item.path}
-                    project={project}
+                    project={fromChatItems.has(item) ? (chatProject ?? project) : project}
                     item={item}
                     busy={busyKey === `artifact:${item.path}`}
-                    onDrop={() => onDropArtifact(project, item)}
-                    onIdeate={onIdeateArtifact && (() => onIdeateArtifact(project, item))}
+                    onDrop={() =>
+                      onDropArtifact(fromChatItems.has(item) ? (chatProject ?? project) : project, item)
+                    }
+                    dropLabel={dropLabel}
+                    dropEnabled={dropEnabled}
+                    onIdeate={
+                      onIdeateArtifact &&
+                      (() =>
+                        onIdeateArtifact(
+                          fromChatItems.has(item) ? (chatProject ?? project) : project,
+                          item,
+                        ))
+                    }
+                    onAddToNotes={
+                      onAddArtifactToNotes &&
+                      (() =>
+                        onAddArtifactToNotes(
+                          fromChatItems.has(item) ? (chatProject ?? project) : project,
+                          item,
+                        ))
+                    }
                   />
                 ))}
               </ul>
@@ -285,7 +415,10 @@ export function BrainstormArtifactsTray({
                     clip={clip}
                     busy={busyKey === `clip:${clip.id}`}
                     onDrop={() => onDropClip(clip)}
+                    dropLabel={dropLabel}
+                    dropEnabled={dropEnabled}
                     onToChat={onClipToChat && (() => onClipToChat(clip))}
+                    onAddToNotes={onAddClipToNotes && (() => onAddClipToNotes(clip))}
                   />
                 ))}
               </ul>
@@ -302,13 +435,19 @@ function TrayArtifactRow({
   item,
   busy,
   onDrop,
+  dropLabel,
+  dropEnabled,
   onIdeate,
+  onAddToNotes,
 }: {
   readonly project: Project;
   readonly item: ArtifactItem;
   readonly busy: boolean;
   readonly onDrop: () => void;
+  readonly dropLabel: string;
+  readonly dropEnabled: boolean;
   readonly onIdeate?: (() => void) | undefined;
+  readonly onAddToNotes?: (() => void) | undefined;
 }) {
   const asset = useAssetUrlState(
     item.isImage ? project.environmentId : null,
@@ -355,7 +494,7 @@ function TrayArtifactRow({
       </div>
 
       <div className="mt-1.5 flex items-center gap-1">
-        {item.isImage && isElectron ? (
+        {item.isImage && dropEnabled ? (
           <button
             type="button"
             disabled={busy}
@@ -367,7 +506,17 @@ function TrayArtifactRow({
             ) : (
               <ImageIcon className="size-2.5" />
             )}
-            <span>Drop on Canvas</span>
+            <span>{dropLabel}</span>
+          </button>
+        ) : null}
+        {onAddToNotes ? (
+          <button
+            type="button"
+            onClick={onAddToNotes}
+            className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-border/70 bg-background px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:bg-accent"
+          >
+            <FileTextIcon className="size-2.5" />
+            <span>To notes</span>
           </button>
         ) : null}
         {onIdeate ? (
@@ -389,12 +538,18 @@ function TrayClipRow({
   clip,
   busy,
   onDrop,
+  dropLabel,
+  dropEnabled,
   onToChat,
+  onAddToNotes,
 }: {
   readonly clip: DesktopOmnitrixClip;
   readonly busy: boolean;
   readonly onDrop: () => void;
+  readonly dropLabel: string;
+  readonly dropEnabled: boolean;
   readonly onToChat?: (() => void) | undefined;
+  readonly onAddToNotes?: (() => void) | undefined;
 }) {
   const isImageClip =
     clip.kind === "image" ||
@@ -429,7 +584,7 @@ function TrayClipRow({
       </div>
 
       <div className="mt-1.5 flex items-center gap-1">
-        {isImageClip && isElectron ? (
+        {isImageClip && dropEnabled ? (
           <button
             type="button"
             disabled={busy}
@@ -441,7 +596,17 @@ function TrayClipRow({
             ) : (
               <ImageIcon className="size-2.5" />
             )}
-            <span>Drop on Canvas</span>
+            <span>{dropLabel}</span>
+          </button>
+        ) : null}
+        {onAddToNotes ? (
+          <button
+            type="button"
+            onClick={onAddToNotes}
+            className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-border/70 bg-background px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:bg-accent"
+          >
+            <FileTextIcon className="size-2.5" />
+            <span>To notes</span>
           </button>
         ) : null}
         {onToChat ? (

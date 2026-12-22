@@ -1,49 +1,48 @@
-import type { BrainstormDoc } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
-export type StepId = "note" | "drop" | "ask" | "connect" | "keep";
+export type StepId = "signin" | "draw" | "bring" | "note" | "keep";
 
 export interface BoardStep {
   readonly id: StepId;
   readonly title: string;
   readonly hint: string;
-  readonly done: (doc: BrainstormDoc) => boolean;
+  /** Whether the step has a "Try" shortcut. */
+  readonly tryable: boolean;
 }
 
 /**
- * Suggestions, not stages: each ticks itself whenever it happens, in any order, and none of
- * them changes what the board lets you do.
+ * Suggestions, not stages: each ticks itself the first time it happens, anywhere and in any
+ * order, and none of them changes what the pop-up lets you do.
  */
 export const BOARD_STEPS: ReadonlyArray<BoardStep> = [
   {
+    id: "signin",
+    title: msg("Let the AI draw"),
+    hint: msg("Sign in to MagicPath once. After that the AI draws on the board you see."),
+    tryable: true,
+  },
+  {
+    id: "draw",
+    title: msg("Ask for a design"),
+    hint: msg("Type below, or use a shortcut. Screens, directions, flows."),
+    tryable: true,
+  },
+  {
+    id: "bring",
+    title: msg("Bring something in"),
+    hint: msg("A screenshot, a spec or a clip from your project."),
+    tryable: true,
+  },
+  {
     id: "note",
-    title: msg("Put a thought down"),
-    hint: msg("Double-click the board, or press N."),
-    done: (doc) => doc.items.some((item) => item.type === "note" && item.fromAi !== true),
-  },
-  {
-    id: "drop",
-    title: msg("Drop something in"),
-    hint: msg("A picture, a web link, a file or a design board."),
-    done: (doc) =>
-      doc.items.some((item) => ["image", "link", "file", "design", "draw"].includes(item.type)),
-  },
-  {
-    id: "ask",
-    title: msg("Ask the AI"),
-    hint: msg("Type below. It adds notes you can move, edit or delete."),
-    done: (doc) => doc.items.some((item) => item.fromAi === true),
-  },
-  {
-    id: "connect",
-    title: msg("Group and connect"),
-    hint: msg("Drag a dot from one thing onto another, or press G."),
-    done: (doc) => doc.links.length > 0 || doc.items.some((item) => item.type === "group"),
+    title: msg("Jot a note"),
+    hint: msg("Notes keeps thoughts, links and pictures beside the design."),
+    tryable: true,
   },
   {
     id: "keep",
-    title: msg("Star the keepers"),
-    hint: msg("Then ask for a plan from them."),
-    done: (doc) => doc.items.some((item) => item.starred === true),
+    title: msg("Keep what you like"),
+    hint: msg("Save a snapshot to Artifacts, or send one to the chat."),
+    tryable: false,
   },
 ];

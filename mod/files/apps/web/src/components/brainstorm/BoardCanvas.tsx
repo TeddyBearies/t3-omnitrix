@@ -43,6 +43,7 @@ import {
   PencilIcon,
   PlusIcon,
   ScanIcon,
+  SendIcon,
   StarIcon,
   StickyNoteIcon,
   Trash2Icon,
@@ -67,6 +68,7 @@ import {
   type BoardActions,
   type BoardNode,
 } from "./BoardNodes";
+import { SendToMenu, type SendTarget } from "./SendToMenu";
 
 export type BoardTool = "select" | "hand" | "note" | "text" | "group" | "pen";
 
@@ -96,6 +98,20 @@ export interface BoardCanvasProps {
   readonly onFromProject: () => void;
   readonly onAddDesign: () => void;
   readonly handleRef: Ref<BoardCanvasHandle>;
+  /** Other boards the chosen items can go to. The first is where dragging can drop them. */
+  readonly targets?: ReadonlyArray<SendTarget>;
+  readonly onSend?: (ids: ReadonlyArray<string>, target: SendTarget, keep: boolean) => void;
+}
+
+/** Which drop zone the pointer is over while dragging, if any. */
+function zoneAt(event: unknown): "copy" | "move" | null {
+  const source = event as Partial<MouseEvent> & Partial<TouchEvent>;
+  const point = typeof source.clientX === "number" ? source : source.changedTouches?.[0];
+  if (point?.clientX === undefined || point.clientY === undefined) return null;
+  const zone = document
+    .elementsFromPoint(point.clientX, point.clientY)
+    .find((element) => element.hasAttribute("data-send-zone"));
+  return (zone?.getAttribute("data-send-zone") as "copy" | "move" | undefined) ?? null;
 }
 
 const newId = (kind: string) => `${kind}-${randomUUID()}`;
@@ -221,7 +237,10 @@ function ToolButton({
 }
 
 function CanvasInner(props: BoardCanvasProps) {
-  const { doc, onEdit, onSelection, handleRef } = props;
+  const { doc, onEdit, onSelection, handleRef, targets = [], onSend } = props;
+  const dropTarget = onSend === undefined ? undefined : targets[0];
+  const [dragging, setDragging] = useState(false);
+  const [overZone, setOverZone] = useState<"copy" | "move" | null>(null);
   const gt = useGT();
   const flow = useReactFlow();
   const zoom = useStore((state) => state.transform[2]);
@@ -545,7 +564,12 @@ function CanvasInner(props: BoardCanvasProps) {
     dragged.current = { start, origin };
   };
 
-  const onNodeDrag = (_event: unknown, _node: unknown, moving: BoardNode[]) => {
+
+  const onNodeDrag = (event: unknown, _node: unknown, moving: BoardNode[]) => {
+    if (dropTarget !== undefined) {
+      setDragging(true);
+      setOverZone(zoneAt(event));
+    }
     const state = dragged.current;
     if (state === null || state.start.size === 0) return;
     const group = moving.find((node) => state.origin.has(node.id));
@@ -561,9 +585,22 @@ function CanvasInner(props: BoardCanvasProps) {
     }));
   };
 
-  const onNodeDragStop = (_event: unknown, _node: unknown, moving: BoardNode[]) => {
+  const onNodeDragStop = (event: unknown, _node: unknown, moving: BoardNode[]) => {
     const state = dragged.current;
     dragged.current = null;
+    setDragging(false);
+    setOverZone(null);
+    const zone = dropTarget === undefined ? null : zoneAt(event);
+    if (dropTarget !== undefined && zone !== null) {
+      // Dropped on another board: everything goes back where it was here.
+      setLive({});
+      onSend?.(
+        moving.map((node) => node.id),
+        dropTarget,
+        zone === "copy",
+      );
+      return;
+    }
     const ops: BrainstormOp[] = [];
     const settle = (id: string, x: number, y: number) => {
       const item = itemById.get(id);
@@ -896,7 +933,26 @@ function CanvasInner(props: BoardCanvasProps) {
             </Panel>
           ) : null}
 
-          {hasSelection ? (
+          {dragging && dropTarget !== undefined ? (
+            <Panel position="top-center" className="mt-12! flex gap-2">
+              {(["copy", "move"] as const).map((zone) => (
+                <div
+                  key={zone}
+                  data-send-zone={zone}
+                  className={cn(
+                    "max-w-72 truncate rounded-xl border-2 border-dashed bg-card px-5 py-3 text-xs font-medium shadow-md",
+                    overZone === zone
+                      ? "border-solid border-warning text-foreground ring-4 ring-warning/40"
+                      : "border-border text-muted-foreground",
+                  )}
+                >
+                  {zone === "copy"
+                    ? gt("Drop to copy to {name}", { name: dropTarget.title })
+                    : gt("Drop to move to {name}", { name: dropTarget.title })}
+                </div>
+              ))}
+            </Panel>
+          ) : hasSelection ? (
             <Panel position="top-center" className="flex items-center gap-1 rounded-xl border border-border bg-card/95 p-1 shadow-md">
               {hasColor
                 ? COLORS.map((color) => (
@@ -941,6 +997,17 @@ function CanvasInner(props: BoardCanvasProps) {
                     <CopyIcon />
                   </Button>
                 </>
+              ) : null}
+              {selection.length > 0 && targets.length > 0 && onSend !== undefined ? (
+                <SendToMenu
+                  targets={targets}
+                  copyLabel={gt("Copy there")}
+                  moveLabel={gt("Move there")}
+                  onSend={(target, keep) => onSend([...selected], target, keep)}
+                  trigger={<Button size="icon-xs" variant="ghost" aria-label={gt("Send to another board")} />}
+                >
+                  <SendIcon />
+                </SendToMenu>
               ) : null}
               <Button
                 size="icon-xs"
