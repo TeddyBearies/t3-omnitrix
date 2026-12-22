@@ -95,8 +95,12 @@ h2, h3, p { margin: 0; }
 .goo-drop { position: absolute; width: 12px; height: 15px; opacity: 0; border-radius: 50% 50% 50% 50% / 62% 62% 40% 40%; background: #a6ee2b; box-shadow: 0 0 0 1.5px #0f4d10; }
 
 /* Goop, from the supplied artwork. He keeps its colours; the two rims only separate him from what is behind him. */
-.mascot { position: absolute; left: 234px; top: 4px; width: 92px; pointer-events: auto; cursor: pointer; transform-origin: 55% 20%; }
-#app.stage .mascot { left: 211px; top: 0; width: 120px; }
+/* .sunk and .goo-neck share goop.svg's frame, placed so that the pool's surface crosses him just under his eyes. */
+.sunk, .goo-neck { position: absolute; left: 234px; top: -33px; width: 92px; aspect-ratio: 592 / 768; }
+#app.stage .sunk, #app.stage .goo-neck { left: 211px; top: -62px; width: 120px; }
+.sunk { clip-path: inset(-20% -20% 14% -20%); }
+.goo-neck { overflow: visible; }
+.mascot { pointer-events: auto; cursor: pointer; transform-origin: 55% 82%; }
 .goop-art { display: block; width: 100%; height: auto; overflow: visible; }
 .goop-art #slime { filter: drop-shadow(1.5px 0 0 #0f4d10) drop-shadow(-1.5px 0 0 #0f4d10) drop-shadow(0 -1.5px 0 #0f4d10) drop-shadow(0 1.5px 0 #0f4d10); transform-box: fill-box; transform-origin: 50% 100%; }
 .goop-art #projector { filter: drop-shadow(0 0 1px var(--rim)) drop-shadow(0 0 1px var(--rim)); }
@@ -150,8 +154,8 @@ h2, h3, p { margin: 0; }
 .goop.excited .beam { opacity: 0.7; }
 .goop.peek .beam { opacity: 0.5; }
 .goop.peek #projector-lights { fill: var(--tint); }
-.goop.stuck .goo-wrap, .goop.stuck .goop-art { filter: saturate(0.25) brightness(0.9); }
-.goop.stuck .goop-art { transform: rotate(9deg); } /* the projector has lost its grip */
+.goop.stuck .goo-wrap { filter: saturate(0.25) brightness(0.9); }
+.goop.stuck .goop-art { transform: rotate(6deg); transform-origin: 50% 82%; } /* the projector has lost its grip */
 
 /* loading is the one moment that loops: the lights run, his slime is tugged and the beam sweeps */
 .goop.scanning #projector-lights path { animation: blink 0.6s linear infinite; }
@@ -287,7 +291,7 @@ kbd.unset { border-style: dashed; color: var(--dim); }
 .page-foot .link-btn { padding-left: 0 !important; }
 
 /* cut like the crystals; older Chrome keeps the rounded corner */
-.surface, .notice, .seg-toggle, .seg-toggle button, .icon-btn, .btn:not(.primary), .skeleton, .setting .tile { corner-shape: bevel; }
+.surface, .notice, .seg-toggle, .seg-toggle button, .icon-btn, .btn, .toast, .meter, .meter .seg, .made li, .made b, .skeleton, .setting .tile { corner-shape: bevel; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

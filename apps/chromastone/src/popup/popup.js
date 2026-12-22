@@ -1,6 +1,6 @@
 import { DEFAULTS } from '../core/defaults.js';
 import { loadSettings, saveSettings } from '../core/settings.js';
-import { goopArt, gooPanel } from './art.js';
+import { goopArt, gooPanel, neck } from './art.js';
 import { faviconNode, siteStack } from './favicon.js';
 import { icon } from './icons.js';
 import { createGoopMotion } from './motion.js';
@@ -685,7 +685,9 @@ async function init() {
   const wrap = h('div', { class: 'goo-wrap' }, gooPanel('compact', 146), gooPanel('tall', 272));
   const beam = h('div', { class: 'beam' }, h('i', { class: 'ring' }), h('i', { class: 'ring' }), h('i', { class: 'ring' }));
   const mascot = h('div', { class: 'mascot', onclick: () => motion.poke() });
-  $('#goo').append(wrap, beam, mascot);
+  // He sits inside the pool's layer, so they slosh as one; the neck covers where he goes under.
+  wrap.append(h('div', { class: 'sunk' }, mascot), neck());
+  $('#goo').append(wrap, beam);
   motion = createGoopMotion(hero);
   $('#btn-settings').append(icon('sliders'));
   // He is decoration: the tabs never wait for him.

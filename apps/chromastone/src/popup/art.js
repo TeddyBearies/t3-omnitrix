@@ -1,12 +1,15 @@
 // Goop's look: the popup's header is one big blob of his slime, shaped after him (the flame of his head, shoulder spikes,
 // finger-like drips) and shaded like him (lime rim, deeper pools, wet streaks), drawn here. Goop himself, under his
-// anti-gravity projector, is src/art/goop.svg as supplied: it is loaded, never redrawn.
+// anti-gravity projector, is src/art/goop.svg as supplied: it is loaded, never redrawn. The pool rises around him in a
+// cut-crystal collar (neck()), in his own green, so the two are one body.
 
 const NS = 'http://www.w3.org/2000/svg';
 
 const INK = '#0f4d10'; // outline
-const CORE = '#35b01a';
-const SHADE = '#1c8412';
+const SKIN = '#95f400'; // the two greens of goop.svg, so the pool is made of the same stuff as he is
+const DEEP = '#37a92b';
+const CORE = '#45bd1c';
+const SHADE = '#23891a';
 const LIME = '#a6ee2b';
 const GLOSS = '#f3ffd6';
 
@@ -86,7 +89,16 @@ const div = (className, ...kids) => {
 const BUBBLES = [[27, 86, 4.6], [33, 74, 2.2], [24, 100, 1.8], [345, -42, 6.5], [354, -27, 2.6], [332, -31, 1.7], [128, -8, 3], [117, -14, 1.6], [250, -7, 2]];
 
 const gooFill = (id, b) =>
-  `<linearGradient id="${id}" x1="0" y1="0" x2="${GOO_WIDTH * 0.3}" y2="${b}" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#55d626"/><stop offset=".5" stop-color="${CORE}"/><stop offset="1" stop-color="#23910f"/></linearGradient>`;
+  `<linearGradient id="${id}" x1="0" y1="0" x2="${GOO_WIDTH * 0.3}" y2="${b}" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#6fd612"/><stop offset=".5" stop-color="${CORE}"/><stop offset="1" stop-color="#2a951c"/></linearGradient>`;
+
+// Where his middle meets the pool's surface (y = 62), per layout: see .mascot in popup.css.
+const RISE = { compact: 278, tall: 269 };
+
+/** A flat, many-sided ripple hanging from the pool's surface under him: his green, thinning out. */
+const ripple = (cx, w, h, opacity) => facet(`${cx - w} 56 ${cx + w} 56 ${cx + w * 0.72} ${62 + h * 0.62} ${cx + w * 0.3} ${62 + h} ${cx - w * 0.36} ${62 + h * 0.94} ${cx - w * 0.76} ${62 + h * 0.56}`, SKIN, opacity);
+
+/** A flat cut face, the way the logo is shaded. */
+const facet = (points, color, opacity = 1) => `<path d="M${points}Z" fill="${color}" fill-opacity="${opacity}"/>`;
 
 /** One size of the goo: the drawing, a window clipped to its shape for the scan line, and a drop that can fall. */
 export function gooPanel(name, b) {
@@ -108,10 +120,13 @@ export function gooPanel(name, b) {
     <path d="${d}" fill="url(#${id}-fill)"/>
     <g clip-path="url(#${id})">
       <path d="${d}${shifted(d, -11, -13)}" fill="${SHADE}" fill-rule="evenodd" opacity=".85"/>
-      <g fill="${SHADE}" opacity=".8">
-        <path d="M322 66c7-3 13 1 12 7s-9 9-14 5-4-10 2-12z"/><circle cx="340" cy="86" r="3.4"/><circle cx="317" cy="90" r="2"/><circle cx="219" cy="74" r="2.8"/>
-        <path d="M28 ${b - 36}c6-2 11 3 9 9s-10 8-12 2 0-10 3-11z"/><circle cx="46" cy="${b - 12}" r="3"/>
+      ${ripple(RISE[name], 112, 46, 0.2)}${ripple(RISE[name], 80, 31, 0.34)}
+      <g fill="${SHADE}" opacity=".78">
+        <path d="M352 92 358 99 352 108 347 99Z"/>
+        <path d="M27 ${b - 34} 38 ${b - 37} 39 ${b - 24} 29 ${b - 17}Z M46 ${b - 16} 51 ${b - 12} 46 ${b - 7} 42 ${b - 12}Z"/>
       </g>
+      ${facet(`372 ${b - 48} 332 ${b - 4} 356 ${b + 2}`, DEEP, 0.75)}${facet(`372 ${b - 48} 344 ${b - 30} 332 ${b - 4}`, SKIN, 0.3)}
+      ${facet(`14 ${b - 62} 40 ${b - 20} 12 ${b - 12}`, SKIN, 0.22)}${facet(`150 ${b} 196 ${b - 17} 214 ${b + 2}`, DEEP, 0.55)}
       <path d="${d}${shifted(d, 8, 9)}" fill="${LIME}" fill-rule="evenodd"/>
       ${line(d, LIME, 7)}
       ${line('M19 82C17 72 18 62 27 57C40 50 46 38 54 22', GLOSS, 4.5)}<circle cx="14" cy="97" r="3" fill="${GLOSS}"/>
@@ -124,7 +139,7 @@ export function gooPanel(name, b) {
       ${bubbles}
     </g>
     ${line(d, INK, 3)}
-    <g fill="${LIME}" stroke="${INK}" stroke-width="2"><circle cx="362" cy="32" r="3.6"/><circle cx="80" cy="12" r="2.4"/><path d="M232 ${b + 17}s-3.5 4.5-3.5 7a3.5 3.5 0 0 0 7 0c0-2.5-3.5-7-3.5-7z"/></g>`,
+    <g fill="${LIME}" stroke="${INK}" stroke-width="2" stroke-linejoin="round"><path d="M362 27 366 32 362 37 358 32Z M80 8.5 83 12 80 15.5 77 12Z"/><path d="M232 ${b + 17}s-3.5 4.5-3.5 7a3.5 3.5 0 0 0 7 0c0-2.5-3.5-7-3.5-7z"/></g>`,
     ` width="${GOO_WIDTH}" height="${height}"`,
   );
   const scanline = document.createElement('i');
@@ -135,6 +150,31 @@ export function gooPanel(name, b) {
   drop.className = 'goo-drop';
   drop.style.cssText = `left:${tipX - 6}px;top:${tipY - 4}px`;
   return div(`goo-size ${name}`, drawing, window, drop);
+}
+
+/**
+ * The pool drawn up around him, in goop.svg's own coordinates so that it fits him at any size. Its crest is exactly his
+ * green, so there is no seam; a few large straight faces shade it like the logo. It thins out downwards into the pool.
+ */
+export function neck() {
+  const left = '300 803 372 790 416 726';
+  const right = '980 736 1006 786 1090 803';
+  const body = `M${left} 540 800 694 768 850 802 ${right} 1010 868 860 898 690 884 520 900 370 866Z`;
+  const edge = (points) => `<path d="M${points}" fill="none" stroke="${INK}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`;
+  return svg(
+    'goo-neck',
+    GOOP_VIEW,
+    `<linearGradient id="neck-fade" x1="0" y1="812" x2="0" y2="904" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient>
+    <mask id="neck-mask" maskUnits="userSpaceOnUse" x="280" y="700" width="830" height="220"><rect x="280" y="700" width="830" height="220" fill="url(#neck-fade)"/></mask>
+    <g mask="url(#neck-mask)">
+      <path d="${body}" fill="${SKIN}"/>
+      ${facet('416 726 540 800 372 790', '#c6fb55')}${facet('540 800 694 768 640 884', DEEP, 0.3)}
+      ${facet('694 768 850 802 640 884', '#c6fb55', 0.5)}${facet('980 736 1006 786 850 802', DEEP, 0.55)}
+      ${facet('850 802 1006 786 1090 803 900 872', DEEP, 0.34)}
+    </g>
+    ${edge(left)}${edge(right)}
+    <path d="M326 806 378 797 408 752" fill="none" stroke="${GLOSS}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`,
+  );
 }
 
 // The part of goop.svg's canvas that he fills, so he can be sized by his own edges.
