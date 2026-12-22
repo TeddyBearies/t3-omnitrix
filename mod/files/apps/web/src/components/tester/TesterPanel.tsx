@@ -1,600 +1,752 @@
-import { Link } from "@tanstack/react-router";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
-import { useGT } from "gt-react";
-import { AlertCircleIcon, FlaskConicalIcon, HistoryIcon, XIcon } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useDiscoveredLocalServers } from "~/components/preview/useDiscoveredLocalServers";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  type ScopedThreadRef,
+  type TesterRun,
+  type TesterSetup,
+  ThreadId,
+} from "@t3tools/contracts";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { useGT, useMessages } from "gt-react";
+import {
+  EllipsisIcon,
+  RotateCcwIcon,
+  Settings2Icon,
+  Trash2Icon,
+  TriangleAlertIcon,
+} from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+
+import { Alert, AlertAction, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
+import {
+  Dialog,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "~/components/ui/dialog";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "~/components/ui/empty";
+import { Input } from "~/components/ui/input";
+import {
+  Menu,
+  MenuItem,
+  MenuItemDetail,
+  MenuItemLabel,
+  MenuPopup,
+  MenuSeparator,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
+  MenuTrigger,
+} from "~/components/ui/menu";
+import { Spinner } from "~/components/ui/spinner";
+import { useComposerHandleContext } from "~/composerHandleContext";
+import { observeResize } from "~/lib/observeResize";
 import { cn, randomUUID } from "~/lib/utils";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { useTesterSession } from "~/state/testerAtoms";
-import { resolveTesterPreferences, useTesterPreferencesStore } from "~/testerPreferencesStore";
-import { TesterDiagnosticsDrawer } from "./TesterDiagnosticsDrawer";
-import { TesterLaunchBar } from "./TesterLaunchBar";
-import { TesterLiveStage } from "./TesterLiveStage";
-import { TesterLoopStrip } from "./TesterLoopStrip";
-import { TesterStepRail } from "./TesterStepRail";
-import { TesterTicketBoard } from "./TesterTicketBoard";
+import { useThreadShell } from "~/state/entities";
+import { useEnvironment } from "~/state/environments";
+import { useTesterPreflight, useTesterSession } from "~/state/testerAtoms";
+import {
+  ALL_TESTER_ANSWERS,
+  resolveTesterPreferences,
+  testerProjectKey,
+  useTesterPreferencesStore,
+} from "~/testerPreferencesStore";
+import { buildThreadRouteParams } from "~/threadRoutes";
+import { JuryriggIcon } from "./Juryrigg";
+import { Field } from "./parts";
+import { FixProgress } from "./results/FixProgress";
+import { TesterResults } from "./results/TesterResults";
+import {
+  appLabel,
+  parseAddress,
+  resolveSetup,
+  runnableSetup,
+  type SetupFacts,
+} from "./setup/setupFlow.logic";
+import { SetupFlow } from "./setup/SetupFlow";
+import { useTesterModels } from "./setup/useTesterModels";
+import {
+  takeTesterShortcut,
+  type TesterShortcut,
+  usePendingTesterShortcut,
+} from "./testerShortcuts";
+import { TesterSignIn } from "./TesterSignIn";
+import {
+  fixingLoop,
+  isRunActive,
+  resolveTesterView,
+  runHeadline,
+  type TesterView,
+} from "./testerRun.logic";
+import { TesterWatch } from "./watch/TesterWatch";
 
 export interface TesterPanelProps {
   readonly threadRef: ScopedThreadRef;
-  readonly configuredUrls?: ReadonlyArray<string> | undefined;
   readonly visible: boolean;
 }
 
-/**
- * Lazy-loaded Omnitrix Tester workspace mounted inside T3's Right Panel (`kind: "tester"`).
- *
- * Layout:
- * - Launch bar & Vercel-style live status strip (`TesterLaunchBar`)
- * - Multi-loop progression & Undo strip (`TesterLoopStrip`)
- * - Resizable stage + contextual rail (`TesterLiveStage` ↔ `TesterStepRail` | `TesterTicketBoard`)
- * - Collapsible synced bottom diagnostics drawer (`TesterDiagnosticsDrawer`)
- */
+/** Juryrigg, the Omnitrix's app tester, in the right panel: set up a test, watch it, then go through what it found. */
 export default function TesterPanel(props: TesterPanelProps) {
   const gt = useGT();
-  const { threadRef, configuredUrls, visible } = props;
-  const threadKey = scopedThreadKey(threadRef);
-  const projectKey = threadRef.environmentId;
-  const focused = useRightPanelStore((s) => s.byThreadKey[threadKey]?.maximized === true);
-
-  const discoveredServers = useDiscoveredLocalServers({
-    environmentId: threadRef.environmentId,
-    configuredUrls,
-  });
-  const defaultUrl = discoveredServers[0]?.url ?? configuredUrls?.[0] ?? "http://localhost:3000";
-
-  const storedPrefs = useTesterPreferencesStore((s) => s.byProject[projectKey]);
-  const prefs = useMemo(
-    () => resolveTesterPreferences(storedPrefs, defaultUrl),
-    [storedPrefs, defaultUrl],
+  const thread = useThreadShell(props.threadRef);
+  const composer = useComposerHandleContext();
+  if (thread) return <TesterWorkspace key={scopedThreadKey(props.threadRef)} {...props} />;
+  return (
+    <TesterNotice
+      title={gt("Send a first message, then come back")}
+      detail={gt("Juryrigg tests a thread's app and changes, and this one hasn't started yet.")}
+      action={
+        composer ? (
+          <Button variant="outline" onClick={() => composer.current?.focusAtEnd()}>
+            {gt("Go to the message box")}
+          </Button>
+        ) : null
+      }
+    />
   );
-  const patchSetup = useTesterPreferencesStore((s) => s.patchSetup);
-  const replaceSetup = useTesterPreferencesStore((s) => s.replaceSetup);
-  const setShowOverlays = useTesterPreferencesStore((s) => s.setShowOverlays);
-  const setDiagnosticsOpen = useTesterPreferencesStore((s) => s.setDiagnosticsOpen);
-  const setStageRatio = useTesterPreferencesStore((s) => s.setStageRatio);
-  const setActiveRailTab = useTesterPreferencesStore((s) => s.setActiveRailTab);
+}
 
-  // Auto-populate discovered local server when URL is still default
-  const autoSeededRef = useRef(false);
+function TesterNotice(props: {
+  readonly title: string;
+  readonly detail: string;
+  readonly action: ReactNode;
+}) {
+  return (
+    <Empty className="h-full">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <JuryriggIcon />
+        </EmptyMedia>
+        <EmptyTitle>{props.title}</EmptyTitle>
+        <EmptyDescription>{props.detail}</EmptyDescription>
+      </EmptyHeader>
+      {props.action ? <EmptyContent>{props.action}</EmptyContent> : null}
+    </Empty>
+  );
+}
+
+function TesterWorkspace({ threadRef, visible }: TesterPanelProps) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const navigate = useNavigate();
+  const { environmentId } = threadRef;
+  const thread = useThreadShell(threadRef);
+  const environment = useEnvironment(environmentId);
+  const connected = environment === null || environment.connection.phase === "connected";
+  const projectId = thread?.projectId ?? null;
+  const projectKey = testerProjectKey(environmentId, projectId ?? "");
+
+  const store = useTesterPreferencesStore();
+  const preferences = resolveTesterPreferences(store.byProject, projectKey);
+  const defaultModel = store.defaultModels[environmentId];
+
+  const session = useTesterSession(threadRef);
+  const { state, activeRun, dispatchCommand, loadStepEvidence } = session;
+  const modelChecks = state?.modelChecks ?? NO_CHECKS;
+  const models = useTesterModels({
+    environmentId,
+    projectId,
+    threadSelection: thread?.modelSelection ?? null,
+    savedSelection: preferences.setup.testerModel,
+    savedLocator: preferences.setup.locatorModel,
+    defaultSelection: defaultModel,
+    modelChecks,
+  });
+  const facts: SetupFacts = {
+    targets: state?.targets ?? [],
+    testers: (state?.adapters ?? []).filter((adapter) => adapter.kind === "provider"),
+    suggestions: session.suggestions,
+    modelChecks,
+    recommendedModel: models.recommendedModel,
+    modelProblem: models.modelProblem,
+    modelName: models.modelName,
+  };
+  const setup = resolveSetup(preferences, facts);
+  const runnable = runnableSetup(setup, facts.testers);
+  const { preflight, check } = useTesterPreflight(threadRef, runnable);
+
+  // The screen follows the run until the person picks another one.
+  const [picked, setPicked] = useState<{
+    readonly view: TesterView;
+    readonly during: string;
+  } | null>(null);
+  const [pastRunId, setPastRunId] = useState<string | null>(null);
+  const [selection, setSelection] = useState<{
+    readonly runId: string;
+    readonly seq: number;
+  } | null>(null);
+  const [signInTabId, setSignInTabId] = useState<string | null>(null);
+  const [naming, setNaming] = useState(false);
+  /** Set by a shortcut: start as soon as the setup is known to work. */
+  const [autoStart, setAutoStart] = useState(false);
+  const [wantsControl, setWantsControl] = useState(false);
+  /** Changes when a setup is replaced from outside the flow, which has to start over then. */
+  const [setupVersion, setSetupVersion] = useState(0);
+
+  const run = state?.runs.find((candidate) => candidate.id === pastRunId) ?? activeRun;
+  const isPast = run !== null && run.id !== activeRun?.id;
+  const natural = resolveTesterView(run);
+  const selectedStep =
+    run && selection?.runId === run.id
+      ? (run.steps.find((step) => step.seq === selection.seq) ?? null)
+      : null;
+  // A finished test doesn't pull the person away from a step they opened.
+  const lingering = natural === "results" && selectedStep !== null;
+  const moment = `${run?.id ?? ""}:${natural}`;
+  const view: TesterView =
+    picked &&
+    (picked.during === moment ||
+      // Finishing doesn't pull the person out of the setup they're working on either.
+      (picked.view === "setup" && picked.during.startsWith(`${run?.id ?? ""}:`)) ||
+      (lingering && picked.view === "watch"))
+      ? picked.view
+      : lingering
+        ? "watch"
+        : natural;
+  const show = (next: TesterView) => {
+    if (next !== "watch") setSelection(null);
+    setPicked({ view: next, during: moment });
+  };
+
+  const selectStep = (seq: number | null) =>
+    setSelection(run && seq !== null ? { runId: run.id, seq } : null);
+  const runId = run?.id ?? null;
+  const loadEvidence = useStableCallback((seq: number) => {
+    if (runId) void loadStepEvidence(runId, seq);
+  });
+  const selectedSeq = selectedStep?.seq ?? null;
+  const selectedHasEvidence = Boolean(
+    selectedStep?.hasAfterFrame || selectedStep?.hasBeforeFrame || selectedStep?.hasA11ySnapshot,
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Asks the server for the open step's pictures, which can arrive after the step was opened.
   useEffect(() => {
-    if (autoSeededRef.current) return;
-    if (discoveredServers.length > 0 && prefs.setup.url === "http://localhost:3000") {
-      autoSeededRef.current = true;
-      patchSetup(projectKey, {
-        url: discoveredServers[0]!.url,
-        targetId: `web:${discoveredServers[0]!.url}`,
-      });
-    }
-  }, [discoveredServers, prefs.setup.url, patchSetup, projectKey]);
+    if (selectedSeq !== null && selectedHasEvidence) loadEvidence(selectedSeq);
+  }, [selectedSeq, selectedHasEvidence, loadEvidence]);
+  const evidenceFor = (seq: number) =>
+    run ? (session.evidenceCache[`${run.id}:${seq}`] ?? null) : null;
 
-  const session = useTesterSession(threadRef, prefs.setup);
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
-  const [selectedStepByLoop, setSelectedStepByLoop] = useState<Record<string, number | null>>({});
-  const [activeLoopFilter, setActiveLoopFilter] = useState<number | null>(null);
-  const [manualLoginTabId, setManualLoginTabId] = useState<string | null>(null);
-
-  // Track responsive narrow vs wide split
-  const bodyRef = useRef<HTMLDivElement | null>(null);
-  const [narrow, setNarrow] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const [narrow, setNarrow] = useState(true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Follows the panel's width, which the person changes by dragging.
   useEffect(() => {
-    const el = bodyRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver((entries) => {
-      const width = entries[0]?.contentRect.width ?? 900;
-      setNarrow(width < 720);
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
+    const element = rootRef.current;
+    if (!element) return;
+    return observeResize(element, ([entry]) => setNarrow((entry?.contentRect.width ?? 0) < 720));
   }, []);
 
-  const displayedRun = useMemo(() => {
-    if (!session.state) return null;
-    if (selectedRunId) {
-      return session.state.runs.find((r) => r.id === selectedRunId) ?? session.activeRun;
+  const startRun = async (next: TesterSetup) => {
+    const result = await dispatchCommand({ _tag: "start", id: randomUUID(), setup: next });
+    if (!result) return;
+    setPastRunId(null);
+    setSelection(null);
+    setPicked(null);
+  };
+  const editSetup = (next?: TesterSetup) => {
+    if (next) {
+      store.replaceSetup(projectKey, next, { chosen: ALL_TESTER_ANSWERS, setupDone: true });
+      setSetupVersion((version) => version + 1);
     }
-    return session.activeRun;
-  }, [session.state, session.activeRun, selectedRunId]);
+    show("setup");
+  };
+  const openThread = (threadId: string) =>
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(scopeThreadRef(environmentId, ThreadId.make(threadId))),
+    });
+  const openFile = (path: string) => useRightPanelStore.getState().openFile(threadRef, path);
 
-  const selectionPartitionKey = `${displayedRun?.id ?? "none"}:${activeLoopFilter ?? displayedRun?.activeLoop ?? 1}`;
-  const selectedStepSeq = selectedStepByLoop[selectionPartitionKey] ?? null;
-
-  const setSelectedStep = useCallback(
-    (seq: number | null) => {
-      setSelectedStepByLoop((prev) => ({ ...prev, [selectionPartitionKey]: seq }));
-    },
-    [selectionPartitionKey],
-  );
-
-  // Auto-select failing step when a run finishes with findings (unless user picked a step manually)
-  const prevOutcomeRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!displayedRun) return;
-    const key = `${displayedRun.id}:${displayedRun.outcome ?? ""}`;
-    if (prevOutcomeRef.current === key) return;
-    prevOutcomeRef.current = key;
-
-    if (displayedRun.outcome === "findings" && displayedRun.tickets.length > 0) {
-      setActiveRailTab(projectKey, "tickets");
-      if (selectedStepSeq === null) {
-        const failedStep =
-          displayedRun.steps.find((s) => s.status === "failed") ?? displayedRun.steps.at(-1);
-        if (failedStep) setSelectedStep(failedStep.seq);
-      }
-    }
-  }, [displayedRun, projectKey, selectedStepSeq, setActiveRailTab, setSelectedStep]);
-
-  const selectedStep = useMemo(
-    () =>
-      selectedStepSeq !== null && displayedRun
-        ? displayedRun.steps.find((s) => s.seq === selectedStepSeq) ?? null
-        : null,
-    [displayedRun, selectedStepSeq],
-  );
-
-  // Load evidence frames + ARIA tree on demand whenever a step is selected
-  useEffect(() => {
-    if (!displayedRun || !selectedStep) return;
-    if (selectedStep.hasAfterFrame || selectedStep.hasBeforeFrame || selectedStep.hasA11ySnapshot) {
-      void session.loadStepEvidence(displayedRun.id, selectedStep.seq);
-    }
-  }, [displayedRun?.id, selectedStep?.seq, session.loadStepEvidence]);
-
-  const selectedEvidence =
-    displayedRun && selectedStep
-      ? session.evidenceCache[`${displayedRun.id}:${selectedStep.seq}`] ?? null
-      : null;
-
-  const isRunning = Boolean(
-    session.activeRun &&
-      (session.activeRun.phase === "preflight" ||
-        session.activeRun.phase === "running" ||
-        session.activeRun.phase === "paused_human" ||
-        session.activeRun.phase === "triaging" ||
-        session.activeRun.phase === "fixing" ||
-        session.activeRun.phase === "waiting_rebuild"),
-  );
-  const isPaused = session.activeRun?.phase === "paused_human";
-
-  const openTicketCount = (displayedRun?.tickets ?? []).filter(
-    (t) => t.status !== "fixed" && t.status !== "dismissed" && t.category !== "setup_flake",
-  ).length;
-
-  // Resizable splitter drag handler
-  const startResize = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (narrow || !bodyRef.current) return;
-    event.preventDefault();
-    const rect = bodyRef.current.getBoundingClientRect();
-    const onMove = (moveEvent: PointerEvent) => {
-      const ratio = (moveEvent.clientX - rect.left) / Math.max(1, rect.width);
-      setStageRatio(projectKey, ratio);
-    };
-    const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
+  const composer = useComposerHandleContext();
+  const askAgentToStartApp = () => {
+    composer?.current?.insertTextAtEnd(
+      gt("Start this project's app so it can be tested, and leave it running."),
+      { ensureLeadingBoundary: true },
+    );
+    composer?.current?.focusAtEnd();
   };
 
-  const handleOpenWorkspaceFile = useCallback(
-    (relativePath: string) => {
-      useRightPanelStore.getState().openFile(threadRef, relativePath);
-    },
-    [threadRef],
-  );
+  const running = activeRun !== null && isRunActive(activeRun);
+  const runShortcut = useStableCallback((shortcut: TesterShortcut) => {
+    setPastRunId(null);
+    setSelection(null);
+    if (shortcut === "test-changes" && !running) {
+      store.answer(projectKey, { runMode: "diff-sweep" }, ["goal"]);
+      setSetupVersion((version) => version + 1);
+      // Someone who never finished the setup gets the questions, not a surprise test.
+      setAutoStart(preferences.setupDone);
+      setPicked({
+        view: "setup",
+        during: `${activeRun?.id ?? ""}:${resolveTesterView(activeRun)}`,
+      });
+      return;
+    }
+    setPicked(null);
+    if (!running) return;
+    if (shortcut === "take-control") setWantsControl(true);
+    if (shortcut === "stop") {
+      void dispatchCommand({ _tag: "control", runId: activeRun.id, mode: "stop" });
+    }
+  });
+  const pressed = usePendingTesterShortcut(scopedThreadKey(threadRef));
+  const canAct = connected && state?.enabled === true && session.suggestions !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Acts on a key press that may have opened this panel, once the server's state has arrived.
+  useEffect(() => {
+    if (!pressed || !canAct) return;
+    const shortcut = takeTesterShortcut(pressed);
+    if (shortcut) runShortcut(shortcut);
+  }, [pressed, canAct, runShortcut]);
 
-  const handleToggleFocus = () => {
-    useRightPanelStore.getState().setMaximized(threadRef, !focused);
-  };
-
-  // Disabled state gate
-  if (session.state && !session.state.enabled) {
+  if (state && !state.enabled) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-        <span className="flex size-10 items-center justify-center rounded-xl border border-border bg-card text-emerald-500">
-          <FlaskConicalIcon className="size-5" />
-        </span>
-        <div className="max-w-sm space-y-1">
-          <h3 className="text-sm font-semibold text-foreground">{gt("App Tester is turned off")}</h3>
-          <p className="text-xs text-muted-foreground">
-            {gt(
-              "Enable App Tester in Settings → Omnitrix → Features to run Vision AI checks, Playwright suites, and multi-loop bug fixing.",
-            )}
-          </p>
-        </div>
-        <Button size="sm" variant="outline" render={<Link to="/settings/omnitrix" />}>
-          {gt("Open Omnitrix Settings")}
-        </Button>
-      </div>
+      <TesterNotice
+        title={gt("Juryrigg Tester is turned off")}
+        detail={gt("Turn it on in Omnitrix settings to test the app you're building.")}
+        action={
+          <Button variant="outline" render={<Link to="/settings/omnitrix" />}>
+            {gt("Open Omnitrix settings")}
+          </Button>
+        }
+      />
     );
   }
 
-  return (
-    <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
-      {/* Error toast bar */}
-      {session.error ? (
-        <div
-          role="alert"
-          className="flex items-center justify-between gap-2 border-b border-rose-500/40 bg-rose-500/12 px-3 py-1.5 text-xs text-rose-300"
-        >
-          <div className="flex items-center gap-1.5">
-            <AlertCircleIcon className="size-3.5 shrink-0" />
-            <span>{session.error}</span>
-          </div>
-          <button
-            type="button"
-            aria-label={gt("Dismiss error")}
-            onClick={session.clearError}
-            className="text-rose-300/80 hover:text-rose-200"
+  const notice = !connected ? (
+    <p
+      role="status"
+      className="mb-3 flex items-center justify-center gap-2 text-muted-foreground text-sm"
+    >
+      <Spinner size="md" />
+      {gt("Reconnecting. A running test keeps going.")}
+    </p>
+  ) : session.error ? (
+    <Alert variant="error" className="mx-auto mb-3 max-w-[600px]">
+      <TriangleAlertIcon />
+      <AlertDescription>{session.error}</AlertDescription>
+      <AlertAction>
+        <Button size="xs" variant="outline" onClick={session.clearError}>
+          {gt("Dismiss")}
+        </Button>
+      </AlertAction>
+    </Alert>
+  ) : null;
+  const busy = session.busy || !connected;
+
+  const body = () => {
+    if (!state || !session.suggestions) {
+      return session.error ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+          <p className="max-w-sm text-foreground text-sm">{session.error}</p>
+          <Button
+            variant="outline"
+            onClick={() => {
+              session.clearError();
+              void session.refresh();
+            }}
           >
-            <XIcon className="size-3.5" />
-          </button>
+            {gt("Try again")}
+          </Button>
         </div>
-      ) : null}
-
-      {/* Top Launch Bar & Run Status */}
-      <TesterLaunchBar
-        setup={prefs.setup}
-        activeRun={displayedRun}
-        capabilities={session.capabilities}
-        targets={session.state?.targets ?? []}
-        suggestions={session.suggestions?.suggestions ?? []}
-        profiles={session.state?.profiles ?? []}
-        authProfiles={session.state?.authProfiles ?? []}
-        isRunning={isRunning}
-        isPaused={isPaused}
-        busy={session.busy}
-        focused={focused}
-        onPatchSetup={(patch) => patchSetup(projectKey, patch, defaultUrl)}
-        onReplaceSetup={(next) => replaceSetup(projectKey, next)}
-        onStart={async () => {
-          setSelectedRunId(null);
-          setActiveLoopFilter(null);
-          setSelectedStep(null);
-          setActiveRailTab(projectKey, "steps");
-          await session.dispatchCommand({
-            _tag: "start",
-            id: randomUUID(),
-            setup: prefs.setup,
-          });
-        }}
-        onPause={() => {
-          if (session.activeRun) {
-            void session.dispatchCommand({
-              _tag: "control",
-              runId: session.activeRun.id,
-              mode: "pause",
-            });
-          }
-        }}
-        onResume={() => {
-          if (session.activeRun) {
-            void session.dispatchCommand({
-              _tag: "control",
-              runId: session.activeRun.id,
-              mode: "resume",
-            });
-          }
-        }}
-        onStop={() => {
-          if (session.activeRun) {
-            void session.dispatchCommand({
-              _tag: "control",
-              runId: session.activeRun.id,
-              mode: "stop",
-            });
-          }
-        }}
-        onToggleFocus={handleToggleFocus}
-        onSaveProfile={(name) => {
-          void session.dispatchCommand({ _tag: "profile", name, setup: prefs.setup });
-        }}
-        onDeleteProfile={(name) => {
-          void session.dispatchCommand({ _tag: "profile", name, setup: null });
-        }}
-        onBeginManualLogin={async () => {
-          const res = await session.dispatchCommand({
-            _tag: "authProfile",
-            mode: "begin-manual-login",
-            url: prefs.setup.url,
-          });
-          if (res?.manualLoginTabId) {
-            setManualLoginTabId(res.manualLoginTabId);
-          }
-        }}
-        onDeleteAuthProfile={(profileId) => {
-          void session.dispatchCommand({
-            _tag: "authProfile",
-            mode: "delete",
-            profileId,
-          });
-        }}
-      />
-
-      {/* Multi-loop history & Undo strip */}
-      <TesterLoopStrip
-        run={displayedRun}
-        activeLoopFilter={activeLoopFilter}
-        busy={session.busy}
-        onSelectLoop={setActiveLoopFilter}
-        onUndoFix={async (loopIndex, selectedPaths) => {
-          if (!displayedRun) return;
-          await session.dispatchCommand({
-            _tag: "undoFix",
-            runId: displayedRun.id,
-            loopIndex,
-            ...(selectedPaths ? { selectedPaths } : {}),
-          });
-        }}
-      />
-
-      {/* Main Stage + Contextual Rail Split */}
-      <div
-        ref={bodyRef}
-        className={cn(
-          "flex min-h-0 flex-1 overflow-hidden",
-          narrow ? "flex-col" : "flex-row",
-        )}
-      >
-        {/* Stage Pane */}
-        <div
-          className="flex min-h-0 min-w-0 flex-col"
-          style={narrow ? { flex: "1 1 55%" } : { width: `${Math.round(prefs.stageRatio * 100)}%` }}
-        >
-          <TesterLiveStage
-            threadRef={threadRef}
-            run={displayedRun}
-            selectedStep={selectedStep}
-            evidence={selectedEvidence}
-            visible={visible}
-            showOverlays={prefs.showOverlays}
-            manualLoginTabId={manualLoginTabId}
-            onToggleOverlays={() => setShowOverlays(projectKey, !prefs.showOverlays)}
-            onSelectStep={(seq) => setSelectedStep(seq)}
-            onJumpToLive={() => setSelectedStep(null)}
-            onTakeControl={() => {
-              if (session.activeRun) {
-                void session.dispatchCommand({
-                  _tag: "takeover",
-                  runId: session.activeRun.id,
-                  mode: "take",
-                });
-              }
-            }}
-            onHandBack={(hint) => {
-              if (session.activeRun) {
-                void session.dispatchCommand({
-                  _tag: "takeover",
-                  runId: session.activeRun.id,
-                  mode: "handback",
-                  hint,
-                });
-              }
-            }}
-            onSelectPopupTab={(tabId) => {
-              if (session.activeRun) {
-                void session.dispatchCommand({
-                  _tag: "takeover",
-                  runId: session.activeRun.id,
-                  mode: "select-tab",
-                  tabId,
-                });
-              }
-            }}
-            onPopupDetected={(tabId) => {
-              if (session.activeRun) {
-                void session.dispatchCommand({
-                  _tag: "takeover",
-                  runId: session.activeRun.id,
-                  mode: "select-tab",
-                  tabId,
-                });
-              }
-            }}
-            onSaveManualLogin={async (name) => {
-              const res = await session.dispatchCommand({
-                _tag: "authProfile",
-                mode: "save-session",
-                name,
-              });
-              setManualLoginTabId(null);
-              const saved = res?.state.authProfiles.at(-1);
-              if (saved) {
-                patchSetup(projectKey, { authProfileId: saved.id }, defaultUrl);
-              }
-            }}
-          />
+      ) : (
+        <div className="flex flex-1 items-center justify-center" role="status">
+          <Spinner size="lg" tone="muted" />
+          <span className="sr-only">{gt("Looking for your app")}</span>
         </div>
+      );
+    }
+    if (signInTabId) {
+      return (
+        <TesterSignIn
+          threadRef={threadRef}
+          tabId={signInTabId}
+          visible={visible}
+          busy={busy}
+          notice={notice}
+          suggestedName={parseAddress(setup.url)?.host ?? ""}
+          onCancel={() => {
+            setSignInTabId(null);
+            void dispatchCommand({ _tag: "authProfile", mode: "cancel-manual-login" });
+          }}
+          onSave={async (name) => {
+            const result = await dispatchCommand({
+              _tag: "authProfile",
+              mode: "save-session",
+              name,
+            });
+            if (!result) return;
+            setSignInTabId(null);
+            const saved = result.state.authProfiles.find((profile) => profile.name === name);
+            if (saved) store.answer(projectKey, { authProfileId: saved.id });
+          }}
+        />
+      );
+    }
+    if (view === "setup" || !run) {
+      return (
+        <SetupFlow
+          key={`${projectKey}:${setupVersion}`}
+          environmentId={environmentId}
+          preferences={preferences}
+          setup={setup}
+          facts={facts}
+          models={models}
+          state={state}
+          busy={busy}
+          preflight={preflight}
+          notice={
+            activeRun && isRunActive(activeRun) ? (
+              <p className="mb-3 text-center text-muted-foreground text-sm">
+                {gt("A test is running. Changes here are for the next one.")}
+              </p>
+            ) : (
+              notice
+            )
+          }
+          canStart={connected && !(activeRun && isRunActive(activeRun))}
+          isDefaultModel={
+            defaultModel !== undefined &&
+            setup.testerModel !== undefined &&
+            modelSelectionsEqual(defaultModel, setup.testerModel)
+          }
+          onCheck={check}
+          onCommand={dispatchCommand}
+          onAnswer={(patch, chosen) => store.answer(projectKey, patch, chosen)}
+          onDone={() => store.replaceSetup(projectKey, setup, { setupDone: true })}
+          onStart={async () => {
+            store.replaceSetup(projectKey, setup, { setupDone: true });
+            await startRun(runnable);
+          }}
+          onSave={() => setNaming(true)}
+          autoStart={autoStart}
+          onAutoStartUsed={() => setAutoStart(false)}
+          onAskAgentToStartApp={composer ? askAgentToStartApp : null}
+          onLookAgain={() => {
+            void session.refresh();
+            void check();
+          }}
+          onOpenDevices={() => useRightPanelStore.getState().open(threadRef, "device")}
+          onSignIn={async () => {
+            const result = await dispatchCommand({
+              _tag: "authProfile",
+              mode: "begin-manual-login",
+              url: runnable.url,
+            });
+            if (result?.manualLoginTabId) setSignInTabId(result.manualLoginTabId);
+          }}
+          onChangeDefaultModel={(on) =>
+            store.setDefaultModel(environmentId, on ? (setup.testerModel ?? null) : null)
+          }
+        />
+      );
+    }
+    if (view === "watch") {
+      return (
+        <TesterWatch
+          key={run.id}
+          threadRef={threadRef}
+          run={run}
+          visible={visible}
+          narrow={narrow}
+          busy={busy}
+          models={models}
+          modelChecks={modelChecks}
+          selectedStep={selectedStep}
+          evidence={selectedStep ? evidenceFor(selectedStep.seq) : null}
+          showOverlays={preferences.showOverlays}
+          diagnosticsOpen={preferences.diagnosticsOpen}
+          stageRatio={preferences.stageRatio}
+          notice={notice}
+          onCommand={dispatchCommand}
+          onSelectStep={selectStep}
+          wantsControl={wantsControl}
+          onControlAnswered={() => setWantsControl(false)}
+          onToggleOverlays={() =>
+            store.update(projectKey, { showOverlays: !preferences.showOverlays })
+          }
+          onToggleDiagnostics={() =>
+            store.update(projectKey, { diagnosticsOpen: !preferences.diagnosticsOpen })
+          }
+          onResize={(stageRatio) => store.update(projectKey, { stageRatio })}
+          onOpenFile={openFile}
+          onSeeResults={() => show("results")}
+        />
+      );
+    }
+    if (run.autoCountdown || fixingLoop(run)) {
+      return (
+        <FixProgress
+          run={run}
+          busy={busy}
+          notice={notice}
+          onCommand={dispatchCommand}
+          onOpenThread={openThread}
+        />
+      );
+    }
+    return (
+      <TesterResults
+        key={`${run.id}:${run.activeLoop}`}
+        run={run}
+        readOnly={isPast}
+        narrow={narrow}
+        busy={busy}
+        threadBusy={thread?.runtime?.status === "running"}
+        modelName={run.setup.testerModel ? models.modelName(run.setup.testerModel) : null}
+        notice={notice}
+        evidenceFor={evidenceFor}
+        onLoadEvidence={loadEvidence}
+        onCommand={dispatchCommand}
+        onSeeStep={(seq) => {
+          setSelection({ runId: run.id, seq });
+          setPicked({ view: "watch", during: moment });
+        }}
+        onRun={startRun}
+        onEditSetup={() => (isPast ? editSetup(run.setup) : show("setup"))}
+        onOpenThread={openThread}
+        onOpenFile={openFile}
+      />
+    );
+  };
 
-        {/* Resizable Split Handle */}
-        {!narrow ? (
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label={gt("Resize stage and activity rail")}
-            onPointerDown={startResize}
-            className="w-1 shrink-0 cursor-col-resize bg-border/60 transition-colors hover:bg-emerald-500/60"
-          />
+  const stages: ReadonlyArray<{ readonly id: TesterView; readonly label: string }> = [
+    { id: "setup", label: gt("Set up") },
+    { id: "watch", label: gt("Watch") },
+    { id: "results", label: gt("Results") },
+  ];
+  const runs = state?.runs ?? [];
+
+  return (
+    <div
+      ref={rootRef}
+      className="@container/tester flex h-full min-h-0 flex-col bg-background text-foreground"
+    >
+      <header className="flex shrink-0 items-center gap-1 border-border border-b px-3 py-2">
+        <nav aria-label={gt("Juryrigg Tester")} className="flex items-center gap-0.5">
+          {stages.map((stage) => (
+            <Button
+              key={stage.id}
+              size="sm"
+              variant={view === stage.id ? "secondary" : "ghost-muted"}
+              aria-current={view === stage.id ? "page" : undefined}
+              disabled={
+                signInTabId !== null ||
+                (stage.id !== "setup" && !run) ||
+                (stage.id === "results" && natural === "watch")
+              }
+              onClick={() => show(stage.id)}
+            >
+              {stage.label}
+            </Button>
+          ))}
+        </nav>
+        {isPast && run ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="ml-auto min-w-0"
+            onClick={() => {
+              setPastRunId(null);
+              setPicked(null);
+            }}
+          >
+            {gt("Back to the latest")}
+          </Button>
         ) : null}
-
-        {/* Right Contextual Rail: Steps | Tickets | History Switcher */}
-        <aside
-          className={cn(
-            "flex min-h-0 min-w-0 flex-1 flex-col bg-card/40",
-            narrow && "border-t border-border/80",
-          )}
-        >
-          <div className="flex shrink-0 items-center justify-between gap-1 border-b border-border/70 px-2 py-1.5">
-            <div role="tablist" className="flex items-center gap-1">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={prefs.activeRailTab === "steps"}
-                onClick={() => setActiveRailTab(projectKey, "steps")}
-                className={cn(
-                  "rounded-md px-2 py-1 text-[11px] font-medium transition-colors",
-                  prefs.activeRailTab === "steps"
-                    ? "bg-secondary text-foreground"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {gt("Steps")}
-                {displayedRun ? ` (${displayedRun.steps.length})` : ""}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={prefs.activeRailTab === "tickets"}
-                onClick={() => setActiveRailTab(projectKey, "tickets")}
-                className={cn(
-                  "flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors",
-                  prefs.activeRailTab === "tickets"
-                    ? "bg-secondary text-foreground"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <span>{gt("Tickets")}</span>
-                {openTicketCount > 0 ? (
-                  <span className="rounded-full bg-rose-500/20 px-1.5 py-0.2 font-mono text-[10px] font-semibold text-rose-400">
-                    {openTicketCount}
-                  </span>
-                ) : (
-                  <span className="text-muted-foreground">({displayedRun?.tickets.length ?? 0})</span>
-                )}
-              </button>
-            </div>
-
-            {/* Run history selector */}
-            {(session.state?.runs.length ?? 0) > 1 ? (
-              <div className="flex items-center gap-1">
-                <HistoryIcon className="size-3 text-muted-foreground" />
-                <select
-                  aria-label={gt("Select run history")}
-                  value={displayedRun?.id ?? ""}
-                  onChange={(e) => {
-                    setSelectedRunId(e.target.value || null);
-                    setActiveLoopFilter(null);
-                  }}
-                  className="max-w-28 truncate rounded border border-border/70 bg-background px-1 py-0.5 text-[10.5px] text-muted-foreground"
-                >
-                  {session.state!.runs.map((r, idx) => (
-                    <option key={r.id} value={r.id}>
-                      #{session.state!.runs.length - idx} · {r.outcome ?? r.phase}
-                    </option>
+        <Menu>
+          <MenuTrigger
+            render={
+              <Button
+                size="icon-sm"
+                variant="ghost-muted"
+                className={cn(!isPast && "ml-auto")}
+                aria-label={gt("More Juryrigg options")}
+              />
+            }
+          >
+            <EllipsisIcon />
+          </MenuTrigger>
+          <MenuPopup align="end">
+            {(state?.profiles.length ?? 0) > 0 ? (
+              <MenuSub>
+                <MenuSubTrigger>{gt("Saved setups")}</MenuSubTrigger>
+                <MenuSubPopup>
+                  {state?.profiles.map((profile) => (
+                    <MenuItem key={profile.name} onClick={() => editSetup(profile.setup)}>
+                      {profile.name}
+                    </MenuItem>
                   ))}
-                </select>
-              </div>
+                  <MenuSeparator />
+                  <MenuSub>
+                    <MenuSubTrigger>{gt("Delete a setup")}</MenuSubTrigger>
+                    <MenuSubPopup>
+                      {state?.profiles.map((profile) => (
+                        <MenuItem
+                          key={profile.name}
+                          onClick={() =>
+                            void dispatchCommand({
+                              _tag: "profile",
+                              name: profile.name,
+                              setup: null,
+                            })
+                          }
+                        >
+                          <Trash2Icon />
+                          {profile.name}
+                        </MenuItem>
+                      ))}
+                    </MenuSubPopup>
+                  </MenuSub>
+                </MenuSubPopup>
+              </MenuSub>
             ) : null}
-          </div>
-
-          {prefs.activeRailTab === "steps" ? (
-            <TesterStepRail
-              run={displayedRun}
-              activeLoopFilter={activeLoopFilter}
-              selectedStepSeq={selectedStepSeq}
-              onSelectStep={(seq) => setSelectedStep(seq)}
-            />
-          ) : (
-            <TesterTicketBoard
-              run={displayedRun}
-              busy={session.busy}
-              onInspectStep={(seq) => setSelectedStep(seq)}
-              onDismissTickets={(ticketIds) => {
-                if (displayedRun) {
-                  void session.dispatchCommand({
-                    _tag: "review",
-                    runId: displayedRun.id,
-                    ticketIds: [...ticketIds],
-                    mode: "dismiss",
-                  });
-                }
+            {(state?.authProfiles.length ?? 0) > 0 ? (
+              <MenuSub>
+                <MenuSubTrigger>{gt("Delete a saved sign-in")}</MenuSubTrigger>
+                <MenuSubPopup>
+                  {state?.authProfiles.map((profile) => (
+                    <MenuItem
+                      key={profile.id}
+                      onClick={() => {
+                        if (setup.authProfileId === profile.id) {
+                          store.answer(projectKey, { authProfileId: null });
+                        }
+                        void dispatchCommand({
+                          _tag: "authProfile",
+                          mode: "delete",
+                          profileId: profile.id,
+                        });
+                      }}
+                    >
+                      <Trash2Icon />
+                      {profile.name}
+                    </MenuItem>
+                  ))}
+                </MenuSubPopup>
+              </MenuSub>
+            ) : null}
+            {runs.length > 0 ? (
+              <MenuSub>
+                <MenuSubTrigger>{gt("Past tests")}</MenuSubTrigger>
+                <MenuSubPopup className="max-w-80">
+                  {runs.map((past) => (
+                    <MenuItem
+                      key={past.id}
+                      onClick={() => {
+                        setPastRunId(past.id);
+                        setPicked(null);
+                        setSelection(null);
+                      }}
+                    >
+                      <span className="min-w-0">
+                        <MenuItemLabel>
+                          {isRunActive(past) ? gt("Running now") : runHeadline(past, resolve).title}
+                        </MenuItemLabel>
+                        <MenuItemDetail>
+                          {pastRunDetail(past, appLabel(past.setup, facts))}
+                        </MenuItemDetail>
+                      </span>
+                    </MenuItem>
+                  ))}
+                </MenuSubPopup>
+              </MenuSub>
+            ) : null}
+            <MenuItem
+              onClick={() => {
+                store.reset(projectKey);
+                setSetupVersion((version) => version + 1);
+                show("setup");
               }}
-              onReopenTickets={(ticketIds) => {
-                if (displayedRun) {
-                  void session.dispatchCommand({
-                    _tag: "review",
-                    runId: displayedRun.id,
-                    ticketIds: [...ticketIds],
-                    mode: "reopen",
-                  });
-                }
-              }}
-              onSaveNote={(ticketId, note) => {
-                if (displayedRun) {
-                  void session.dispatchCommand({
-                    _tag: "review",
-                    runId: displayedRun.id,
-                    ticketIds: [ticketId],
-                    mode: "note",
-                    note,
-                  });
-                }
-              }}
-              onHandoff={async (handoff) => {
-                if (!displayedRun) return;
-                await session.dispatchCommand({
-                  _tag: "review",
-                  runId: displayedRun.id,
-                  ticketIds: [...handoff.ticketIds],
-                  mode: handoff.mode,
-                  destination: handoff.destination,
-                  note: handoff.note,
-                });
-              }}
-              onCancelCountdown={() => {
-                if (session.activeRun) {
-                  void session.dispatchCommand({
-                    _tag: "control",
-                    runId: session.activeRun.id,
-                    mode: "cancel-countdown",
-                  });
-                }
-              }}
-              onSwitchCountdownToReview={() => {
-                if (session.activeRun) {
-                  void session.dispatchCommand({
-                    _tag: "control",
-                    runId: session.activeRun.id,
-                    mode: "switch-to-review",
-                  });
-                }
-              }}
-              onExportRegression={async (format, ticketIds, writeToWorkspace) => {
-                if (!displayedRun) return null;
-                const res = await session.dispatchCommand({
-                  _tag: "exportRegression",
-                  runId: displayedRun.id,
-                  format,
-                  ticketIds: [...ticketIds],
-                  writeToWorkspace,
-                });
-                return res?.exported ?? null;
-              }}
-              onExportArtifacts={async () => {
-                if (!displayedRun) return;
-                await session.dispatchCommand({
-                  _tag: "exportArtifacts",
-                  runId: displayedRun.id,
-                });
-              }}
-              onOpenWorkspaceFile={handleOpenWorkspaceFile}
-            />
-          )}
-        </aside>
-      </div>
-
-      {/* Collapsible Bottom Diagnostics Drawer */}
-      <TesterDiagnosticsDrawer
-        run={displayedRun}
-        selectedStep={selectedStep}
-        evidence={selectedEvidence}
-        open={prefs.diagnosticsOpen}
-        onToggleOpen={() => setDiagnosticsOpen(projectKey, !prefs.diagnosticsOpen)}
-        onOpenWorkspaceFile={handleOpenWorkspaceFile}
-      />
+            >
+              <RotateCcwIcon />
+              {gt("Reset to recommended")}
+            </MenuItem>
+            <MenuSeparator />
+            <MenuItem render={<Link to="/settings/omnitrix" />}>
+              <Settings2Icon />
+              {gt("Juryrigg Tester settings")}
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
+      </header>
+      {body()}
+      {naming ? (
+        <SaveSetupDialog
+          onClose={() => setNaming(false)}
+          onSave={async (name) => {
+            const saved = await dispatchCommand({ _tag: "profile", name, setup: runnable });
+            if (saved) setNaming(false);
+          }}
+        />
+      ) : null}
     </div>
+  );
+}
+
+const NO_CHECKS: ReadonlyArray<never> = [];
+
+function pastRunDetail(run: TesterRun, app: string): string {
+  const when = new Date(run.startedAt).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  return `${when}, ${app}`;
+}
+
+function SaveSetupDialog(props: {
+  readonly onClose: () => void;
+  readonly onSave: (name: string) => Promise<void>;
+}) {
+  const gt = useGT();
+  const [name, setName] = useState("");
+  return (
+    <Dialog open onOpenChange={(open) => !open && props.onClose()}>
+      <DialogPopup className="max-w-md">
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (name.trim()) void props.onSave(name.trim());
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>{gt("Save setup")}</DialogTitle>
+          </DialogHeader>
+          <DialogPanel>
+            <Field label={gt("Name")} help={gt("Find it later under Saved setups in the menu.")}>
+              {({ id, describedBy }) => (
+                <Input
+                  id={id}
+                  aria-describedby={describedBy}
+                  autoFocus
+                  maxLength={200}
+                  value={name}
+                  placeholder={gt("Checkout on phone")}
+                  onChange={(event) => setName(event.target.value)}
+                />
+              )}
+            </Field>
+          </DialogPanel>
+          <DialogFooter>
+            <Button variant="ghost" onClick={props.onClose}>
+              {gt("Cancel")}
+            </Button>
+            <Button type="submit" disabled={!name.trim()}>
+              {gt("Save")}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogPopup>
+    </Dialog>
   );
 }

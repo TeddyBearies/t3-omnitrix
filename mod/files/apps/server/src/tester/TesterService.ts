@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type {
   BugTicket,
   LoopRecord,
+  ModelSelection,
   OracleSignal,
   ResolvedRunCapabilities,
   TesterAdapterDescriptor,
@@ -11,6 +12,7 @@ import type {
   TesterCommand,
   TesterCommandResult,
   TesterEvent,
+  TesterModelCheck,
   TesterRun,
   TesterSetup,
   TesterState,
@@ -18,13 +20,19 @@ import type {
   TesterSuggestionsResult,
   TesterTargetDescriptor,
 } from "@t3tools/contracts";
-import { evaluateCircuitBreakers, sleepAbortable, waitForBuildHealthy } from "./LoopController.ts";
+import {
+  evaluateCircuitBreakers,
+  localAppAnswers,
+  sleepAbortable,
+  waitForBuildHealthy,
+} from "./LoopController.ts";
 import {
   maestroExporterAdapter,
   playwrightExporterAdapter,
   visionYamlExporterAdapter,
   writeExportedRegression,
 } from "./RegressionExporter.ts";
+import { openOnceBrowserIsInstalled } from "./browserInstall.ts";
 import { RunBundleStore, type TesterEventListener } from "./RunBundleStore.ts";
 import {
   buildFailureDigest,
@@ -54,7 +62,12 @@ import {
 } from "./providers/PlaywrightProvider.ts";
 import { createVisionProvider } from "./providers/VisionProvider.ts";
 import { TesterAdapterRegistry } from "./registry.ts";
-import { AhoCorasickMasker, extractAllowedOrigin, maskAccessibilityTree, redactText } from "./secretMask.ts";
+import {
+  AhoCorasickMasker,
+  extractAllowedOrigin,
+  maskAccessibilityTree,
+  redactText,
+} from "./secretMask.ts";
 import { desktopSurfaceAdapter } from "./surfaces/DesktopSurface.ts";
 import { androidSurfaceAdapter, iosSurfaceAdapter } from "./surfaces/MobileSurface.ts";
 import { detectTauriConfig, tauriSurfaceAdapter } from "./surfaces/TauriSurface.ts";
@@ -72,10 +85,16 @@ import type {
   TesterHostBridge,
   TesterRunContext,
 } from "./types.ts";
+import { answersVisionQuestion, createVisionQuestion, TesterModelError } from "./modelRoute.ts";
+import { findSavedTests } from "./savedTests.ts";
+import { askForChecks, isInterfaceFile, suggestChecksForFiles } from "./vision/checkSuggestions.ts";
 import { buildDiffSuggestions } from "./vision/planningProtocol.ts";
 
 const AUTO_COUNTDOWN_MS = 5_000;
 const MAX_CONCURRENT_RUNS = 4;
+const CLOCK_TICK_MS = 500;
+const MAX_CLOCK_GAP_MS = 5_000;
+const MODEL_RETRY_DELAY_MS = 1_500;
 
 interface ActiveRunController {
   readonly runId: string;
@@ -84,7 +103,15 @@ interface ActiveRunController {
   readonly abort: AbortController;
   done: Promise<void>;
   activeSurface: TargetSurface | null;
+  /** Whether a round of testing is under way. Fixing and rebuilding don't count. */
+  testing: boolean;
   paused: boolean;
+  testingMs: number;
+  /** Testing time in the current round, which is what the time limit applies to. */
+  roundMs: number;
+  timeLimitReached: boolean;
+  /** Changes when the user picks another model after one stops answering. */
+  testerModel: ModelSelection | undefined;
   resumeResolver: ((hint: string | null) => void) | null;
   pendingHint: string | null;
   countdownResolver: ((decision: "proceed" | "cancel" | "review") => void) | null;
@@ -100,6 +127,66 @@ interface ManualLoginSession {
   readonly origin: string;
   readonly browserProfileId: string;
   readonly handle: ServerBrowserTesterHandle;
+}
+
+function emptyLoop(loopIndex: number): LoopRecord {
+  return {
+    loopIndex,
+    startedAt: Date.now(),
+    finishedAt: null,
+    fixedCount: 0,
+    openCount: 0,
+    newCount: 0,
+    regressedCount: 0,
+    unverifiedCount: 0,
+    preFixCheckpointRef: null,
+    postFixCheckpointRef: null,
+    handoffCommandId: null,
+    handoffThreadId: null,
+    handoffTicketIds: [],
+    authoredPaths: [],
+    buildRetries: 0,
+    haltReason: null,
+    undo: {
+      mode: "unavailable",
+      status: "unavailable",
+      summary: "No fix has been applied in this loop yet.",
+      affectedPaths: [],
+      conflicts: [],
+      appliedAt: null,
+    },
+  };
+}
+
+function createController(
+  runId: string,
+  threadId: string,
+  projectId: string,
+  setup: TesterSetup,
+): ActiveRunController {
+  return {
+    runId,
+    threadId,
+    projectId,
+    abort: new AbortController(),
+    done: Promise.resolve(),
+    activeSurface: null,
+    testing: false,
+    paused: false,
+    testingMs: 0,
+    roundMs: 0,
+    timeLimitReached: false,
+    testerModel: setup.testerModel,
+    resumeResolver: null,
+    pendingHint: null,
+    countdownResolver: null,
+    loopHistory: [],
+  };
+}
+
+function minutes(ms: number): string {
+  const value = Math.round(ms / 60_000);
+  return value >= 1 ? `${value}-minute` : `${Math.round(ms / 1000)}-second`;
 }
 
 function stableId(seed: string): string {
@@ -149,6 +236,8 @@ export class TesterService {
   private readonly manualLogins = new Map<string, ManualLoginSession>();
   private readonly handoffLocks = new Set<string>();
   private readonly undoLocks = new Set<string>();
+  /** Fixes being followed after their run ended, as `thread:run:loop`. */
+  private readonly fixWatches = new Set<string>();
   private readonly cachedProbeInfo = new Map<
     string,
     {
@@ -161,11 +250,7 @@ export class TesterService {
   private readonly stateDir: string;
   private readonly isEnabled: () => boolean;
 
-  constructor(
-    stateDir: string,
-    isEnabled: () => boolean,
-    registry?: TesterAdapterRegistry,
-  ) {
+  constructor(stateDir: string, isEnabled: () => boolean, registry?: TesterAdapterRegistry) {
     this.stateDir = stateDir;
     this.isEnabled = isEnabled;
     this.registry = registry ?? createDefaultTesterRegistry(stateDir);
@@ -203,20 +288,61 @@ export class TesterService {
       enabled: this.isEnabled(),
       desktopLiveAvailable,
       activeRunId: active?.runId ?? null,
-      runs: journal.runs,
+      runs: journal.runs.map((run) => this.withLiveFixState(threadId, run)),
       profiles: project.profiles,
       authProfiles: project.authProfiles,
       dismissedFingerprints: project.dismissedFingerprints,
       targets: [...targets],
       adapters: [...adapters],
+      modelChecks: [...this.store.readModelChecks()],
     };
+  }
+
+  /** A fix nobody follows any more, such as after a restart, must not look like it's still going. */
+  private withLiveFixState(threadId: string, run: TesterRun): TesterRun {
+    if (this.activeRuns.get(threadId)?.runId === run.id) return run;
+    const stale = (l: LoopRecord) =>
+      l.fixState === "working" && !this.fixWatches.has(`${threadId}:${run.id}:${l.loopIndex}`);
+    if (!run.loops.some(stale)) return run;
+    return {
+      ...run,
+      loops: run.loops.map((l) => (stale(l) ? { ...l, fixState: "stopped" as const } : l)),
+    };
+  }
+
+  /** Shows the model a picture of random digits, which settles whether it can see. */
+  private async checkModel(
+    modelSelection: ModelSelection,
+    host: TesterHostBridge,
+  ): Promise<TesterModelCheck> {
+    const question = createVisionQuestion();
+    const reply = await host.askModel(
+      { ...question.request, modelSelection },
+      new AbortController().signal,
+    );
+    const check: TesterModelCheck = {
+      instanceId: modelSelection.instanceId,
+      model: modelSelection.model,
+      result: answersVisionQuestion(reply.text, question.digits) ? "sees" : "text-only",
+      checkedAt: Date.now(),
+    };
+    this.store.saveModelCheck(check);
+    return check;
   }
 
   async preflight(
     setup: TesterSetup,
     probe: AdapterProbeContext,
   ): Promise<ResolvedRunCapabilities> {
-    return this.registry.resolveCapabilities(setup, probe);
+    const capabilities = await this.registry.resolveCapabilities(setup, probe);
+    if (!capabilities.ready || (await localAppAnswers(setup.url))) return capabilities;
+    return {
+      ...capabilities,
+      ready: false,
+      setupReason: `${new URL(setup.url).host} isn't responding.`,
+      setupAction: "Start the app, then try again.",
+      blockedBy: "app",
+    };
   }
 
   async suggestions(host: TesterHostBridge): Promise<TesterSuggestionsResult> {
@@ -227,13 +353,17 @@ export class TesterService {
     const hasWorkspacePlaywright =
       resolvePlaywrightCli(host.cwd) !== null || detectWorkspacePlaywrightConfig(host.cwd) !== null;
     const hasTauriApp = detectTauriConfig(host.cwd) !== null;
-    const hasElectronApp = (await electronSurfaceAdapter.discoverTargets(await host.probeContext())).length > 0;
-    const suggestions = buildDiffSuggestions(touchedFiles, hasWorkspacePlaywright);
+    const hasElectronApp =
+      (await electronSurfaceAdapter.discoverTargets(await host.probeContext())).length > 0;
     return {
-      suggestions,
+      suggestions: buildDiffSuggestions(touchedFiles, hasWorkspacePlaywright),
       hasWorkspacePlaywright,
       hasTauriApp,
       hasElectronApp,
+      touchedFiles: [...touchedFiles],
+      touchesInterface: touchedFiles.some(isInterfaceFile),
+      suggestedChecks: suggestChecksForFiles(touchedFiles),
+      savedTests: findSavedTests(host.cwd),
     };
   }
 
@@ -241,18 +371,14 @@ export class TesterService {
     return this.store.readStepEvidence(threadId, runId, seq);
   }
 
-  subscribe(
-    threadId: string,
-    listener: TesterEventListener,
-    afterSeq?: number,
-  ): () => void {
+  subscribe(threadId: string, listener: TesterEventListener, afterSeq?: number): () => void {
     return this.store.subscribe(threadId, listener, afterSeq);
   }
 
   async shutdown(): Promise<void> {
     const runs = [...this.activeRuns.values()];
     for (const run of runs) {
-      run.abort.abort(new Error("Tester stopped."));
+      run.abort.abort(new Error("Juryrigg stopped."));
       run.countdownResolver?.("cancel");
       run.resumeResolver?.(null);
       await run.activeSurface?.close().catch(() => {});
@@ -268,7 +394,7 @@ export class TesterService {
   async command(input: TesterCommand, host: TesterHostBridge): Promise<TesterCommandResult> {
     const { threadId, action } = input;
     if (!this.isEnabled()) {
-      throw new Error("Enable App Tester in Settings → Omnitrix → Features first.");
+      throw new Error("Enable Juryrigg Tester in Settings → Omnitrix → Features first.");
     }
 
     const probe = await host.probeContext();
@@ -291,12 +417,43 @@ export class TesterService {
           ...settings,
           profiles: filtered,
         });
-        const state = await this.publishState(threadId, host.projectId, "profiles", "state_changed", probe);
+        const state = await this.publishState(
+          threadId,
+          host.projectId,
+          "profiles",
+          "state_changed",
+          probe,
+        );
         return { state };
       }
 
       case "authProfile": {
         return this.handleAuthProfile(threadId, action, host, probe);
+      }
+
+      case "checkModel": {
+        const modelCheck = await this.checkModel(action.modelSelection, host);
+        const state = await this.publishState(
+          threadId,
+          host.projectId,
+          "models",
+          "state_changed",
+          probe,
+        );
+        return { state, modelCheck };
+      }
+
+      case "suggestChecks": {
+        const suggestedChecks = await askForChecks({
+          goal: action.goal,
+          diff: await host.getGitDiff(),
+          ask: (request) =>
+            host.askModel(
+              { ...request, modelSelection: action.modelSelection },
+              new AbortController().signal,
+            ),
+        });
+        return { state: await this.readState(threadId, host.projectId, probe), suggestedChecks };
       }
 
       case "start": {
@@ -324,7 +481,14 @@ export class TesterService {
       }
 
       case "undoFix": {
-        await this.handleUndoFix(threadId, action.runId, action.loopIndex, action.selectedPaths, host, probe);
+        await this.handleUndoFix(
+          threadId,
+          action.runId,
+          action.loopIndex,
+          action.selectedPaths,
+          host,
+          probe,
+        );
         const state = await this.readState(threadId, host.projectId, probe);
         return { state };
       }
@@ -343,11 +507,21 @@ export class TesterService {
       }
 
       case "exportArtifacts": {
-        const journal = this.store.readJournal(threadId, this.activeRuns.get(threadId)?.runId ?? null);
+        const journal = this.store.readJournal(
+          threadId,
+          this.activeRuns.get(threadId)?.runId ?? null,
+        );
         const run = journal.runs.find((r) => r.id === action.runId);
         if (!run) throw new Error("Run not found.");
         const artifactDir = this.store.exportRunToProjectArtifacts(host.cwd, threadId, run);
-        this.patchRun(threadId, host.projectId, run.id, (r) => ({ ...r, artifactDir }), "state_changed", probe);
+        this.patchRun(
+          threadId,
+          host.projectId,
+          run.id,
+          (r) => ({ ...r, artifactDir }),
+          "state_changed",
+          probe,
+        );
         const state = await this.readState(threadId, host.projectId, probe);
         return { state, artifactDir };
       }
@@ -384,33 +558,6 @@ export class TesterService {
       throw new Error(`Testing provider "${setup.provider}" is not registered.`);
     }
 
-    const initialLoop: LoopRecord = {
-      loopIndex: 1,
-      startedAt: Date.now(),
-      finishedAt: null,
-      fixedCount: 0,
-      openCount: 0,
-      newCount: 0,
-      regressedCount: 0,
-      unverifiedCount: 0,
-      preFixCheckpointRef: null,
-      postFixCheckpointRef: null,
-      handoffCommandId: null,
-      handoffThreadId: null,
-      handoffTicketIds: [],
-      authoredPaths: [],
-      buildRetries: 0,
-      haltReason: null,
-      undo: {
-        mode: "unavailable",
-        status: "unavailable",
-        summary: "No fix has been applied in this loop yet.",
-        affectedPaths: [],
-        conflicts: [],
-        appliedAt: null,
-      },
-    };
-
     const nextEventSeq = journal.eventSeq + 1;
     const newRun: TesterRun = {
       id: runId,
@@ -434,7 +581,7 @@ export class TesterService {
       steps: [],
       signals: [],
       tickets: [],
-      loops: [initialLoop],
+      loops: [emptyLoop(1)],
       artifactDir: null,
       remoteCancelStatus: null,
     };
@@ -445,53 +592,77 @@ export class TesterService {
       runs: [newRun, ...journal.runs],
     });
 
-    const controller: ActiveRunController = {
-      runId,
-      threadId,
-      projectId: host.projectId,
-      abort: new AbortController(),
-      done: Promise.resolve(),
-      activeSurface: null,
-      paused: false,
-      resumeResolver: null,
-      pendingHint: null,
-      countdownResolver: null,
-      loopHistory: [],
-    };
+    const controller = createController(runId, threadId, host.projectId, setup);
     this.activeRuns.set(threadId, controller);
     await this.publishState(threadId, host.projectId, runId, "session_state", probe);
 
-    const timeoutTimer = setTimeout(() => {
-      controller.abort.abort(new Error(`Run time limit (${Math.round(setup.timeoutMs / 1000)}s) reached.`));
+    this.superviseRun(controller, setup, () =>
+      this.executeLoopCycle(controller, setup, capabilities, host),
+    );
+  }
+
+  /** Runs `work` for an active run: keeps its clock, and always ends and releases it. */
+  private superviseRun(
+    controller: ActiveRunController,
+    setup: TesterSetup,
+    work: () => Promise<void>,
+  ): void {
+    const { threadId, projectId, runId } = controller;
+    let lastTick = Date.now();
+    const clock = setInterval(() => {
+      const now = Date.now();
+      // A longer gap means the computer slept, which isn't testing time.
+      const elapsed = Math.min(now - lastTick, MAX_CLOCK_GAP_MS);
+      lastTick = now;
+      if (!controller.testing || controller.paused) return;
+      controller.testingMs += elapsed;
+      controller.roundMs += elapsed;
+      if (controller.roundMs < setup.timeoutMs || controller.abort.signal.aborted) return;
+      controller.timeLimitReached = true;
+      controller.abort.abort(new Error("Time limit reached."));
       controller.countdownResolver?.("cancel");
       controller.resumeResolver?.(null);
-    }, setup.timeoutMs);
+    }, CLOCK_TICK_MS);
 
-    controller.done = this.executeLoopCycle(controller, setup, capabilities, host, probe)
-      .catch((err) => {
-        if (!controller.abort.signal.aborted) {
-          const msg = err instanceof Error ? err.message : String(err);
-          this.patchRun(threadId, host.projectId, runId, (r) => ({
-            ...r,
-            phase: "halted",
-            outcome: "incomplete",
-            phaseDetail: redactText(msg, { maxLength: 300 }),
-            finishedAt: Date.now(),
-            tabId: null,
-            activeTabId: null,
-            takeover: null,
-            autoCountdown: null,
-          }), "session_state");
+    controller.done = work()
+      .catch((err: unknown) => {
+        if (controller.abort.signal.aborted) {
+          this.finalizeStopped(controller, setup);
+          return;
         }
+        const message = err instanceof Error ? err.message : String(err);
+        this.finalizeRun(
+          threadId,
+          projectId,
+          runId,
+          "halted",
+          "incomplete",
+          redactText(message, { maxLength: 300 }),
+        );
       })
       .finally(() => {
-        clearTimeout(timeoutTimer);
+        clearInterval(clock);
         if (this.activeRuns.get(threadId)?.runId === runId) {
           this.activeRuns.delete(threadId);
         }
-        void this.publishState(threadId, host.projectId, runId, "session_state");
+        void this.publishState(threadId, projectId, runId, "session_state");
       });
     void controller.done.catch(() => {});
+  }
+
+  /** Ends an aborted run with the reason it was aborted. */
+  private finalizeStopped(controller: ActiveRunController, setup: TesterSetup): void {
+    const { threadId, projectId, runId, timeLimitReached } = controller;
+    this.finalizeRun(
+      threadId,
+      projectId,
+      runId,
+      "halted",
+      timeLimitReached ? "incomplete" : "cancelled",
+      timeLimitReached
+        ? `Stopped at your ${minutes(setup.timeoutMs)} limit.`
+        : "You stopped the test.",
+    );
   }
 
   private async executeLoopCycle(
@@ -499,7 +670,6 @@ export class TesterService {
     setup: TesterSetup,
     capabilities: ResolvedRunCapabilities,
     host: TesterHostBridge,
-    probe: AdapterProbeContext,
     startLoopIndex = 1,
   ): Promise<void> {
     const { threadId, projectId, runId } = controller;
@@ -509,18 +679,32 @@ export class TesterService {
 
     while (!controller.abort.signal.aborted) {
       if (!this.isEnabled()) {
-        this.finalizeRun(threadId, projectId, runId, "halted", "cancelled", "Tester disabled.");
+        this.finalizeRun(
+          threadId,
+          projectId,
+          runId,
+          "halted",
+          "cancelled",
+          "Juryrigg Tester was turned off.",
+        );
         return;
       }
 
-      this.patchRun(threadId, projectId, runId, (r) => ({
-        ...r,
-        activeLoop: currentLoop,
-        phase: "running",
-        phaseDetail: currentLoop === 1 ? `Running ${capabilities.providerLabel}` : `Loop ${currentLoop}/${setup.maxLoops} · Re-verifying`,
-        takeover: null,
-        autoCountdown: null,
-      }), "session_state");
+      this.patchRun(
+        threadId,
+        projectId,
+        runId,
+        (r) => ({
+          ...r,
+          activeLoop: currentLoop,
+          phase: "running",
+          phaseDetail:
+            currentLoop === 1 ? `Running ${capabilities.providerLabel}` : "Re-testing the fixes",
+          takeover: null,
+          autoCountdown: null,
+        }),
+        "session_state",
+      );
 
       const currentFindings = new Set<string>();
       const snapshotBeforeLoop = this.getRun(threadId, runId);
@@ -550,78 +734,158 @@ export class TesterService {
           const authProfile = setup.authProfileId
             ? projectSettings.authProfiles.find((p) => p.id === setup.authProfileId)
             : null;
-          const surface = await adapter.open(
-            {
+          const detail = this.getRun(threadId, runId)?.phaseDetail ?? "";
+          const describe = (phaseDetail: string) =>
+            this.patchRun(
               threadId,
               projectId,
               runId,
-              setup,
-              ...(opts?.viewportOverride ? { viewportOverride: opts.viewportOverride } : {}),
-              browserProfileId: authProfile?.browserProfileId ?? null,
-              onPopup: (popupTabId) => runCtx.recordPopupTab(popupTabId),
-              onHumanTakeover: (taken) => {
-                if (taken) {
-                  controller.paused = true;
-                  this.patchRun(threadId, projectId, runId, (r) => ({
-                    ...r,
-                    phase: "paused_human",
-                    phaseDetail: "You have control of the live app",
-                    takeover: {
-                      reason: "user_requested",
-                      message: "Interact directly with the app, then click Hand Back.",
-                      owner: "human",
-                      capturePaused: false,
-                    },
-                  }), "takeover_updated");
-                }
-              },
-            },
-            host,
-          );
+              (r) => (r.phase === "running" ? { ...r, phaseDetail } : r),
+              "session_state",
+            );
+          describe("Opening the app. The first time can take a minute.");
+          const surface = await openOnceBrowserIsInstalled({
+            signal: controller.abort.signal,
+            onWaiting: describe,
+            open: () =>
+              adapter.open(
+                {
+                  threadId,
+                  projectId,
+                  runId,
+                  setup,
+                  ...(opts?.viewportOverride ? { viewportOverride: opts.viewportOverride } : {}),
+                  browserProfileId: authProfile?.browserProfileId ?? null,
+                  onPopup: (popupTabId) => runCtx.recordPopupTab(popupTabId),
+                  onHumanTakeover: (taken) => {
+                    if (taken) {
+                      controller.paused = true;
+                      this.patchRun(
+                        threadId,
+                        projectId,
+                        runId,
+                        (r) => ({
+                          ...r,
+                          phase: "paused_human",
+                          phaseDetail: "You're in control",
+                          takeover: {
+                            reason: "user_requested",
+                            message: "You're in control of the app.",
+                            owner: "human",
+                            capturePaused: false,
+                          },
+                        }),
+                        "takeover_updated",
+                      );
+                    }
+                  },
+                },
+                host,
+              ),
+          });
           controller.activeSurface = surface;
+          describe(detail);
           return surface;
         },
 
         attachTab: (tabId) => {
-          this.patchRun(threadId, projectId, runId, (r) => ({
-            ...r,
-            tabId,
-            activeTabId: tabId,
-          }), "session_state");
+          this.patchRun(
+            threadId,
+            projectId,
+            runId,
+            (r) => ({
+              ...r,
+              tabId,
+              activeTabId: tabId,
+            }),
+            "session_state",
+          );
         },
 
         recordPopupTab: (popupTabId) => {
-          this.patchRun(threadId, projectId, runId, (r) => ({
-            ...r,
-            popupTabIds: r.popupTabIds.includes(popupTabId) ? r.popupTabIds : [...r.popupTabIds, popupTabId],
-            activeTabId: popupTabId,
-          }), "session_state");
+          this.patchRun(
+            threadId,
+            projectId,
+            runId,
+            (r) => ({
+              ...r,
+              popupTabIds: r.popupTabIds.includes(popupTabId)
+                ? r.popupTabIds
+                : [...r.popupTabIds, popupTabId],
+              activeTabId: popupTabId,
+            }),
+            "session_state",
+          );
+        },
+
+        setChecks: (checks) => {
+          this.patchRun(
+            threadId,
+            projectId,
+            runId,
+            (r) => ({
+              ...r,
+              checks: checks.map((c) => ({ id: c.id, title: c.title, result: "waiting" as const })),
+            }),
+            "session_state",
+          );
+        },
+
+        setCheckResult: (id, result) => {
+          this.patchRun(
+            threadId,
+            projectId,
+            runId,
+            (r) => ({
+              ...r,
+              checks: (r.checks ?? []).map((c) => (c.id === id ? { ...c, result } : c)),
+            }),
+            "session_state",
+          );
         },
 
         setKnownStepTotal: (total) => {
-          this.patchRun(threadId, projectId, runId, (r) => ({ ...r, knownStepTotal: total }), "session_state");
+          this.patchRun(
+            threadId,
+            projectId,
+            runId,
+            (r) => ({ ...r, knownStepTotal: total }),
+            "session_state",
+          );
         },
 
         setPhaseDetail: (detail) => {
-          this.patchRun(threadId, projectId, runId, (r) => ({
-            ...r,
-            phaseDetail: redactText(detail, { masker, maxLength: 180 }),
-          }), "session_state");
+          this.patchRun(
+            threadId,
+            projectId,
+            runId,
+            (r) => ({
+              ...r,
+              phaseDetail: redactText(detail, { masker, maxLength: 180 }),
+            }),
+            "session_state",
+          );
         },
 
         requestTakeover: async (reason, message, capturePaused = false) => {
           controller.paused = true;
-          this.patchRun(threadId, projectId, runId, (r) => ({
-            ...r,
-            phase: "paused_human",
-            phaseDetail: message,
-            takeover: {
-              reason,
-              message,
-              owner: "human",
-              capturePaused,
-            },
-          }), "takeover_updated");
+          this.patchRun(
+            threadId,
+            projectId,
+            runId,
+            (r) => ({
+              ...r,
+              phase: "paused_human",
+              phaseDetail: message,
+              takeover: {
+                reason,
+                message,
+                owner: "human",
+                capturePaused,
+              },
+            }),
+            "takeover_updated",
+          );
 
           const hint = await new Promise<string | null>((resolve) => {
             controller.resumeResolver = resolve;
@@ -631,18 +895,24 @@ export class TesterService {
           controller.abort.signal.throwIfAborted();
           if (hint) controller.pendingHint = hint;
 
-          this.patchRun(threadId, projectId, runId, (r) => ({
-            ...r,
-            phase: "running",
-            phaseDetail: "Resuming after human handback…",
-            takeover: null,
-          }), "takeover_updated");
+          this.patchRun(
+            threadId,
+            projectId,
+            runId,
+            (r) => ({
+              ...r,
+              phase: "running",
+              phaseDetail: "Carrying on",
+              takeover: null,
+            }),
+            "takeover_updated",
+          );
           return hint;
         },
 
         checkpoint: async () => {
           controller.abort.signal.throwIfAborted();
-          if (!this.isEnabled()) throw new Error("Tester was disabled.");
+          if (!this.isEnabled()) throw new Error("Juryrigg Tester was turned off.");
           if (controller.paused) {
             const hint = await new Promise<string | null>((resolve) => {
               controller.resumeResolver = resolve;
@@ -661,14 +931,50 @@ export class TesterService {
         },
 
         askModel: async (req) => {
-          const response = await host.askModel(req, controller.abort.signal);
-          if (response.estimatedCostUsd > 0) {
-            this.patchRun(threadId, projectId, runId, (r) => ({
-              ...r,
-              totalCostUsd: Number((r.totalCostUsd + response.estimatedCostUsd).toFixed(4)),
-            }), "state_changed");
+          for (let attempt = 0; ;) {
+            const locating = req.role === "locate" && setup.locatorModel;
+            try {
+              const response = await host.askModel(
+                {
+                  ...req,
+                  imageBase64: setup.textOnly ? null : (req.imageBase64 ?? null),
+                  modelSelection: locating ? setup.locatorModel : controller.testerModel,
+                },
+                controller.abort.signal,
+              );
+              const cost =
+                setup.pricePerMillionTokens !== undefined && response.approxTokens !== undefined
+                  ? (response.approxTokens / 1_000_000) * setup.pricePerMillionTokens
+                  : response.estimatedCostUsd;
+              this.patchRun(
+                threadId,
+                projectId,
+                runId,
+                (r) => ({
+                  ...r,
+                  totalCostUsd: Number((r.totalCostUsd + cost).toFixed(5)),
+                  modelCalls: (r.modelCalls ?? 0) + 1,
+                  modelCallsWithImage: (r.modelCallsWithImage ?? 0) + (response.usedVision ? 1 : 0),
+                }),
+                "state_changed",
+              );
+              return { ...response, estimatedCostUsd: cost };
+            } catch (err) {
+              controller.abort.signal.throwIfAborted();
+              if (!(err instanceof TesterModelError)) throw err;
+              if (attempt === 0 && err.worthRetrying) {
+                attempt += 1;
+                await sleepAbortable(MODEL_RETRY_DELAY_MS, controller.abort.signal);
+                continue;
+              }
+              // Never switch models quietly: keep the progress and let the user decide.
+              await runCtx.requestTakeover(
+                "model_unavailable",
+                redactText(err.message, { masker, maxLength: 300 }),
+              );
+              attempt = 0;
+            }
           }
-          return response;
         },
 
         recordStep: (stepInput: RecordedStepInput) => {
@@ -680,8 +986,8 @@ export class TesterService {
             0,
           );
           const evidence = this.store.saveStepEvidence(threadId, runId, seq, {
-            beforeFrame: stepInput.beforeFrame,
-            afterFrame: stepInput.afterFrame,
+            beforeFrame: setup.saveFrames ? stepInput.beforeFrame : null,
+            afterFrame: setup.saveFrames ? stepInput.afterFrame : null,
             a11ySnapshot: stepInput.a11ySnapshot
               ? maskAccessibilityTree(stepInput.a11ySnapshot, masker)
               : null,
@@ -702,7 +1008,10 @@ export class TesterService {
             title: redactText(stepInput.title, { masker, maxLength: 240 }),
             actionSummary: redactText(stepInput.actionSummary, { masker, maxLength: 600 }),
             rationale: redactText(stepInput.rationale ?? "", { masker, maxLength: 500 }),
-            routeOrScreen: redactText(stepInput.routeOrScreen ?? setup.url ?? "", { masker, maxLength: 240 }),
+            routeOrScreen: redactText(stepInput.routeOrScreen ?? setup.url ?? "", {
+              masker,
+              maxLength: 240,
+            }),
             logicalSize: stepInput.logicalSize ?? null,
             logicalPoint: stepInput.logicalPoint ?? null,
             searchAreaRect: stepInput.searchAreaRect ?? null,
@@ -715,21 +1024,43 @@ export class TesterService {
             tokenCostUsd: stepInput.tokenCostUsd ?? 0,
             oracleSignalIds: [...(stepInput.oracleSignalIds ?? [])],
           };
-          this.store.appendRunEventLog(threadId, runId, { type: "step", seq, phase: step.phase, title: step.title });
-          this.patchRun(threadId, projectId, runId, (r) => ({
-            ...r,
-            completedStepCount: r.completedStepCount + 1,
-            steps: [...r.steps.slice(-249), step],
-          }), "step_recorded");
+          this.store.appendRunEventLog(threadId, runId, {
+            type: "step",
+            seq,
+            phase: step.phase,
+            title: step.title,
+          });
+          this.patchRun(
+            threadId,
+            projectId,
+            runId,
+            (r) => ({
+              ...r,
+              completedStepCount: r.completedStepCount + 1,
+              testingMs: controller.testingMs,
+              steps: [...r.steps.slice(-249), step],
+            }),
+            "step_recorded",
+          );
           return { seq, stepId };
         },
 
         recordSignal: (signal: OracleSignal) => {
-          this.store.appendRunEventLog(threadId, runId, { type: "signal", kind: signal.kind, message: signal.message });
-          this.patchRun(threadId, projectId, runId, (r) => ({
-            ...r,
-            signals: [...r.signals.slice(-249), signal],
-          }), "signal_recorded");
+          this.store.appendRunEventLog(threadId, runId, {
+            type: "signal",
+            kind: signal.kind,
+            message: signal.message,
+          });
+          this.patchRun(
+            threadId,
+            projectId,
+            runId,
+            (r) => ({
+              ...r,
+              signals: [...r.signals.slice(-249), signal],
+            }),
+            "signal_recorded",
+          );
         },
 
         recordFinding: (finding: RecordedFindingInput) => {
@@ -737,20 +1068,27 @@ export class TesterService {
           const dismissedSet = new Set(projectSettings.dismissedFingerprints);
           const exactFingerprint = fingerprintForFinding(finding.causalKey, finding.routeOrScreen);
           currentFindings.add(exactFingerprint);
-          this.patchRun(threadId, projectId, runId, (r) => {
-            const nextTickets = upsertFindingIntoTickets(r.tickets, finding, {
-              runId,
-              loopIndex: currentLoop,
-              surfaceKind: setup.surfaceKind,
-              dismissedFingerprints: dismissedSet,
-              masker,
-            });
-            this.store.writeTicketsSnapshot(threadId, runId, nextTickets);
-            return { ...r, tickets: nextTickets };
-          }, "tickets_updated");
+          this.patchRun(
+            threadId,
+            projectId,
+            runId,
+            (r) => {
+              const nextTickets = upsertFindingIntoTickets(r.tickets, finding, {
+                runId,
+                loopIndex: currentLoop,
+                surfaceKind: setup.surfaceKind,
+                dismissedFingerprints: dismissedSet,
+                masker,
+              });
+              this.store.writeTicketsSnapshot(threadId, runId, nextTickets);
+              return { ...r, tickets: nextTickets };
+            },
+            "tickets_updated",
+          );
         },
 
         isCostBudgetExceeded: () => {
+          if (setup.pricePerMillionTokens === undefined) return false;
           const current = this.getRun(threadId, runId);
           return (current?.totalCostUsd ?? 0) >= setup.maxCostUsd;
         },
@@ -759,11 +1097,13 @@ export class TesterService {
       };
 
       let outcome;
+      controller.roundMs = 0;
+      controller.testing = true;
       try {
         outcome = await provider.run(runCtx);
       } catch (err) {
         if (controller.abort.signal.aborted) {
-          this.finalizeRun(threadId, projectId, runId, "halted", "cancelled", "Stopped by user.");
+          this.finalizeStopped(controller, setup);
           return;
         }
         const message = err instanceof Error ? err.message : String(err);
@@ -772,7 +1112,7 @@ export class TesterService {
           attemptId: `loop-${currentLoop}`,
           phase: "notice",
           status: "failed",
-          title: "Run blocked",
+          title: "The test couldn't run",
           actionSummary: message,
         });
         outcome = {
@@ -786,30 +1126,39 @@ export class TesterService {
         };
       } finally {
         controller.activeSurface = null;
+        controller.testing = false;
       }
 
       if (controller.abort.signal.aborted) {
-        this.finalizeRun(threadId, projectId, runId, "halted", "cancelled", "Stopped by user.");
+        this.finalizeStopped(controller, setup);
         return;
       }
 
       // Triage & cross-loop reconciliation
-      this.patchRun(threadId, projectId, runId, (r) => ({
-        ...r,
-        phase: "triaging",
-        phaseDetail: "Synthesizing bug tickets…",
-        tabId: null,
-        activeTabId: null,
-      }), "session_state");
+      this.patchRun(
+        threadId,
+        projectId,
+        runId,
+        (r) => ({
+          ...r,
+          phase: "triaging",
+          phaseDetail: "Sorting what it found",
+          tabId: null,
+          activeTabId: null,
+        }),
+        "session_state",
+      );
 
       const preTriage = this.getRun(threadId, runId)!;
-      const checksExecuted = outcome.completedChecks > 0 && outcome.blockedChecks === 0 && !outcome.incompleteReason;
+      const checksExecuted =
+        outcome.completedChecks > 0 && outcome.blockedChecks === 0 && !outcome.incompleteReason;
       const reconciled = reconcileTicketsAfterLoop({
         priorTickets: preTriage.tickets,
         currentLoopFindings: currentFindings,
         loopIndex: currentLoop,
         checksExecuted,
-        blockedOrIncompleteReason: outcome.incompleteReason ?? (outcome.blockedChecks > 0 ? outcome.summary : null),
+        blockedOrIncompleteReason:
+          outcome.incompleteReason ?? (outcome.blockedChecks > 0 ? outcome.summary : null),
       });
 
       const autoSelection = selectAutoHandoffBatch(
@@ -820,33 +1169,43 @@ export class TesterService {
 
       controller.loopHistory.push({
         fixedFingerprints: new Set(
-          autoSelection.updatedTickets.filter((t) => t.status === "fixed").map((t) => t.fingerprint),
+          autoSelection.updatedTickets
+            .filter((t) => t.status === "fixed")
+            .map((t) => t.fingerprint),
         ),
         regressedFingerprints: new Set(
-          autoSelection.updatedTickets.filter((t) => t.status === "regressed").map((t) => t.fingerprint),
+          autoSelection.updatedTickets
+            .filter((t) => t.status === "regressed")
+            .map((t) => t.fingerprint),
         ),
       });
 
       this.store.writeTicketsSnapshot(threadId, runId, autoSelection.updatedTickets);
 
-      this.patchRun(threadId, projectId, runId, (r) => ({
-        ...r,
-        tickets: autoSelection.updatedTickets,
-        remoteCancelStatus: outcome.remoteCancelStatus ?? r.remoteCancelStatus,
-        loops: r.loops.map((l) =>
-          l.loopIndex === currentLoop
-            ? {
-                ...l,
-                finishedAt: Date.now(),
-                fixedCount: reconciled.fixedCount,
-                openCount: reconciled.openCount,
-                newCount: reconciled.newCount,
-                regressedCount: reconciled.regressedCount,
-                unverifiedCount: reconciled.unverifiedCount,
-              }
-            : l,
-        ),
-      }), "loop_updated");
+      this.patchRun(
+        threadId,
+        projectId,
+        runId,
+        (r) => ({
+          ...r,
+          tickets: autoSelection.updatedTickets,
+          remoteCancelStatus: outcome.remoteCancelStatus ?? r.remoteCancelStatus,
+          loops: r.loops.map((l) =>
+            l.loopIndex === currentLoop
+              ? {
+                  ...l,
+                  finishedAt: Date.now(),
+                  fixedCount: reconciled.fixedCount,
+                  openCount: reconciled.openCount,
+                  newCount: reconciled.newCount,
+                  regressedCount: reconciled.regressedCount,
+                  unverifiedCount: reconciled.unverifiedCount,
+                }
+              : l,
+          ),
+        }),
+        "loop_updated",
+      );
 
       const activeDefects = autoSelection.updatedTickets.filter(
         (t) => t.status !== "fixed" && t.status !== "dismissed" && t.category !== "setup_flake",
@@ -865,9 +1224,9 @@ export class TesterService {
           "completed",
           terminalOutcome,
           terminalOutcome === "no_findings"
-            ? "No issues found in this run."
+            ? "No problems found."
             : reconciled.fixedCount > 0
-              ? `All ${reconciled.fixedCount} finding(s) verified fixed!`
+              ? "The fixes work."
               : outcome.summary,
         );
         return;
@@ -887,14 +1246,18 @@ export class TesterService {
       }
 
       // Review mode or pauseBetweenLoops -> stop in triaging for human ticket review
-      if (setup.handoffMode === "review" || setup.pauseBetweenLoops || autoSelection.selectedIds.length === 0) {
+      if (
+        setup.handoffMode === "review" ||
+        setup.pauseBetweenLoops ||
+        autoSelection.selectedIds.length === 0
+      ) {
         this.finalizeRun(
           threadId,
           projectId,
           runId,
           "completed",
           "findings",
-          `${activeDefects.length} finding(s) ready for review.`,
+          outcome.incompleteReason ?? "",
         );
         return;
       }
@@ -909,12 +1272,18 @@ export class TesterService {
         historyByLoop: controller.loopHistory,
       });
       if (breaker.shouldHalt) {
-        this.patchRun(threadId, projectId, runId, (r) => ({
-          ...r,
-          loops: r.loops.map((l) =>
-            l.loopIndex === currentLoop ? { ...l, haltReason: breaker.reason } : l,
-          ),
-        }), "loop_updated");
+        this.patchRun(
+          threadId,
+          projectId,
+          runId,
+          (r) => ({
+            ...r,
+            loops: r.loops.map((l) =>
+              l.loopIndex === currentLoop ? { ...l, haltReason: breaker.reason } : l,
+            ),
+          }),
+          "loop_updated",
+        );
         this.finalizeRun(
           threadId,
           projectId,
@@ -932,19 +1301,25 @@ export class TesterService {
           ? "fix-subthread"
           : setup.fixDestination;
       const endsAt = Date.now() + AUTO_COUNTDOWN_MS;
-      this.patchRun(threadId, projectId, runId, (r) => ({
-        ...r,
-        phase: "triaging",
-        phaseDetail: `Shipping ${autoSelection.selectedIds.length} confirmed bug(s) in 5s…`,
-        autoCountdown: {
-          runId,
-          loopIndex: currentLoop,
-          ticketIds: autoSelection.selectedIds,
-          queuedTicketIds: autoSelection.queuedIds,
-          endsAt,
-          destination,
-        },
-      }), "countdown_updated");
+      this.patchRun(
+        threadId,
+        projectId,
+        runId,
+        (r) => ({
+          ...r,
+          phase: "triaging",
+          phaseDetail: "About to send the bugs to the coding agent",
+          autoCountdown: {
+            runId,
+            loopIndex: currentLoop,
+            ticketIds: autoSelection.selectedIds,
+            queuedTicketIds: autoSelection.queuedIds,
+            endsAt,
+            destination,
+          },
+        }),
+        "countdown_updated",
+      );
 
       const decision = await new Promise<"proceed" | "cancel" | "review">((resolve) => {
         controller.countdownResolver = resolve;
@@ -956,10 +1331,23 @@ export class TesterService {
         controller.abort.signal.addEventListener("abort", onAbort, { once: true });
       });
       controller.countdownResolver = null;
-      this.patchRun(threadId, projectId, runId, (r) => ({ ...r, autoCountdown: null }), "countdown_updated");
+      this.patchRun(
+        threadId,
+        projectId,
+        runId,
+        (r) => ({ ...r, autoCountdown: null }),
+        "countdown_updated",
+      );
 
       if (decision === "cancel" || controller.abort.signal.aborted) {
-        this.finalizeRun(threadId, projectId, runId, "halted", "cancelled", "Auto-fix cancelled.");
+        this.finalizeRun(
+          threadId,
+          projectId,
+          runId,
+          "halted",
+          "cancelled",
+          "You cancelled the automatic fix.",
+        );
         return;
       }
       if (decision === "review") {
@@ -969,7 +1357,7 @@ export class TesterService {
           runId,
           "completed",
           "findings",
-          "Switched to Review mode.",
+          "You chose to review the bugs first.",
         );
         return;
       }
@@ -988,49 +1376,53 @@ export class TesterService {
         host,
       });
 
-      this.patchRun(threadId, projectId, runId, (r) => ({
-        ...r,
-        phase: "fixing",
-        phaseDetail: `Coding agent fixing ${autoSelection.selectedIds.length} bug(s)…`,
-      }), "session_state");
+      this.patchRun(
+        threadId,
+        projectId,
+        runId,
+        (r) => ({
+          ...r,
+          phase: "fixing",
+          phaseDetail: "The coding agent is fixing the bugs",
+        }),
+        "session_state",
+      );
 
-      await host.waitForFixTurnCompletion({
-        targetThreadId: dispatched.targetThreadId,
-        commandId,
-        signal: controller.abort.signal,
-        onApprovalPause: (paused) => {
-          this.patchRun(threadId, projectId, runId, (r) => ({
-            ...r,
-            phase: paused ? "paused_human" : "fixing",
-            phaseDetail: paused
-              ? "Coding agent is waiting for your approval in chat"
-              : "Coding agent resuming fix…",
-            takeover: paused
-              ? {
-                  reason: "agent_approval",
-                  message: "Answer the coding agent's approval or question in chat to continue the loop.",
-                  owner: "human",
-                  capturePaused: false,
-                }
-              : null,
-          }), "takeover_updated");
-        },
-      });
+      const fix = await this.waitForFix(controller, dispatched.targetThreadId, commandId, host);
 
       // Record post-fix worktree state for UndoEngine
-      await this.finalizePostFixUndoSnapshot(threadId, projectId, runId, currentLoop, dispatched.preFixCheckpointRef, dispatched.preDirtyPaths, host);
+      await this.finalizePostFixUndoSnapshot(
+        threadId,
+        projectId,
+        runId,
+        currentLoop,
+        dispatched.preFixCheckpointRef,
+        dispatched.preDirtyPaths,
+        host,
+        fix.completed,
+      );
 
       if (controller.abort.signal.aborted) {
-        this.finalizeRun(threadId, projectId, runId, "halted", "cancelled", "Stopped after fix turn.");
+        this.finalizeStopped(controller, setup);
+        return;
+      }
+      if (!fix.completed) {
+        this.finalizeRun(threadId, projectId, runId, "halted", "incomplete", fix.summary);
         return;
       }
 
       // Build & HMR Health Gate (up to 2 build-fix retries without burning a UI loop)
-      this.patchRun(threadId, projectId, runId, (r) => ({
-        ...r,
-        phase: "waiting_rebuild",
-        phaseDetail: "Waiting for dev server / HMR rebuild…",
-      }), "session_state");
+      this.patchRun(
+        threadId,
+        projectId,
+        runId,
+        (r) => ({
+          ...r,
+          phase: "waiting_rebuild",
+          phaseDetail: "Waiting for the app to rebuild",
+        }),
+        "session_state",
+      );
 
       let buildHealthy = false;
       for (let buildRetry = 0; buildRetry <= 2; buildRetry++) {
@@ -1052,19 +1444,26 @@ export class TesterService {
         }
         // Bounce compile error straight back to coding agent without burning a UI loop!
         const buildCmdId = `tester:${stableId(`${runId}:buildfix:${currentLoop}:${buildRetry}`)}`;
-        this.patchRun(threadId, projectId, runId, (r) => ({
-          ...r,
-          phase: "fixing",
-          phaseDetail: `Build error detected — bouncing compiler error to agent (retry ${buildRetry + 1}/2)…`,
-          loops: r.loops.map((l) =>
-            l.loopIndex === currentLoop ? { ...l, buildRetries: buildRetry + 1 } : l,
-          ),
-        }), "session_state");
+        this.patchRun(
+          threadId,
+          projectId,
+          runId,
+          (r) => ({
+            ...r,
+            phase: "fixing",
+            phaseDetail: "The fix broke the build, so the coding agent is repairing it",
+            loops: r.loops.map((l) =>
+              l.loopIndex === currentLoop ? { ...l, buildRetries: buildRetry + 1 } : l,
+            ),
+          }),
+          "session_state",
+        );
         const bounce = await host.dispatchFixTurn({
           commandId: buildCmdId,
           destination,
+          fixThreadId: dispatched.targetThreadId,
           text: [
-            `## Omnitrix Tester Build Gate Error (Loop ${currentLoop}, Retry ${buildRetry + 1})`,
+            `## Juryrigg Tester Build Gate Error (Loop ${currentLoop}, Retry ${buildRetry + 1})`,
             `Your previous fix broke compilation or the dev server before re-testing could run:`,
             "```",
             redactText(health.compileError ?? "Compile error", { masker, maxLength: 1000 }),
@@ -1072,12 +1471,7 @@ export class TesterService {
             "Fix the build error cleanly so the app compiles and loads again.",
           ].join("\n\n"),
         });
-        await host.waitForFixTurnCompletion({
-          targetThreadId: bounce.targetThreadId,
-          commandId: buildCmdId,
-          signal: controller.abort.signal,
-          onApprovalPause: () => undefined,
-        });
+        await this.waitForFix(controller, bounce.targetThreadId, buildCmdId, host);
         await sleepAbortable(600, controller.abort.signal);
       }
 
@@ -1085,38 +1479,56 @@ export class TesterService {
 
       // Advance to Loop k+1
       currentLoop += 1;
-      const nextLoopRecord: LoopRecord = {
-        loopIndex: currentLoop,
-        startedAt: Date.now(),
-        finishedAt: null,
-        fixedCount: 0,
-        openCount: 0,
-        newCount: 0,
-        regressedCount: 0,
-        unverifiedCount: 0,
-        preFixCheckpointRef: null,
-        postFixCheckpointRef: null,
-        handoffCommandId: null,
-        handoffThreadId: null,
-        handoffTicketIds: [],
-        authoredPaths: [],
-        buildRetries: 0,
-        haltReason: null,
-        undo: {
-          mode: "unavailable",
-          status: "unavailable",
-          summary: "No fix has been applied in this loop yet.",
-          affectedPaths: [],
-          conflicts: [],
-          appliedAt: null,
-        },
-      };
-      this.patchRun(threadId, projectId, runId, (r) => ({
-        ...r,
-        activeLoop: currentLoop,
-        loops: [...r.loops, nextLoopRecord],
-      }), "loop_updated");
+      this.patchRun(
+        threadId,
+        projectId,
+        runId,
+        (r) => ({
+          ...r,
+          activeLoop: currentLoop,
+          loops: [...r.loops, emptyLoop(currentLoop)],
+        }),
+        "loop_updated",
+      );
     }
+  }
+
+  /** Waits for the coding agent, showing when it needs the user. */
+  private waitForFix(
+    controller: ActiveRunController,
+    targetThreadId: string,
+    commandId: string,
+    host: TesterHostBridge,
+  ): Promise<{ readonly completed: boolean; readonly summary: string }> {
+    const { threadId, projectId, runId } = controller;
+    return host.waitForFixTurnCompletion({
+      targetThreadId,
+      commandId,
+      signal: controller.abort.signal,
+      onApprovalPause: (paused) => {
+        this.patchRun(
+          threadId,
+          projectId,
+          runId,
+          (r) => ({
+            ...r,
+            phase: paused ? "paused_human" : "fixing",
+            phaseDetail: paused
+              ? "The coding agent needs your permission"
+              : "The coding agent is fixing the bugs",
+            takeover: paused
+              ? {
+                  reason: "agent_approval",
+                  message: "Answer the coding agent in its thread to continue.",
+                  owner: "human",
+                  capturePaused: false,
+                }
+              : null,
+          }),
+          "takeover_updated",
+        );
+      },
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -1152,40 +1564,76 @@ export class TesterService {
       active.resumeResolver?.(null);
       await active.done;
       if (remoteStatus) {
-        this.patchRun(threadId, host.projectId, action.runId, (r) => ({
-          ...r,
-          remoteCancelStatus: remoteStatus,
-        }), "session_state", probe);
+        this.patchRun(
+          threadId,
+          host.projectId,
+          action.runId,
+          (r) => ({
+            ...r,
+            remoteCancelStatus: remoteStatus,
+          }),
+          "session_state",
+          probe,
+        );
       }
       return;
     }
 
     if (action.mode === "pause") {
       active.paused = true;
-      this.patchRun(threadId, host.projectId, action.runId, (r) => ({
-        ...r,
-        phase: "paused_human",
-        phaseDetail: "Paused",
-        takeover: {
-          reason: "user_requested",
-          message: "Paused. Click Resume or Take Control to interact directly.",
-          owner: "unclaimed",
-          capturePaused: false,
-        },
-      }), "takeover_updated", probe);
+      this.patchRun(
+        threadId,
+        host.projectId,
+        action.runId,
+        (r) => ({
+          ...r,
+          phase: "paused_human",
+          phaseDetail: "Paused",
+          takeover: {
+            reason: "user_requested",
+            message: "Paused.",
+            owner: "unclaimed",
+            capturePaused: false,
+          },
+        }),
+        "takeover_updated",
+        probe,
+      );
       return;
     }
 
     if (action.mode === "resume") {
       active.paused = false;
+      const nextModel = action.modelSelection;
+      if (nextModel) {
+        active.testerModel = nextModel;
+        this.patchRun(
+          threadId,
+          host.projectId,
+          action.runId,
+          (r) => ({
+            ...r,
+            setup: { ...r.setup, testerModel: nextModel },
+          }),
+          "session_state",
+          probe,
+        );
+      }
       if (action.hint?.trim()) active.pendingHint = action.hint.trim();
       active.resumeResolver?.(action.hint?.trim() || null);
-      this.patchRun(threadId, host.projectId, action.runId, (r) => ({
-        ...r,
-        phase: "running",
-        phaseDetail: "Resumed",
-        takeover: null,
-      }), "takeover_updated", probe);
+      this.patchRun(
+        threadId,
+        host.projectId,
+        action.runId,
+        (r) => ({
+          ...r,
+          phase: "running",
+          phaseDetail: "Carrying on",
+          takeover: null,
+        }),
+        "takeover_updated",
+        probe,
+      );
     }
   }
 
@@ -1199,26 +1647,40 @@ export class TesterService {
     if (!active || active.runId !== action.runId) return;
 
     if (action.mode === "select-tab" && action.tabId) {
-      this.patchRun(threadId, host.projectId, action.runId, (r) => ({
-        ...r,
-        activeTabId: action.tabId!,
-      }), "session_state", probe);
+      this.patchRun(
+        threadId,
+        host.projectId,
+        action.runId,
+        (r) => ({
+          ...r,
+          activeTabId: action.tabId!,
+        }),
+        "session_state",
+        probe,
+      );
       return;
     }
 
     if (action.mode === "take") {
       active.paused = true;
-      this.patchRun(threadId, host.projectId, action.runId, (r) => ({
-        ...r,
-        phase: "paused_human",
-        phaseDetail: "You have control — interact directly with the app",
-        takeover: {
-          reason: "user_requested",
-          message: "You have control — interact directly with the app, then click Hand Back.",
-          owner: "human",
-          capturePaused: false,
-        },
-      }), "takeover_updated", probe);
+      this.patchRun(
+        threadId,
+        host.projectId,
+        action.runId,
+        (r) => ({
+          ...r,
+          phase: "paused_human",
+          phaseDetail: "You're in control",
+          takeover: {
+            reason: "user_requested",
+            message: "You're in control of the app.",
+            owner: "human",
+            capturePaused: false,
+          },
+        }),
+        "takeover_updated",
+        probe,
+      );
       return;
     }
 
@@ -1226,12 +1688,19 @@ export class TesterService {
       await active.activeSurface?.invalidateRefs?.().catch(() => {});
       active.paused = false;
       active.resumeResolver?.(action.hint?.trim() || null);
-      this.patchRun(threadId, host.projectId, action.runId, (r) => ({
-        ...r,
-        phase: "running",
-        phaseDetail: "Agent resumed after handback",
-        takeover: null,
-      }), "takeover_updated", probe);
+      this.patchRun(
+        threadId,
+        host.projectId,
+        action.runId,
+        (r) => ({
+          ...r,
+          phase: "running",
+          phaseDetail: "Carrying on",
+          takeover: null,
+        }),
+        "takeover_updated",
+        probe,
+      );
     }
   }
 
@@ -1251,30 +1720,44 @@ export class TesterService {
 
       const ids = new Set(action.ticketIds);
       if (action.mode === "note") {
-        this.patchRun(threadId, host.projectId, run.id, (r) => ({
-          ...r,
-          tickets: r.tickets.map((t) =>
-            ids.has(t.id) ? { ...t, userNote: action.note?.trim() || null } : t,
-          ),
-        }), "tickets_updated", probe);
+        this.patchRun(
+          threadId,
+          host.projectId,
+          run.id,
+          (r) => ({
+            ...r,
+            tickets: r.tickets.map((t) =>
+              ids.has(t.id) ? { ...t, userNote: action.note?.trim() || null } : t,
+            ),
+          }),
+          "tickets_updated",
+          probe,
+        );
         return;
       }
 
       if (action.mode === "dismiss" || action.mode === "reopen") {
         const settings = this.store.readProjectSettings(host.projectId);
         const dismissed = new Set(settings.dismissedFingerprints);
-        this.patchRun(threadId, host.projectId, run.id, (r) => ({
-          ...r,
-          tickets: r.tickets.map((t) => {
-            if (!ids.has(t.id)) return t;
-            if (action.mode === "dismiss") {
-              dismissed.add(t.fingerprint);
-              return { ...t, status: "dismissed" as const };
-            }
-            dismissed.delete(t.fingerprint);
-            return { ...t, status: "open" as const };
+        this.patchRun(
+          threadId,
+          host.projectId,
+          run.id,
+          (r) => ({
+            ...r,
+            tickets: r.tickets.map((t) => {
+              if (!ids.has(t.id)) return t;
+              if (action.mode === "dismiss") {
+                dismissed.add(t.fingerprint);
+                return { ...t, status: "dismissed" as const };
+              }
+              dismissed.delete(t.fingerprint);
+              return { ...t, status: "open" as const };
+            }),
           }),
-        }), "tickets_updated", probe);
+          "tickets_updated",
+          probe,
+        );
         this.store.saveProjectSettings(host.projectId, {
           ...settings,
           dismissedFingerprints: [...dismissed],
@@ -1293,32 +1776,50 @@ export class TesterService {
       const loopIndex = run.activeLoop;
       const commandId =
         action.commandId ||
-        `tester:${stableId(`${run.id}:review:${loopIndex}:${selectedTickets.map((t) => t.id).sort().join(",")}`)}`;
-      const destination = action.destination ?? run.setup.fixDestination;
+        `tester:${stableId(
+          `${run.id}:review:${loopIndex}:${selectedTickets
+            .map((t) => t.id)
+            .sort()
+            .join(",")}`,
+        )}`;
+      const alreadySent = run.loops.some((l) => l.handoffCommandId === commandId);
+      if (this.activeRuns.has(threadId)) {
+        if (alreadySent) return;
+        throw new Error("Wait for the current test to finish, or stop it first.");
+      }
 
-      const dispatched = await this.dispatchTicketsWithUndoTracking({
-        threadId,
-        projectId: host.projectId,
-        runId: run.id,
-        loopIndex,
-        ticketIds: selectedTickets.map((t) => t.id),
-        destination,
-        commandId,
-        userNote: action.note ?? null,
-        host,
-      });
+      const send = () =>
+        this.dispatchTicketsWithUndoTracking({
+          threadId,
+          projectId: host.projectId,
+          runId: run.id,
+          loopIndex,
+          ticketIds: selectedTickets.map((t) => t.id),
+          destination: action.destination ?? run.setup.fixDestination,
+          commandId,
+          userNote: action.note ?? null,
+          host,
+        });
 
-      // Track post-fix snapshot asynchronously once the coding turn settles
-      const watchAbort = new AbortController();
+      if (action.mode === "handoff-and-retest") {
+        await this.fixAndRetest(run, commandId, send, host, probe);
+        return;
+      }
+
+      const dispatched = await send();
+      if (alreadySent) return;
+      // The run itself is over; this only follows the fix so it can be undone.
+      const watchKey = `${threadId}:${run.id}:${loopIndex}`;
+      this.fixWatches.add(watchKey);
       void host
         .waitForFixTurnCompletion({
           targetThreadId: dispatched.targetThreadId,
           commandId,
-          signal: watchAbort.signal,
+          signal: new AbortController().signal,
           onApprovalPause: () => undefined,
         })
-        .then(async () => {
-          await this.finalizePostFixUndoSnapshot(
+        .then((fix) =>
+          this.finalizePostFixUndoSnapshot(
             threadId,
             host.projectId,
             run.id,
@@ -1326,14 +1827,14 @@ export class TesterService {
             dispatched.preFixCheckpointRef,
             dispatched.preDirtyPaths,
             host,
-          );
-          if (action.mode === "handoff-and-retest" && !this.activeRuns.has(threadId)) {
-            await this.continueRunNextLoop(threadId, host.projectId, run.id, host, probe).catch(
-              () => {},
-            );
-          }
-        })
-        .catch(() => {});
+            fix.completed,
+          ),
+        )
+        .catch(() => {})
+        .finally(() => {
+          this.fixWatches.delete(watchKey);
+          void this.publishState(threadId, host.projectId, run.id, "loop_updated");
+        });
     } finally {
       this.handoffLocks.delete(threadId);
     }
@@ -1354,7 +1855,17 @@ export class TesterService {
     readonly preFixCheckpointRef: string | null;
     readonly preDirtyPaths: string[];
   }> {
-    const { threadId, projectId, runId, loopIndex, ticketIds, destination, commandId, userNote, host } = input;
+    const {
+      threadId,
+      projectId,
+      runId,
+      loopIndex,
+      ticketIds,
+      destination,
+      commandId,
+      userNote,
+      host,
+    } = input;
     const journal = this.store.readJournal(threadId, this.activeRuns.get(threadId)?.runId ?? null);
     const run = journal.runs.find((r) => r.id === runId);
     if (!run) throw new Error("Run not found.");
@@ -1426,10 +1937,14 @@ export class TesterService {
     });
     this.store.writeDigestMarkdown(threadId, runId, loopIndex, digest);
 
+    const separateThread = run.loops.findLast(
+      (l) => l.handoffThreadId !== null && l.handoffThreadId !== threadId,
+    )?.handoffThreadId;
     const dispatched = await host.dispatchFixTurn({
       commandId,
       text: digest,
       destination,
+      fixThreadId: separateThread ?? null,
     });
 
     // Clear pending handoff & record receipt on the loop and tickets
@@ -1439,23 +1954,30 @@ export class TesterService {
       pendingHandoff: null,
     });
 
-    this.patchRun(threadId, projectId, runId, (r) => ({
-      ...r,
-      tickets: r.tickets.map((t) =>
-        ticketIds.includes(t.id) ? { ...t, sentInLoop: loopIndex, queuedForNextLoop: false } : t,
-      ),
-      loops: r.loops.map((l) =>
-        l.loopIndex === loopIndex
-          ? {
-              ...l,
-              preFixCheckpointRef: captured ? preFixCheckpointRef : l.preFixCheckpointRef,
-              handoffCommandId: commandId,
-              handoffThreadId: dispatched.targetThreadId,
-              handoffTicketIds: [...ticketIds],
-            }
-          : l,
-      ),
-    }), "loop_updated");
+    this.patchRun(
+      threadId,
+      projectId,
+      runId,
+      (r) => ({
+        ...r,
+        tickets: r.tickets.map((t) =>
+          ticketIds.includes(t.id) ? { ...t, sentInLoop: loopIndex, queuedForNextLoop: false } : t,
+        ),
+        loops: r.loops.map((l) =>
+          l.loopIndex === loopIndex
+            ? {
+                ...l,
+                preFixCheckpointRef: captured ? preFixCheckpointRef : l.preFixCheckpointRef,
+                handoffCommandId: commandId,
+                handoffThreadId: dispatched.targetThreadId,
+                handoffTicketIds: [...ticketIds],
+                fixState: "working" as const,
+              }
+            : l,
+        ),
+      }),
+      "loop_updated",
+    );
 
     return {
       targetThreadId: dispatched.targetThreadId,
@@ -1472,16 +1994,23 @@ export class TesterService {
     preFixCheckpointRef: string | null,
     preDirtyPaths: ReadonlyArray<string>,
     host: TesterHostBridge,
+    fixCompleted: boolean,
   ): Promise<void> {
     const postFixCheckpointRef = `refs/t3/tester/${runId.slice(0, 12)}/loop-${loopIndex}-post`;
     const postCaptured = await host.captureCheckpoint(postFixCheckpointRef).catch(() => false);
 
     let authoredPaths: string[] = [];
     if (preFixCheckpointRef && postCaptured) {
-      authoredPaths = [...(await host.listAuthoredPaths(preFixCheckpointRef, postFixCheckpointRef).catch(() => []))];
+      authoredPaths = [
+        ...(await host
+          .listAuthoredPaths(preFixCheckpointRef, postFixCheckpointRef)
+          .catch(() => [])),
+      ];
     }
     const postDirtyPaths = listCurrentDirtyPaths(host.cwd);
-    const mergedPaths = Array.from(new Set([...authoredPaths, ...postDirtyPaths, ...preDirtyPaths]));
+    const mergedPaths = Array.from(
+      new Set([...authoredPaths, ...postDirtyPaths, ...preDirtyPaths]),
+    );
 
     const existingDelta = this.store.readUndoDelta(threadId, runId, loopIndex);
     const preByPath = new Map((existingDelta?.preFixFiles ?? []).map((f) => [f.path, f]));
@@ -1523,29 +2052,37 @@ export class TesterService {
     };
     this.store.saveUndoDelta(threadId, runId, delta);
 
-    this.patchRun(threadId, projectId, runId, (r) => ({
-      ...r,
-      loops: r.loops.map((l) =>
-        l.loopIndex === loopIndex
-          ? {
-              ...l,
-              postFixCheckpointRef: postCaptured ? postFixCheckpointRef : null,
-              authoredPaths: mergedPaths,
-              undo: {
-                mode: host.isIsolatedWorktree ? "isolated-checkpoint" : "shared-inverse",
-                status: mergedPaths.length > 0 || preFixCheckpointRef ? "available" : "unavailable",
-                summary:
-                  mergedPaths.length > 0
-                    ? `Undo available for ${mergedPaths.length} changed file(s) (${host.isIsolatedWorktree ? "exact checkpoint" : "safe 3-way inverse"}).`
-                    : "No workspace edits detected in this fix turn.",
-                affectedPaths: mergedPaths,
-                conflicts: [],
-                appliedAt: null,
-              },
-            }
-          : l,
-      ),
-    }), "loop_updated");
+    this.patchRun(
+      threadId,
+      projectId,
+      runId,
+      (r) => ({
+        ...r,
+        loops: r.loops.map((l) =>
+          l.loopIndex === loopIndex
+            ? {
+                ...l,
+                postFixCheckpointRef: postCaptured ? postFixCheckpointRef : null,
+                authoredPaths: mergedPaths,
+                fixState: fixCompleted ? ("done" as const) : ("stopped" as const),
+                undo: {
+                  mode: host.isIsolatedWorktree ? "isolated-checkpoint" : "shared-inverse",
+                  status:
+                    mergedPaths.length > 0 || preFixCheckpointRef ? "available" : "unavailable",
+                  summary:
+                    mergedPaths.length > 0
+                      ? `${mergedPaths.length} changed ${mergedPaths.length === 1 ? "file" : "files"}`
+                      : "The coding agent didn't change any files.",
+                  affectedPaths: mergedPaths,
+                  conflicts: [],
+                  appliedAt: null,
+                },
+              }
+            : l,
+        ),
+      }),
+      "loop_updated",
+    );
   }
 
   private async handleUndoFix(
@@ -1575,10 +2112,17 @@ export class TesterService {
       });
 
       this.store.saveUndoDelta(threadId, runId, updatedDelta);
-      this.patchRun(threadId, host.projectId, runId, (r) => ({
-        ...r,
-        loops: r.loops.map((l) => (l.loopIndex === loopIndex ? { ...l, undo: undoState } : l)),
-      }), "loop_updated", probe);
+      this.patchRun(
+        threadId,
+        host.projectId,
+        runId,
+        (r) => ({
+          ...r,
+          loops: r.loops.map((l) => (l.loopIndex === loopIndex ? { ...l, undo: undoState } : l)),
+        }),
+        "loop_updated",
+        probe,
+      );
     } finally {
       this.undoLocks.delete(lockKey);
     }
@@ -1626,8 +2170,21 @@ export class TesterService {
         ...settings,
         authProfiles: settings.authProfiles.filter((p) => p.id !== action.profileId),
       });
-      const state = await this.publishState(threadId, host.projectId, "auth", "state_changed", probe);
+      const state = await this.publishState(
+        threadId,
+        host.projectId,
+        "auth",
+        "state_changed",
+        probe,
+      );
       return { state };
+    }
+
+    if (action.mode === "cancel-manual-login") {
+      const session = this.manualLogins.get(threadId);
+      this.manualLogins.delete(threadId);
+      await session?.handle.close().catch(() => {});
+      return { state: await this.readState(threadId, host.projectId, probe) };
     }
 
     if (action.mode === "begin-manual-login") {
@@ -1682,7 +2239,13 @@ export class TesterService {
         ...settings,
         authProfiles: nextProfiles,
       });
-      const state = await this.publishState(threadId, host.projectId, "auth", "state_changed", probe);
+      const state = await this.publishState(
+        threadId,
+        host.projectId,
+        "auth",
+        "state_changed",
+        probe,
+      );
       return { state };
     }
 
@@ -1691,112 +2254,115 @@ export class TesterService {
   }
 
   /**
-   * Resumes an existing run into Loop k+1 after a reviewed Fix & Re-test handoff
-   * so previously open tickets transition cleanly to `fixed` / `open` / `regressed`.
+   * Reopens a finished run, sends the chosen bugs to the coding agent, then tests again as the
+   * next round so each bug ends as fixed, still broken or broken again.
    */
-  private async continueRunNextLoop(
-    threadId: string,
-    projectId: string,
-    runId: string,
+  private async fixAndRetest(
+    run: TesterRun,
+    commandId: string,
+    send: () => Promise<{
+      readonly targetThreadId: string;
+      readonly preFixCheckpointRef: string | null;
+      readonly preDirtyPaths: string[];
+    }>,
     host: TesterHostBridge,
     probe: AdapterProbeContext,
   ): Promise<void> {
-    if (this.activeRuns.has(threadId) || !this.isEnabled()) return;
-    const run = this.getRun(threadId, runId);
-    if (!run) return;
-
-    const nextLoopIndex = run.activeLoop + 1;
-    const nextSetup: TesterSetup = {
+    const { threadId, projectId } = host;
+    const fixedLoop = run.activeLoop;
+    const nextLoop = fixedLoop + 1;
+    const setup: TesterSetup = {
       ...run.setup,
-      maxLoops: Math.max(run.setup.maxLoops, nextLoopIndex),
+      maxLoops: Math.min(10, Math.max(run.setup.maxLoops, nextLoop)),
     };
-    const nextLoopRecord: LoopRecord = {
-      loopIndex: nextLoopIndex,
-      startedAt: Date.now(),
-      finishedAt: null,
-      fixedCount: 0,
-      openCount: 0,
-      newCount: 0,
-      regressedCount: 0,
-      unverifiedCount: 0,
-      preFixCheckpointRef: null,
-      postFixCheckpointRef: null,
-      handoffCommandId: null,
-      handoffThreadId: null,
-      handoffTicketIds: [],
-      authoredPaths: [],
-      buildRetries: 0,
-      haltReason: null,
-      undo: {
-        mode: "unavailable",
-        status: "unavailable",
-        summary: "No fix has been applied in this loop yet.",
-        affectedPaths: [],
-        conflicts: [],
-        appliedAt: null,
-      },
-    };
-
-    const controller: ActiveRunController = {
-      runId,
+    const controller = createController(run.id, threadId, projectId, setup);
+    controller.testingMs = run.testingMs ?? 0;
+    this.activeRuns.set(threadId, controller);
+    this.patchRun(
       threadId,
       projectId,
-      abort: new AbortController(),
-      done: Promise.resolve(),
-      activeSurface: null,
-      paused: false,
-      resumeResolver: null,
-      pendingHint: null,
-      countdownResolver: null,
-      loopHistory: [],
-    };
-    this.activeRuns.set(threadId, controller);
+      run.id,
+      (r) => ({
+        ...r,
+        setup,
+        finishedAt: null,
+        outcome: null,
+        phase: "fixing",
+        phaseDetail: "The coding agent is fixing the bugs",
+      }),
+      "session_state",
+      probe,
+    );
 
-    this.patchRun(threadId, projectId, runId, (r) => ({
-      ...r,
-      setup: nextSetup,
-      activeLoop: nextLoopIndex,
-      finishedAt: null,
-      outcome: null,
-      phase: "waiting_rebuild",
-      phaseDetail: `Loop ${nextLoopIndex} · Waiting for healthy build before re-test…`,
-      loops: [...r.loops, nextLoopRecord],
-    }), "loop_updated", probe);
+    let sent: Awaited<ReturnType<typeof send>>;
+    try {
+      sent = await send();
+    } catch (err) {
+      this.activeRuns.delete(threadId);
+      this.patchRun(
+        threadId,
+        projectId,
+        run.id,
+        (r) => ({
+          ...r,
+          setup: run.setup,
+          finishedAt: run.finishedAt,
+          outcome: run.outcome,
+          phase: run.phase,
+          phaseDetail: run.phaseDetail,
+        }),
+        "session_state",
+        probe,
+      );
+      throw err;
+    }
 
-    controller.done = (async () => {
-      const health = await waitForBuildHealthy(nextSetup.url, controller.abort.signal, 20_000);
-      if (!health.healthy && !controller.abort.signal.aborted) {
+    this.superviseRun(controller, setup, async () => {
+      const fix = await this.waitForFix(controller, sent.targetThreadId, commandId, host);
+      await this.finalizePostFixUndoSnapshot(
+        threadId,
+        projectId,
+        run.id,
+        fixedLoop,
+        sent.preFixCheckpointRef,
+        sent.preDirtyPaths,
+        host,
+        fix.completed,
+      );
+      controller.abort.signal.throwIfAborted();
+      if (!fix.completed) {
+        this.finalizeRun(threadId, projectId, run.id, "halted", "incomplete", fix.summary);
+        return;
+      }
+
+      this.patchRun(
+        threadId,
+        projectId,
+        run.id,
+        (r) => ({
+          ...r,
+          activeLoop: nextLoop,
+          phase: "waiting_rebuild",
+          phaseDetail: "Waiting for the app to rebuild",
+          loops: [...r.loops, emptyLoop(nextLoop)],
+        }),
+        "loop_updated",
+      );
+      const health = await waitForBuildHealthy(setup.url, controller.abort.signal, 20_000);
+      controller.abort.signal.throwIfAborted();
+      if (!health.healthy) {
         this.finalizeRun(
           threadId,
           projectId,
-          runId,
+          run.id,
           "halted",
           "incomplete",
-          health.compileError ?? "Build unhealthy before re-test.",
+          health.compileError ?? "The app didn't come back after the fix.",
         );
         return;
       }
-      await this.executeLoopCycle(controller, nextSetup, run.capabilities, host, probe, nextLoopIndex);
-    })()
-      .catch((err) => {
-        if (!controller.abort.signal.aborted) {
-          this.finalizeRun(
-            threadId,
-            projectId,
-            runId,
-            "halted",
-            "incomplete",
-            err instanceof Error ? err.message : String(err),
-          );
-        }
-      })
-      .finally(() => {
-        if (this.activeRuns.get(threadId)?.runId === runId) {
-          this.activeRuns.delete(threadId);
-        }
-        void this.publishState(threadId, projectId, runId, "session_state");
-      });
-    void controller.done.catch(() => {});
+      await this.executeLoopCycle(controller, setup, run.capabilities, host, nextLoop);
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -1816,17 +2382,34 @@ export class TesterService {
     outcome: NonNullable<TesterRun["outcome"]>,
     phaseDetail: string,
   ): void {
-    this.patchRun(threadId, projectId, runId, (r) => ({
-      ...r,
-      phase,
-      outcome,
-      phaseDetail,
-      finishedAt: Date.now(),
-      tabId: null,
-      activeTabId: null,
-      takeover: null,
-      autoCountdown: null,
-    }), "session_state");
+    const testingMs = this.activeRuns.get(threadId)?.testingMs;
+    this.patchRun(
+      threadId,
+      projectId,
+      runId,
+      (r) => ({
+        ...r,
+        phase,
+        outcome,
+        phaseDetail,
+        finishedAt: Date.now(),
+        ...(testingMs === undefined ? {} : { testingMs }),
+        ...(r.checks
+          ? {
+              checks: r.checks.map((c) =>
+                c.result === "waiting" || c.result === "running"
+                  ? { ...c, result: "not-reached" as const }
+                  : c,
+              ),
+            }
+          : {}),
+        tabId: null,
+        activeTabId: null,
+        takeover: null,
+        autoCountdown: null,
+      }),
+      "session_state",
+    );
   }
 
   private patchRun(

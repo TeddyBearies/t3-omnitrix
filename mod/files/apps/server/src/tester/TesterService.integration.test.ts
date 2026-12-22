@@ -71,7 +71,14 @@ describe("TesterService integration", () => {
       threadId: "thread-1",
       platform: process.platform,
       desktopLiveAvailable: true,
-      discoveredPorts: [{ url: baseUrl, port: Number(new URL(baseUrl).port), label: "Seeded Shop", source: "thread-port" }],
+      discoveredPorts: [
+        {
+          url: baseUrl,
+          port: Number(new URL(baseUrl).port),
+          label: "Seeded Shop",
+          source: "thread-port",
+        },
+      ],
       bootedDevices: [],
     };
     return {
@@ -84,7 +91,11 @@ describe("TesterService integration", () => {
       openServerBrowser: async () => {
         throw new Error("Unused in synthetic provider test");
       },
-      askModel: async () => ({ text: '{"type":"done","summary":"ok","rationale":"done"}', estimatedCostUsd: 0.001, usedVision: false }),
+      askModel: async () => ({
+        text: '{"type":"done","summary":"ok","rationale":"done"}',
+        estimatedCostUsd: 0.001,
+        usedVision: false,
+      }),
       dispatchFixTurn: async ({ commandId, text }) => {
         handoffCalls.push({ commandId, text });
         return { targetThreadId: "thread-1", alreadyDispatched: false };
@@ -151,7 +162,8 @@ describe("TesterService integration", () => {
           targetRect: { left: 120, top: 240, width: 140, height: 40 },
           semanticLocator: { testId: "apply", playwrightLocator: "getByTestId('apply')" },
           afterFrame: Buffer.from("fake-jpeg-bytes"),
-          a11ySnapshot: '- button "Apply Coupon" [ref=e1]\n- textbox "Password" [ref=e2]: "secret123"',
+          a11ySnapshot:
+            '- button "Apply Coupon" [ref=e1]\n- textbox "Password" [ref=e2]: "secret123"',
         });
         ctx.recordFinding({
           causalKey: "http:POST:/api/coupon:500",
@@ -299,8 +311,8 @@ describe("TesterService integration", () => {
     );
     expect(artifacts.artifactDir).toBeTruthy();
     expect(existsSync(join(artifacts.artifactDir!, "README.md"))).toBe(true);
-    expect(readFileSync(join(artifacts.artifactDir!, "README.md"), "utf8")).toContain(
-      "Coupon apply throws HTTP 500",
+    expect(readFileSync(join(artifacts.artifactDir!, "README.md"), "utf8")).toMatch(
+      /# Juryrigg test report[\s\S]+## Bugs[\s\S]+Coupon apply throws HTTP 500[\s\S]+## For developers[\s\S]+tickets\.json/,
     );
 
     // 6. Clean off-switch blocks new commands cleanly
@@ -308,6 +320,6 @@ describe("TesterService integration", () => {
     await service.shutdown();
     await expect(
       service.command({ threadId, action: { _tag: "start", id: "run-2", setup } }, host),
-    ).rejects.toThrow(/Enable App Tester/i);
+    ).rejects.toThrow(/Enable Juryrigg Tester/i);
   });
 });

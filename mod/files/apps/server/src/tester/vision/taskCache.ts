@@ -128,11 +128,7 @@ export class TaskCache {
     return idx;
   }
 
-  savePlan(
-    route: string,
-    prompt: string,
-    actions: PlanCacheEntry["actions"],
-  ): number {
+  savePlan(route: string, prompt: string, actions: PlanCacheEntry["actions"]): number {
     const key = this.matchKey("plan", route, prompt);
     const entry: PlanCacheEntry = {
       type: "plan",

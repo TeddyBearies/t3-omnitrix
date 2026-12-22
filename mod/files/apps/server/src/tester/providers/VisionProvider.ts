@@ -14,10 +14,11 @@ export function createVisionProvider(cacheDir?: string): TesterProviderAdapter {
   return {
     id: "omnitrix-vision",
     version: "2.0.0",
-    displayName: "Vision AI (Omnitrix Native)",
+    displayName: "AI tester",
     description:
       "Hybrid Vision + Semantic AI tester with 4-tier locator caching, live overlays, multi-signal oracle, and human takeover.",
-    supportedSurfaces: ["web", "mobile-web", "electron", "tauri", "ios", "android", "desktop"],
+    // Phones and native desktop apps join once their screens reach the model.
+    supportedSurfaces: ["web", "mobile-web", "electron", "tauri"],
     supportsAI: true,
     supportsDeterministic: false,
     supportsLiveView: true,
@@ -26,6 +27,13 @@ export function createVisionProvider(cacheDir?: string): TesterProviderAdapter {
     supportsVisionOverlay: true,
     supportsAsyncCloud: false,
     supportsRemoteCancel: false,
+    card: {
+      summary: "Uses the app like a person and tells you what broke",
+      needsModel: true,
+      watchMode: "live",
+      goals: ["diff-sweep", "goal", "exploratory"],
+      limits: ["steps", "cost"],
+    },
 
     async preflight(
       setup: TesterSetup,
@@ -43,10 +51,11 @@ export function createVisionProvider(cacheDir?: string): TesterProviderAdapter {
           return {
             ready: false,
             targetLabel: setup.url || setup.surfaceKind,
-            providerLabel: "Vision AI",
+            providerLabel: "AI tester",
             executionMode: setup.runMode,
-            setupReason: "Enter a valid http:// or https:// app URL to start testing.",
-            setupAction: "Select a detected dev server or type your local preview URL.",
+            setupReason: "Enter the address of a running app, such as http://localhost:3000.",
+            setupAction: "Choose an app or enter its address.",
+            blockedBy: "app",
             mediaMode: "live",
             controls: ["pause", "takeover"],
             evidenceKinds: ["frames", "a11y", "console", "network"],
@@ -55,14 +64,19 @@ export function createVisionProvider(cacheDir?: string): TesterProviderAdapter {
             supportsKnownStepTotal: false,
           };
         }
-        if (!isLoopbackOrigin(origin) && !setup.allowedOrigins.includes(origin) && !setup.observationOnly) {
+        if (
+          !isLoopbackOrigin(origin) &&
+          !setup.allowedOrigins.includes(origin) &&
+          !setup.observationOnly
+        ) {
           return {
             ready: false,
             targetLabel: origin,
-            providerLabel: "Vision AI",
+            providerLabel: "AI tester",
             executionMode: setup.runMode,
-            setupReason: `Non-local target (${origin}) requires explicit origin approval or Observation-only mode.`,
-            setupAction: "Enable Observation-only mode or add this origin to Allowed Origins in Run settings.",
+            setupReason: `${origin} isn't on this computer, so you need to allow it first.`,
+            setupAction: "Allow testing on this site, or choose Look only.",
+            blockedBy: "app",
             mediaMode: "live",
             controls: ["pause", "takeover"],
             evidenceKinds: ["frames", "a11y", "console", "network"],
@@ -73,23 +87,22 @@ export function createVisionProvider(cacheDir?: string): TesterProviderAdapter {
         }
       }
 
-      const isMobile = setup.surfaceKind === "ios" || setup.surfaceKind === "android";
       return {
         ready: true,
         targetLabel: setup.url || setup.deviceId || setup.surfaceKind,
-        providerLabel: "Vision AI",
+        providerLabel: "AI tester",
         executionMode:
           setup.runMode === "diff-sweep"
-            ? "Diff-guided sweep"
+            ? "Recent changes"
             : setup.runMode === "exploratory"
-              ? "Exploratory bug hunt"
-              : "Goal verification",
+              ? "Looking around"
+              : "Your goal",
         setupReason: null,
         setupAction: null,
         mediaMode: "live",
         controls: ["pause", "takeover"],
         evidenceKinds: ["frames", "a11y", "console", "network", "dom-audit"],
-        exportFormats: isMobile ? ["maestro", "vision-yaml"] : ["playwright", "vision-yaml"],
+        exportFormats: ["playwright", "vision-yaml"],
         supportsVisionOverlay: true,
         supportsKnownStepTotal: false,
       };

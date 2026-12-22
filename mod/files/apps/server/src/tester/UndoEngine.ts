@@ -62,8 +62,10 @@ export function threeWayInverseMerge(
   for (const ce of curEdits) {
     for (const re of revEdits) {
       const overlaps =
-        ce.baseStart < re.baseEnd && re.baseStart < ce.baseEnd ||
-        (ce.baseStart === ce.baseEnd && re.baseStart === re.baseEnd && ce.baseStart === re.baseStart);
+        (ce.baseStart < re.baseEnd && re.baseStart < ce.baseEnd) ||
+        (ce.baseStart === ce.baseEnd &&
+          re.baseStart === re.baseEnd &&
+          ce.baseStart === re.baseStart);
       if (overlaps) {
         return {
           clean: false,
@@ -124,11 +126,7 @@ function computeLineHunks(a: ReadonlyArray<string>, b: ReadonlyArray<string>): L
   let prefix = 0;
   while (prefix < n && prefix < m && a[prefix] === b[prefix]) prefix += 1;
   let suffix = 0;
-  while (
-    suffix < n - prefix &&
-    suffix < m - prefix &&
-    a[n - 1 - suffix] === b[m - 1 - suffix]
-  ) {
+  while (suffix < n - prefix && suffix < m - prefix && a[n - 1 - suffix] === b[m - 1 - suffix]) {
     suffix += 1;
   }
 

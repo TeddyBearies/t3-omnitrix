@@ -21,13 +21,7 @@ export class AhoCorasickMasker {
   private readonly patternLengths: number[] = [];
 
   constructor(secrets: ReadonlyArray<string>) {
-    const filtered = Array.from(
-      new Set(
-        secrets
-          .map((s) => s.trim())
-          .filter((s) => s.length >= 6),
-      ),
-    );
+    const filtered = Array.from(new Set(secrets.map((s) => s.trim()).filter((s) => s.length >= 6)));
 
     for (const secret of filtered) {
       let state = 0;
@@ -160,10 +154,7 @@ export function redactText(
  * Scrubs an accessibility / ARIA snapshot while strictly preserving `[ref=eN]`
  * element tokens used by T3 semantic locators.
  */
-export function maskAccessibilityTree(
-  snapshot: string,
-  masker?: AhoCorasickMasker,
-): string {
+export function maskAccessibilityTree(snapshot: string, masker?: AhoCorasickMasker): string {
   if (!snapshot) return "";
   const lines = snapshot.split("\n");
   const out: string[] = [];

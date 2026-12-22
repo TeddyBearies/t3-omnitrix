@@ -3554,6 +3554,138 @@ index 61fb57ada454ed0b1a9a309eb066ff03db841f86..accfa4d99dfa15999191803ace9540ce
    [WS_METHODS.projectCloneStart]: () => ({ feature: "project.clone" }),
    [WS_METHODS.sourceControlPublishRepository]: () => ({ feature: "repository.publish" }),
    [WS_METHODS.sourceControlSignInStart]: () => ({ feature: "source_control.sign_in" }),
+diff --git a/apps/server/src/textGeneration/TextGenerators.test.ts b/apps/server/src/textGeneration/TextGenerators.test.ts
+index 14aa50572b81af20e43a8c7541ba391571b8386a..46b671be497a86634fa14c19a822268ed9df9052 100644
+--- a/apps/server/src/textGeneration/TextGenerators.test.ts
++++ b/apps/server/src/textGeneration/TextGenerators.test.ts
+@@ -236,3 +236,41 @@ it.effect("checks unsaved settings, keeping the saved key behind a redaction mar
+     expect(seen).toHaveLength(requestsBefore);
+   }),
+ );
++
++it.effect.each([
++  {
++    kind: "openaiCompatible",
++    reply: { choices: [{ finish_reason: "stop", message: { content: "{}" } }] },
++    content: [
++      { type: "text", text: "Name this thread." },
++      { type: "image_url", image_url: { url: "data:image/png;base64,cGl4ZWxz" } },
++    ],
++  },
++  {
++    kind: "anthropic",
++    reply: { stop_reason: "end_turn", content: [{ type: "text", text: "{}" }] },
++    content: [
++      { type: "image", source: { type: "base64", media_type: "image/png", data: "cGl4ZWxz" } },
++      { type: "text", text: "Name this thread." },
++    ],
++  },
++] as const)("$kind sends pictures in its API's request shape", (api) =>
++  Effect.gen(function* () {
++    const upstream = vi.fn<typeof fetch>(async (_url, init) => {
++      expect(JSON.parse(String(init?.body)).messages).toEqual([
++        { role: "user", content: api.content },
++      ]);
++      return Response.json(api.reply);
++    });
++    const generators = yield* TextGenerators.TextGenerators.pipe(
++      Effect.provide(layer({ kind: api.kind, apiKey: "secret" })),
++    );
++    const run = yield* generators.runner(ID);
++    yield* run!({
++      ...request,
++      outputSchema: Schema.Unknown,
++      inlineImages: [{ mimeType: "image/png", base64: "cGl4ZWxz" }],
++    }).pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
++    expect(upstream).toHaveBeenCalledOnce();
++  }),
++);
+diff --git a/apps/server/src/textGeneration/TextGenerators.ts b/apps/server/src/textGeneration/TextGenerators.ts
+index f9ac96432f81e241348a2b6259b4bceee9a41a63..9e8b3e0137f791d739283f6873fe3315379cf9f4 100644
+--- a/apps/server/src/textGeneration/TextGenerators.ts
++++ b/apps/server/src/textGeneration/TextGenerators.ts
+@@ -91,7 +91,12 @@ export const make = Effect.gen(function* () {
+       const label = generatorLabel(config);
+       return connect(config).pipe(
+         Effect.flatMap((connection) =>
+-          driver.generate(connection, request.modelSelection.model, request.prompt),
++          driver.generate(
++            connection,
++            request.modelSelection.model,
++            request.prompt,
++            request.inlineImages,
++          ),
+         ),
+         Effect.provideService(HttpClient.HttpClient, http),
+         Effect.mapError(
+diff --git a/apps/server/src/textGeneration/textGeneratorDrivers.ts b/apps/server/src/textGeneration/textGeneratorDrivers.ts
+index ef7860c84dbc9a01757b58ae918962c0c7f3c258..9453eedc9d948509bbc867dadd1bd6eb6779902a 100644
+--- a/apps/server/src/textGeneration/textGeneratorDrivers.ts
++++ b/apps/server/src/textGeneration/textGeneratorDrivers.ts
+@@ -1,4 +1,5 @@
+ import type { TextGeneratorKind, TextGeneratorModel } from "@t3tools/contracts";
++import type { InlineImage } from "@t3tools/provider-core/server/textGenerationOperations";
+ import * as Effect from "effect/Effect";
+ import * as Schema from "effect/Schema";
+ import {
+@@ -28,6 +29,7 @@ export interface TextGeneratorDriver {
+     connection: TextGeneratorConnection,
+     model: string,
+     prompt: string,
++    images?: ReadonlyArray<InlineImage>,
+   ) => Effect.Effect<string, TextGeneratorRequestError, HttpClient.HttpClient>;
+   readonly listModels: (
+     connection: TextGeneratorConnection,
+@@ -137,10 +139,20 @@ const OpenAIModelList = Schema.Struct({
+ 
+ const openAICompatible: TextGeneratorDriver = {
+   kind: "openaiCompatible",
+-  generate: (connection, model, prompt) => {
++  generate: (connection, model, prompt, images = []) => {
+     const { label } = connection;
++    const content =
++      images.length === 0
++        ? prompt
++        : [
++            { type: "text", text: prompt },
++            ...images.map((image) => ({
++              type: "image_url",
++              image_url: { url: `data:${image.mimeType};base64,${image.base64}` },
++            })),
++          ];
+     let request = HttpClientRequest.post(endpoint(connection, "/chat/completions")).pipe(
+-      HttpClientRequest.bodyJsonUnsafe({ model, messages: [{ role: "user", content: prompt }] }),
++      HttpClientRequest.bodyJsonUnsafe({ model, messages: [{ role: "user", content }] }),
+     );
+     if (connection.apiKey) request = HttpClientRequest.bearerToken(request, connection.apiKey);
+     return sendJson(label, request, ChatCompletion).pipe(
+@@ -193,14 +205,24 @@ const anthropicRequest = (request: HttpClientRequest.HttpClientRequest, apiKey:
+ 
+ const anthropic: TextGeneratorDriver = {
+   kind: "anthropic",
+-  generate: (connection, model, prompt) => {
++  generate: (connection, model, prompt, images = []) => {
+     const { label } = connection;
++    const content =
++      images.length === 0
++        ? prompt
++        : [
++            ...images.map((image) => ({
++              type: "image",
++              source: { type: "base64", media_type: image.mimeType, data: image.base64 },
++            })),
++            { type: "text", text: prompt },
++          ];
+     const request = anthropicRequest(
+       HttpClientRequest.post(endpoint(connection, "/messages")).pipe(
+         HttpClientRequest.bodyJsonUnsafe({
+           model,
+           max_tokens: 8192,
+-          messages: [{ role: "user", content: prompt }],
++          messages: [{ role: "user", content }],
+         }),
+       ),
+       connection.apiKey,
 diff --git a/apps/server/src/workspace/WorkspaceEntries.ts b/apps/server/src/workspace/WorkspaceEntries.ts
 index 0be5321078761a412853a74b8cd7b5660bc1c7dd..1302c9905474187b5869d8fd81c6fb8e966cf360 100644
 --- a/apps/server/src/workspace/WorkspaceEntries.ts
@@ -3723,7 +3855,7 @@ index c96497c76a2c3f86de29ea35a31648ec896cc336..35933c4ea0c405db0391e6e0769adc2c
    Layer.mock(SourceControlDiscovery.SourceControlDiscovery)({}),
    Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
 diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
-index 7b4c232b92680e2d8f80199b61bfa58484f28d05..4e6b76402ce928e9bbf9ce944388e5085ffad855 100644
+index 7b4c232b92680e2d8f80199b61bfa58484f28d05..f1f45f534b75bf9c5f1775a5a804d0807745a12a 100644
 --- a/apps/server/src/ws.ts
 +++ b/apps/server/src/ws.ts
 @@ -1,4 +1,10 @@
@@ -3799,7 +3931,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..4e6b76402ce928e9bbf9ce944388e508
    serverBrowser: ServerBrowser.ServerBrowser["Service"],
    reportProfiles: ServerBrowser.ProfileReporter,
    settingsClient: { readonly secretReferences: boolean },
-+  sharedTester?:TesterService,
++  sharedTester?: TesterService,
  ) =>
    Layer.effectContext(
      Effect.gen(function* () {
@@ -3811,7 +3943,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..4e6b76402ce928e9bbf9ce944388e508
        const checkpointDiffQuery = yield* CheckpointDiffQuery.CheckpointDiffQuery;
        const nativeChildWork = yield* NativeChildWorkQuery.NativeChildWorkQuery;
        const keybindings = yield* Keybindings.Keybindings;
-@@ -1553,6 +1579,82 @@ export const layerWsRpc = (
+@@ -1553,6 +1579,111 @@ export const layerWsRpc = (
        const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
        const npmRelease = yield* NpmRelease.NpmRelease;
        const config = yield* ServerConfig.ServerConfig;
@@ -3824,7 +3956,8 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..4e6b76402ce928e9bbf9ce944388e508
 +        );
 +      const testerError = (error: unknown) =>
 +        new TesterError({
-+          detail: error instanceof Error ? error.message : "Tester could not complete this request.",
++          detail:
++            error instanceof Error ? error.message : "Juryrigg could not complete this request.",
 +        });
 +      const testerThread = (id: ThreadId) =>
 +        threadManagement.getThreadShell(id).pipe(
@@ -3836,7 +3969,9 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..4e6b76402ce928e9bbf9ce944388e508
 +        );
 +      const makeTesterHost = Effect.fn("makeTesterHost")(function* (threadId: ThreadId) {
 +        const t = yield* testerThread(threadId);
-+        const project = yield* projectService.getById(t.projectId).pipe(Effect.mapError(testerError));
++        const project = yield* projectService
++          .getById(t.projectId)
++          .pipe(Effect.mapError(testerError));
 +        if (Option.isNone(project)) {
 +          return yield* new TesterError({ detail: "Project unavailable." });
 +        }
@@ -3849,6 +3984,8 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..4e6b76402ce928e9bbf9ce944388e508
 +          projectId: t.projectId,
 +          threadId,
 +          modelSelection: t.modelSelection,
++          attachmentsDir: config.attachmentsDir,
++          textGenerators,
 +          desktopLiveAvailable:
 +            config.mode === "desktop" &&
 +            readOmnitrixServerConfig(config.stateDir).modules.appTester.desktopLiveView,
@@ -3870,31 +4007,55 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..4e6b76402ce928e9bbf9ce944388e508
 +                Effect.orElseSucceed(() => ({ activeRunId: null, pendingRequestCount: 0 })),
 +              ),
 +            ),
-+            dispatchMessage: (msg) =>
-+              runEffect(
-+                startup.enqueueCommand(
-+                  ThreadMessageIntake.dispatchCommand(
-+                    {
-+                      type: "message.dispatch",
-+                      threadId: msg.threadId,
-+                      commandId: msg.commandId,
-+                      messageId: msg.messageId,
-+                      text: msg.text,
-+                      attachments: [],
-+                      dispatchMode: { type: "queue_after_active" },
-+                      createdBy: "user",
-+                      creationSource: "web",
-+                    },
-+                    { managesProviders: msg.managesProviders },
-+                  ).pipe(Effect.provide(intakeContext)),
-+                ),
-+              ).then(() => {}),
-+          });
++          dispatchMessage: (msg) =>
++            runEffect(
++              startup.enqueueCommand(
++                ThreadMessageIntake.dispatchCommand(
++                  {
++                    type: "message.dispatch",
++                    threadId: msg.threadId,
++                    commandId: msg.commandId,
++                    messageId: msg.messageId,
++                    text: msg.text,
++                    attachments: [],
++                    dispatchMode: { type: "queue_after_active" },
++                    createdBy: "user",
++                    creationSource: "web",
++                  },
++                  { managesProviders: msg.managesProviders },
++                ).pipe(Effect.provide(intakeContext)),
++              ),
++            ).then(() => {}),
++          // The tester watches the app in this checkout, so the fixes have to land here too.
++          launchFixThread: (launch) =>
++            runEffect(
++              startup.enqueueCommand(
++                ThreadMessageIntake.launchThread({
++                  commandId: launch.commandId,
++                  projectId: t.projectId,
++                  title: "Fix bugs found by Juryrigg",
++                  modelSelection: t.modelSelection,
++                  runtimeMode: t.runtimeMode,
++                  interactionMode: "default",
++                  workspaceStrategy: t.worktreePath
++                    ? { type: "existing_worktree", worktreePath: t.worktreePath }
++                    : { type: "root" },
++                  initialMessage: {
++                    messageId: launch.messageId,
++                    text: launch.text,
++                    attachments: [],
++                  },
++                  createdBy: "user",
++                  creationSource: "web",
++                }).pipe(Effect.provide(intakeContext)),
++              ),
++            ).then((launched) => launched.threadId),
 +        });
++      });
        const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
        const storageCleanup = yield* StorageCleanup.StorageCleanup;
        const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
-@@ -2747,6 +2849,363 @@ export const layerWsRpc = (
+@@ -2747,6 +2878,363 @@ export const layerWsRpc = (
          [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
          [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
          [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
@@ -4201,8 +4362,8 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..4e6b76402ce928e9bbf9ce944388e508
 +        [WS_METHODS.serverOmnitrixConfigUpdate]: Effect.fn("server.omnitrixConfigUpdate")(
 +          function* (input) {
 +            const homeDir = yield* HostProcess.HomeDirectory;
-+            const updated=updateOmnitrixServerConfig(input.patch,config.stateDir);
-+            if(!updated.modules.appTester.enabled) yield* Effect.promise(()=>tester.shutdown());
++            const updated = updateOmnitrixServerConfig(input.patch, config.stateDir);
++            if (!updated.modules.appTester.enabled) yield* Effect.promise(() => tester.shutdown());
 +            return {
 +              config: updated,
 +              helper: readOmnitrixHelperStatus(homeDir),
@@ -4258,7 +4419,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..4e6b76402ce928e9bbf9ce944388e508
          [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
          [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
          [WS_METHODS.serverReportClientActivity]: (input, metadata) =>
-@@ -3012,6 +3471,17 @@ export const layerWsRpc = (
+@@ -3012,6 +3500,17 @@ export const layerWsRpc = (
                  }),
              ),
            ),
@@ -4276,7 +4437,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..4e6b76402ce928e9bbf9ce944388e508
          [WS_METHODS.projectsReadFile]: (input) =>
            workspaceFileSystem.readFile(input).pipe(
              Effect.mapError(
-@@ -3067,6 +3537,17 @@ export const layerWsRpc = (
+@@ -3067,6 +3566,17 @@ export const layerWsRpc = (
          [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,
          [WS_METHODS.agentSessionsImport]: (input) =>
            agentSessionImporter.importRecentAgentThreads(input),
@@ -4294,14 +4455,15 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..4e6b76402ce928e9bbf9ce944388e508
          [WS_METHODS.assetsCreateUrl]:
            /* Request instrumentation already owns the span; keep this helper in that context. */
            Effect.fnUntraced(function* (input) {
-@@ -3287,6 +3768,67 @@ export const layerWsRpc = (
+@@ -3287,6 +3797,68 @@ export const layerWsRpc = (
                (unsubscribe) => Effect.sync(unsubscribe),
              ),
            ),
 +        [WS_METHODS.testerRead]: Effect.fn("tester.read")(function* (input) {
 +          const host = yield* makeTesterHost(input.threadId);
 +          return yield* Effect.tryPromise({
-+            try: async () => tester.readState(input.threadId, host.projectId, await host.probeContext()),
++            try: async () =>
++              tester.readState(input.threadId, host.projectId, await host.probeContext()),
 +            catch: testerError,
 +          });
 +        }),
@@ -4362,20 +4524,23 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..4e6b76402ce928e9bbf9ce944388e508
          [WS_METHODS.previewOpen]: (input) => previewManager.open(input),
          [WS_METHODS.previewResize]: (input) => previewManager.resize(input),
          [WS_METHODS.previewAdjust]: (input) => previewManager.adjust(input),
-@@ -3609,8 +4151,12 @@ export const WS_RPC_SERVER_OPTIONS = {
+@@ -3609,8 +4181,15 @@ export const WS_RPC_SERVER_OPTIONS = {
  export const layer = Layer.unwrap(
    Effect.gen(function* () {
      const serverBrowser = yield* ServerBrowser.ServerBrowser;
-+    const testerConfig=yield* ServerConfig.ServerConfig;
-+    const sharedTester=new TesterService(testerConfig.stateDir,()=>readOmnitrixServerConfig(testerConfig.stateDir).modules.appTester.enabled);
-+    yield* Effect.addFinalizer(()=>Effect.promise(()=>sharedTester.shutdown()));
++    const testerConfig = yield* ServerConfig.ServerConfig;
++    const sharedTester = new TesterService(
++      testerConfig.stateDir,
++      () => readOmnitrixServerConfig(testerConfig.stateDir).modules.appTester.enabled,
++    );
++    yield* Effect.addFinalizer(() => Effect.promise(() => sharedTester.shutdown()));
      const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
      const npmRelease = yield* NpmRelease.NpmRelease;
 +    const providerImport = yield* ProviderImportService.ProviderImportService;
      const pullRequests = yield* PullRequestService.PullRequestService;
      const issues = yield* IssueService.IssueService;
      const threadIssues = yield* ThreadIssueService.ThreadIssueService;
-@@ -3693,6 +4239,7 @@ export const layer = Layer.unwrap(
+@@ -3693,6 +4272,7 @@ export const layer = Layer.unwrap(
                serverBrowser,
                reportProfiles,
                readSettingsClient(url.value),
@@ -4383,7 +4548,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..4e6b76402ce928e9bbf9ce944388e508
              ).pipe(
                Layer.provideMerge(RpcSerialization.layerJson),
                // Handler-context reporters see only request defects, not server-wide defects.
-@@ -3701,6 +4248,9 @@ export const layer = Layer.unwrap(
+@@ -3701,6 +4281,9 @@ export const layer = Layer.unwrap(
                Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
                Layer.provide(ProviderMaintenanceRunner.layer),
                Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
@@ -4393,7 +4558,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..4e6b76402ce928e9bbf9ce944388e508
                Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
                // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
                Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
-@@ -3771,4 +4321,12 @@ export const layer = Layer.unwrap(
+@@ -3771,4 +4354,12 @@ export const layer = Layer.unwrap(
        ),
      );
    }),

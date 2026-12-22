@@ -1,3 +1,4 @@
+import { describeRun } from "./runReport.ts";
 import { createHash } from "node:crypto";
 import {
   appendFileSync,
@@ -15,6 +16,7 @@ import * as Schema from "effect/Schema";
 import {
   TesterAuthProfile,
   TesterEvidenceResult,
+  TesterModelCheck,
   TesterRun,
   TesterRunProfile,
   type TesterEvent,
@@ -120,9 +122,7 @@ export class RunBundleStore {
     });
 
     // Recover interrupted runs after a server restart
-    const needsRecovery = saved.runs.some(
-      (r) => !r.finishedAt && r.id !== activeRunId,
-    );
+    const needsRecovery = saved.runs.some((r) => !r.finishedAt && r.id !== activeRunId);
     if (!needsRecovery) return saved;
 
     const recoveredRuns = saved.runs.map((r) => {
@@ -213,6 +213,25 @@ export class RunBundleStore {
     atomicWrite(this.projectFile(projectId), JSON.stringify(settings));
   }
 
+  private get modelChecksFile(): string {
+    return join(this.stateDir, "tester-runs", "model-checks.json");
+  }
+
+  readModelChecks(): ReadonlyArray<TesterModelCheck> {
+    return readJsonSafe(
+      this.modelChecksFile,
+      Schema.decodeUnknownSync(Schema.Array(TesterModelCheck)),
+      [],
+    );
+  }
+
+  saveModelCheck(check: TesterModelCheck): void {
+    const others = this.readModelChecks().filter(
+      (c) => c.instanceId !== check.instanceId || c.model !== check.model,
+    );
+    atomicWrite(this.modelChecksFile, JSON.stringify([check, ...others].slice(0, 200)));
+  }
+
   saveStepEvidence(
     threadId: string,
     runId: string,
@@ -263,13 +282,19 @@ export class RunBundleStore {
     return { hasBeforeFrame, hasAfterFrame, hasA11ySnapshot };
   }
 
-  readStepEvidence(threadId: string, runId: string, seq: number): typeof TesterEvidenceResult.Type | null {
+  readStepEvidence(
+    threadId: string,
+    runId: string,
+    seq: number,
+  ): typeof TesterEvidenceResult.Type | null {
     const framesDir = join(this.runDir(threadId, runId), "frames");
     const beforePath = join(framesDir, `before-${seq}.jpg`);
     const afterPath = join(framesDir, `after-${seq}.jpg`);
     const a11yPath = join(framesDir, `a11y-${seq}.txt`);
 
-    const beforeBase64 = existsSync(beforePath) ? readFileSync(beforePath).toString("base64") : null;
+    const beforeBase64 = existsSync(beforePath)
+      ? readFileSync(beforePath).toString("base64")
+      : null;
     const afterBase64 = existsSync(afterPath) ? readFileSync(afterPath).toString("base64") : null;
     const a11ySnapshot = existsSync(a11yPath) ? readFileSync(a11yPath, "utf8") : null;
 
@@ -287,9 +312,13 @@ export class RunBundleStore {
   appendRunEventLog(threadId: string, runId: string, entry: Record<string, unknown>): void {
     try {
       const dir = this.runDir(threadId, runId);
-      appendFileSync(join(dir, "events.jsonl"), JSON.stringify({ at: Date.now(), ...entry }) + "\n", {
-        mode: 0o600,
-      });
+      appendFileSync(
+        join(dir, "events.jsonl"),
+        JSON.stringify({ at: Date.now(), ...entry }) + "\n",
+        {
+          mode: 0o600,
+        },
+      );
     } catch {
       // Best-effort JSONL audit log
     }
@@ -297,7 +326,10 @@ export class RunBundleStore {
 
   writeTicketsSnapshot(threadId: string, runId: string, tickets: TesterRun["tickets"]): void {
     try {
-      atomicWrite(join(this.runDir(threadId, runId), "tickets.json"), JSON.stringify(tickets, null, 2));
+      atomicWrite(
+        join(this.runDir(threadId, runId), "tickets.json"),
+        JSON.stringify(tickets, null, 2),
+      );
     } catch {
       // Best-effort
     }
@@ -330,11 +362,7 @@ export class RunBundleStore {
    * Exports a run's screenshots, tickets, digests, and event log into
    * `<projectRoot>/artifacts/tester-<runId>/` for T3's Artifacts explorer.
    */
-  exportRunToProjectArtifacts(
-    cwd: string,
-    threadId: string,
-    run: TesterRun,
-  ): string {
+  exportRunToProjectArtifacts(cwd: string, threadId: string, run: TesterRun): string {
     const shortId = run.id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 12) || "run";
     const destDir = join(cwd, "artifacts", `tester-${shortId}`);
     mkdirSync(join(destDir, "frames"), { recursive: true });
@@ -348,22 +376,7 @@ export class RunBundleStore {
     }
 
     writeFileSync(join(destDir, "tickets.json"), JSON.stringify(run.tickets, null, 2), "utf8");
-    const summaryMd = [
-      `# Omnitrix Tester Report (\`${run.id}\`)`,
-      ``,
-      `- **Target:** ${run.setup.url || run.setup.surfaceKind} (${run.capabilities.targetLabel})`,
-      `- **Engine:** ${run.capabilities.providerLabel} (${run.capabilities.executionMode})`,
-      `- **Phase / Outcome:** ${run.phase} / ${run.outcome ?? "in_progress"}`,
-      `- **Steps:** ${run.steps.length} · **Tickets:** ${run.tickets.length} · **Loops:** ${run.loops.length}`,
-      ``,
-      `## Tickets`,
-      ...(run.tickets.length === 0
-        ? [`No defects recorded in this run.`]
-        : run.tickets.map(
-            (t) =>
-              `- **[${t.severity.toUpperCase()} · ${t.status}]** ${t.title} — ${t.actual} (\`${t.routeOrScreen}\`)`,
-          )),
-    ].join("\n");
+    const summaryMd = describeRun(run);
     writeFileSync(join(destDir, "README.md"), summaryMd + "\n", "utf8");
 
     return destDir;
@@ -400,11 +413,7 @@ export class RunBundleStore {
     }
   }
 
-  subscribe(
-    threadId: string,
-    listener: TesterEventListener,
-    afterSeq?: number,
-  ): () => void {
+  subscribe(threadId: string, listener: TesterEventListener, afterSeq?: number): () => void {
     let subs = this.listeners.get(threadId);
     if (!subs) {
       subs = new Set();

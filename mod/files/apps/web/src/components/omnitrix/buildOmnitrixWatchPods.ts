@@ -326,11 +326,7 @@ export function buildOmnitrixWatchPods(input: {
                   const ok = await commands.copyClip(clip.id);
                   report(
                     ok,
-                    ok
-                      ? clip.kind === "image"
-                        ? "Copied image"
-                        : "Copied"
-                      : "Couldn’t copy clip",
+                    ok ? (clip.kind === "image" ? "Copied image" : "Copied") : "Couldn’t copy clip",
                   );
                 } catch {
                   report(false, "Couldn’t copy clip");
@@ -1281,9 +1277,9 @@ export function buildOmnitrixWatchPods(input: {
         ? [
             {
               id: "tool:app-tester",
-              label: "App Tester",
+              label: "Juryrigg Tester",
               category: "Workspace" as const,
-              description: "Watch Vision AI & Playwright test this app beside chat.",
+              description: "Watch an AI or Playwright test this app beside chat.",
               glyphId: "appTester" as const,
               kind: "leaf" as const,
               engageCue: "OPEN",
@@ -1512,32 +1508,27 @@ export function buildOmnitrixWatchPods(input: {
     const badge = isApprovalSlot ? (isQuestionSlot ? "?" : "!") : isUsageSlot ? quotaBadge : null;
     const waitingIsQuestionOnly = isWaitingSlot && questionCount >= waitingCount;
 
-    const smartLabel = isQuestionSlot
-      ? "Answer"
-      : isApprovalSlot
-        ? "Approve"
-        : def.label;
+    const smartLabel = isQuestionSlot ? "Answer" : isApprovalSlot ? "Approve" : def.label;
     const smartDescription = isQuestionSlot
-      ? (topPendingQuestion?.questions[0]?.question ||
-          `Answer ${topPendingQuestion?.threadTitle ?? "question"}`)
+      ? topPendingQuestion?.questions[0]?.question ||
+        `Answer ${topPendingQuestion?.threadTitle ?? "question"}`
       : isApprovalSlot
-        ? (topPendingApproval?.summary || def.description)
+        ? topPendingApproval?.summary || def.description
         : def.description;
 
-    const engageCue =
-      isQuestionSlot
-        ? "ANSWER"
-        : isApprovalSlot
-          ? "DECIDE"
-          : def.kind === "branch"
-            ? "ENTER"
-            : isWaitingSlot
-              ? "JUMP"
-              : isStopSlot
-                ? "STOP"
-                : def.slashCommand
-                  ? "RUN"
-                  : "ENGAGE";
+    const engageCue = isQuestionSlot
+      ? "ANSWER"
+      : isApprovalSlot
+        ? "DECIDE"
+        : def.kind === "branch"
+          ? "ENTER"
+          : isWaitingSlot
+            ? "JUMP"
+            : isStopSlot
+              ? "STOP"
+              : def.slashCommand
+                ? "RUN"
+                : "ENGAGE";
 
     return {
       id: def.id,

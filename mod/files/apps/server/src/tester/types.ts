@@ -4,6 +4,7 @@ import type {
   LogicalPoint,
   LogicalRect,
   LogicalSize,
+  ModelSelection,
   OracleSignal,
   ResolvedRunCapabilities,
   SemanticLocatorSnapshot,
@@ -14,7 +15,9 @@ import type {
   TesterSetup,
   TesterStepPhase,
   TesterStepStatus,
+  TesterRun,
   TesterSurfaceKind,
+  TesterTakeoverPrompt,
   TesterTargetDescriptor,
   VerificationRecipe,
 } from "@t3tools/contracts";
@@ -75,10 +78,20 @@ export interface TargetSurface {
 
   click(
     point: LogicalPoint,
-    opts?: { readonly button?: "left" | "right"; readonly count?: number; readonly expectedGeneration?: number },
+    opts?: {
+      readonly button?: "left" | "right";
+      readonly count?: number;
+      readonly expectedGeneration?: number;
+    },
   ): Promise<void>;
-  clickSemantic?(locator: string, opts?: { readonly expectedGeneration?: number }): Promise<LogicalPoint | null>;
-  type(text: string, opts?: { readonly clear?: boolean | undefined; readonly sensitive?: boolean | undefined }): Promise<void>;
+  clickSemantic?(
+    locator: string,
+    opts?: { readonly expectedGeneration?: number },
+  ): Promise<LogicalPoint | null>;
+  type(
+    text: string,
+    opts?: { readonly clear?: boolean | undefined; readonly sensitive?: boolean | undefined },
+  ): Promise<void>;
   keyPress(key: string): Promise<void>;
   scroll(point: LogicalPoint, delta: { readonly dx: number; readonly dy: number }): Promise<void>;
   navigate?(url: string): Promise<void>;
@@ -129,7 +142,7 @@ export interface AdapterProbeContext {
     readonly url: string;
     readonly port: number;
     readonly label: string;
-    readonly source: "thread-port" | "configured";
+    readonly source: "thread-port" | "project-port" | "configured";
   }>;
   readonly bootedDevices: ReadonlyArray<{
     readonly hostId: string;
@@ -146,11 +159,18 @@ export interface VlmMessageRequest {
   readonly imageBase64?: string | null;
   readonly imageMime?: "image/jpeg" | "image/png";
   readonly maxTokens?: number;
+  /** "locate" only finds something on screen and may use the run's second model. */
+  readonly role?: "test" | "locate";
+  /** Missing means the thread's model. */
+  readonly modelSelection?: ModelSelection | undefined;
 }
 
 export interface VlmMessageResponse {
   readonly text: string;
+  /** Known only to callers that know a price; the run works its own out from `approxTokens`. */
   readonly estimatedCostUsd: number;
+  readonly approxTokens?: number;
+  /** Whether a screenshot was really part of the request. */
   readonly usedVision: boolean;
 }
 
@@ -224,13 +244,18 @@ export interface TesterRunContext {
   readonly priorFixedTickets: ReadonlyArray<BugTicket>;
   readonly knownSecrets: ReadonlyArray<string>;
 
-  openSurface(opts?: { readonly viewportOverride?: "desktop" | "mobile-web" | undefined }): Promise<TargetSurface>;
+  openSurface(opts?: {
+    readonly viewportOverride?: "desktop" | "mobile-web" | undefined;
+  }): Promise<TargetSurface>;
   attachTab(tabId: string | null): void;
   recordPopupTab(tabId: string): void;
   setKnownStepTotal(total: number | null): void;
+  /** Lists the checks this run will do; `setCheckResult` then follows each one. */
+  setChecks(checks: ReadonlyArray<{ readonly id: string; readonly title: string }>): void;
+  setCheckResult(id: string, result: NonNullable<TesterRun["checks"]>[number]["result"]): void;
   setPhaseDetail(detail: string): void;
   requestTakeover(
-    reason: "user_requested" | "sensitive_input" | "stuck_screen" | "captcha_or_2fa" | "agent_approval",
+    reason: TesterTakeoverPrompt["reason"],
     message: string,
     capturePaused?: boolean,
   ): Promise<string | null>;
@@ -243,6 +268,15 @@ export interface TesterRunContext {
   isCostBudgetExceeded(): boolean;
   getAccumulatedCostUsd(): number;
 }
+
+/** What the user is told about a tester before they choose it. */
+export type TesterProviderCard = Pick<
+  TesterAdapterDescriptor,
+  "summary" | "setupFields" | "needsModel" | "watchMode" | "goals" | "limits"
+> & {
+  /** Set while the tester can't do a real run yet; it is listed but can't be chosen. */
+  readonly notFinished?: string;
+};
 
 export interface TesterProviderAdapter {
   readonly id: TesterProviderId;
@@ -258,6 +292,7 @@ export interface TesterProviderAdapter {
   readonly supportsVisionOverlay: boolean;
   readonly supportsAsyncCloud: boolean;
   readonly supportsRemoteCancel: boolean;
+  readonly card?: TesterProviderCard;
   preflight(setup: TesterSetup, probe: AdapterProbeContext): Promise<ResolvedRunCapabilities>;
   run(ctx: TesterRunContext): Promise<ProviderRunOutcome>;
   requestRemoteCancel?(runId: string): Promise<string>;
@@ -270,7 +305,10 @@ export interface RegressionExporterAdapter {
   readonly description: string;
   readonly fileExtension: string;
   readonly defaultDirectory: string;
-  exportTickets(tickets: ReadonlyArray<BugTicket>, setup: TesterSetup): {
+  exportTickets(
+    tickets: ReadonlyArray<BugTicket>,
+    setup: TesterSetup,
+  ): {
     readonly suggestedFileName: string;
     readonly content: string;
   };
@@ -306,6 +344,8 @@ export interface TesterHostBridge {
     readonly commandId: string;
     readonly text: string;
     readonly destination: TesterSetup["fixDestination"];
+    /** The separate thread an earlier round of this run already uses. */
+    readonly fixThreadId?: string | null;
   }): Promise<{ readonly targetThreadId: string; readonly alreadyDispatched: boolean }>;
   isThreadBusy(): Promise<boolean>;
   hasPendingApprovalRequest(): Promise<boolean>;
@@ -319,7 +359,10 @@ export interface TesterHostBridge {
   restoreCheckpoint(checkpointRef: string): Promise<boolean>;
   diffCheckpoints(fromRef: string, toRef: string): Promise<string>;
   listAuthoredPaths(fromRef: string, toRef: string): Promise<ReadonlyArray<string>>;
-  getGitDiff(): Promise<{ readonly diffText: string; readonly touchedFiles: ReadonlyArray<string> }>;
+  getGitDiff(): Promise<{
+    readonly diffText: string;
+    readonly touchedFiles: ReadonlyArray<string>;
+  }>;
   probeContext(): Promise<AdapterProbeContext>;
   getKnownSecrets(): ReadonlyArray<string>;
   toDescriptorList?(): ReadonlyArray<TesterAdapterDescriptor>;

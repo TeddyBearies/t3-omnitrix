@@ -3,11 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { spawn } from "node:child_process";
 import type { ConsoleMessage, Frame, Page, Response, Worker } from "playwright-core";
-import type {
-  FailedRequestEvidence,
-  OracleSignal,
-  SourceStackFrame,
-} from "@t3tools/contracts";
+import type { FailedRequestEvidence, OracleSignal, SourceStackFrame } from "@t3tools/contracts";
 import { AhoCorasickMasker, normalizeForFingerprint, redactText } from "./secretMask.ts";
 
 export const RESPONSE_BODY_TIMEOUT_MS = 5_000;
@@ -81,7 +77,9 @@ export function parseStackFrames(stack: string | undefined, cwd: string): Source
   for (const rawLine of lines) {
     const line = rawLine.trim();
     const match =
-      line.match(/^at\s+(?:(?<fn>[^\s(]+)\s+)?\(?(?<file>https?:\/\/[^):\s]+|\/[^):\s]+|[A-Za-z]:\\[^):\s]+):(?<line>\d+):(?<col>\d+)\)?/) ??
+      line.match(
+        /^at\s+(?:(?<fn>[^\s(]+)\s+)?\(?(?<file>https?:\/\/[^):\s]+|\/[^):\s]+|[A-Za-z]:\\[^):\s]+):(?<line>\d+):(?<col>\d+)\)?/,
+      ) ??
       line.match(/^(?<fn>[^@]*)@(?<file>https?:\/\/[^:\s]+|\/[^:\s]+):(?<line>\d+):(?<col>\d+)/);
     if (!match?.groups?.file) continue;
 
@@ -122,10 +120,7 @@ export function parseStackFrames(stack: string | undefined, cwd: string): Source
   }
 
   // Sort workspace frames first while preserving relative order inside each group
-  return [
-    ...frames.filter((f) => !f.ignored),
-    ...frames.filter((f) => f.ignored),
-  ];
+  return [...frames.filter((f) => !f.ignored), ...frames.filter((f) => f.ignored)];
 }
 
 export function formatStackFrames(frames: ReadonlyArray<SourceStackFrame>): string | null {
@@ -133,7 +128,8 @@ export function formatStackFrames(frames: ReadonlyArray<SourceStackFrame>): stri
   return frames
     .slice(0, 12)
     .map((f) => {
-      const loc = f.line !== null ? `${f.file}:${f.line}${f.column !== null ? `:${f.column}` : ""}` : f.file;
+      const loc =
+        f.line !== null ? `${f.file}:${f.line}${f.column !== null ? `:${f.column}` : ""}` : f.file;
       const prefix = f.ignored ? "  [lib] " : "  at ";
       return `${prefix}${f.functionName ? `${f.functionName} (${loc})` : loc}`;
     })
@@ -241,13 +237,19 @@ export class OracleSidecar {
       if (!this.isAllowedUrl(this.page.url())) return;
 
       const text = this.clean(message.text(), 1000);
-      if (!text || text === "Failed to load resource: the server responded with a status of 404 (Not Found)") {
+      if (
+        !text ||
+        text === "Failed to load resource: the server responded with a status of 404 (Not Found)"
+      ) {
         // 4xx/5xx requests are captured with richer structured request evidence by onResponse
         return;
       }
       const loc = message.location();
       const locFrames = loc.url
-        ? parseStackFrames(`at ${loc.url}:${(loc.lineNumber ?? 0) + 1}:${(loc.columnNumber ?? 0) + 1}`, this.opts.cwd)
+        ? parseStackFrames(
+            `at ${loc.url}:${(loc.lineNumber ?? 0) + 1}:${(loc.columnNumber ?? 0) + 1}`,
+            this.opts.cwd,
+          )
         : [];
       const isReactCrash = REACT_ERROR_PATTERNS.some((re) => re.test(text));
       this.pushSignal({
@@ -291,7 +293,9 @@ export class OracleSidecar {
             kind: "http_error",
             severity: status >= 500 ? "blocker" : "high",
             message: `${method} ${route} returned HTTP ${status}`,
-            detail: bodySnippet ? `${method} ${route} (${status})\n${bodySnippet}` : `${method} ${route} (${status})`,
+            detail: bodySnippet
+              ? `${method} ${route} (${status})\n${bodySnippet}`
+              : `${method} ${route} (${status})`,
             routeOrScreen: this.safeRoute(this.page?.url() ?? rawUrl),
             causalKey: `http:${method}:${normalizeForFingerprint(route)}:${status}`,
             stackFrames: [],
@@ -434,7 +438,8 @@ export class OracleSidecar {
           return style.visibility !== "hidden" && style.display !== "none" && style.opacity !== "0";
         };
         const brokenImgs = Array.from(doc.images as any[]).filter(
-          (img: any) => isVisible(img) && img.complete && Boolean(img.currentSrc) && img.naturalWidth === 0,
+          (img: any) =>
+            isVisible(img) && img.complete && Boolean(img.currentSrc) && img.naturalWidth === 0,
         );
         const viewportWidth = Number(win.innerWidth || 0);
         const scrollWidth = Number(doc.documentElement?.scrollWidth || 0);
@@ -446,7 +451,11 @@ export class OracleSidecar {
         for (const el of Array.from(interactive as any[]).slice(0, 120)) {
           if (!isVisible(el)) continue;
           const rect = el.getBoundingClientRect();
-          if (rect.width > 12 && rect.height > 12 && (rect.right > viewportWidth + 4 || rect.left < -4)) {
+          if (
+            rect.width > 12 &&
+            rect.height > 12 &&
+            (rect.right > viewportWidth + 4 || rect.left < -4)
+          ) {
             const label = String(el.getAttribute("aria-label") || el.innerText || el.tagName || "")
               .trim()
               .slice(0, 60);
@@ -462,16 +471,24 @@ export class OracleSidecar {
           doc.querySelectorAll("canvas,svg,img,video,iframe").length === 0;
 
         const spinners = Array.from(
-          doc.querySelectorAll('[role="progressbar"],[aria-busy="true"],[data-loading="true"],.spinner,.loading-spinner') as any[],
+          doc.querySelectorAll(
+            '[role="progressbar"],[aria-busy="true"],[data-loading="true"],.spinner,.loading-spinner',
+          ) as any[],
         ).filter(isVisible);
 
         const boundary = doc.querySelector('[data-error-boundary],[role="alert"].error-boundary');
         const errorBoundaryText =
-          boundary && isVisible(boundary) ? String(boundary.textContent || "").trim().slice(0, 300) : null;
+          boundary && isVisible(boundary)
+            ? String(boundary.textContent || "")
+                .trim()
+                .slice(0, 300)
+            : null;
 
         return {
           brokenImages: brokenImgs.length,
-          brokenImageSrcs: brokenImgs.slice(0, 4).map((i: any) => String(i.currentSrc || "").slice(0, 160)),
+          brokenImageSrcs: brokenImgs
+            .slice(0, 4)
+            .map((i: any) => String(i.currentSrc || "").slice(0, 160)),
           viewportWidth,
           scrollWidth,
           clippedControls: clipped,
@@ -629,7 +646,9 @@ export class OracleSidecar {
   /**
    * Manually records a signal from external/mobile/desktop collectors (e.g., iOS dSYM crash or logcat).
    */
-  recordExternalSignal(input: Omit<OracleSignal, "id" | "at" | "stepSeq" | "navigationId">): OracleSignal | null {
+  recordExternalSignal(
+    input: Omit<OracleSignal, "id" | "at" | "stepSeq" | "navigationId">,
+  ): OracleSignal | null {
     if (this.closed) return null;
     return this.pushSignal({
       ...input,

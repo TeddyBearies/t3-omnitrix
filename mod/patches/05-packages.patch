@@ -2051,6 +2051,52 @@ index cfdb0eb3df9a6a682ba5bf1e9cb86558d9e3fc1d..6199275fee0cf609db98c811048bc632
  /**
   * The curated message of a domain error in a failure's cause chain, if any.
   * Callers that pass their own `message` to `makeProviderFailure` check it
+diff --git a/packages/provider-core/src/server/textGeneration.ts b/packages/provider-core/src/server/textGeneration.ts
+index f35081c6493e6e66ce477243e8961d97a5590620..26da22871dd95a12c680a6ad034777af5b7d7cee 100644
+--- a/packages/provider-core/src/server/textGeneration.ts
++++ b/packages/provider-core/src/server/textGeneration.ts
+@@ -108,6 +108,8 @@ export interface TranscriptionPostProcessingInput {
+   cwd: string;
+   prompt: string;
+   modelSelection: ModelSelection;
++  /** Pictures for the model, stored as attachments. Drivers that can't send them ignore this. */
++  attachments?: ReadonlyArray<ChatAttachment> | undefined;
+ }
+ 
+ export interface TranscriptionPostProcessingResult {
+diff --git a/packages/provider-core/src/server/textGenerationOperations.ts b/packages/provider-core/src/server/textGenerationOperations.ts
+index 60204a2d82c18f6e495443a3c0d9db4a1b3c2d8e..5fc816a4a2bcd1598f00d7c21033c77da468017f 100644
+--- a/packages/provider-core/src/server/textGenerationOperations.ts
++++ b/packages/provider-core/src/server/textGenerationOperations.ts
+@@ -23,6 +23,11 @@ export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription:
+ 
+ export type Operation = keyof ProviderTextGeneration;
+ 
++export interface InlineImage {
++  readonly mimeType: string;
++  readonly base64: string;
++}
++
+ export interface Request<S extends Schema.Top> {
+   readonly operation: Operation;
+   readonly cwd: string;
+@@ -30,6 +35,8 @@ export interface Request<S extends Schema.Top> {
+   readonly outputSchema: S;
+   readonly modelSelection: ModelSelection;
+   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
++  /** Pictures sent in the request itself, for model APIs that can't read attachment files. */
++  readonly inlineImages?: ReadonlyArray<InlineImage> | undefined;
+   /** Investigate cwd with read-only tools across turns; fail if the runner cannot guarantee read-only access. */
+   readonly investigate?: { readonly timeoutMs: number } | undefined;
+ }
+@@ -179,6 +186,7 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
+         prompt: input.prompt,
+         outputSchema: TranscriptionPostProcessingOutput,
+         modelSelection: input.modelSelection,
++        attachments: input.attachments,
+       });
+     });
+ 
 diff --git a/packages/provider-core/src/server/usageLimits.test.ts b/packages/provider-core/src/server/usageLimits.test.ts
 index 2acdb0ba15d797790caf77add90bc5540ab67272..3f151ee3b18a454c40d9300ff84fdd8f3ea69226 100644
 --- a/packages/provider-core/src/server/usageLimits.test.ts

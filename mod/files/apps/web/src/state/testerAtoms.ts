@@ -6,7 +6,6 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type {
-  ResolvedRunCapabilities,
   ScopedThreadRef,
   TesterCommand,
   TesterCommandResult,
@@ -18,11 +17,24 @@ import type {
   TesterSuggestionsResult,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { msg } from "gt-react";
 import { create } from "zustand";
 
+import type { TesterPreflight } from "~/components/tester/setup/setupFlow.logic";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { previewEnvironment } from "./preview";
 import { useAtomCommand } from "./use-atom-command";
+
+const NO_SUGGESTIONS: TesterSuggestionsResult = {
+  suggestions: [],
+  hasWorkspacePlaywright: false,
+  hasTauriApp: false,
+  hasElectronApp: false,
+};
+
+const UNKNOWN_FAILURE = msg("the server didn't say why");
+const CHECKING: TesterPreflight = { status: "checking" };
 
 export interface TesterThreadStatusSummary {
   readonly phase: TesterSessionPhase;
@@ -127,207 +139,102 @@ function unwrapCommandResult<A, E>(result: AtomCommandResult<A, E>): A {
 
 /**
  * Live Tester session hook backed by T3's WS RPC push stream (`tester.subscribe`),
- * with automatic sequence deduplication, preflight resolution, diff suggestions,
- * and on-demand frame/ARIA evidence loading.
+ * with automatic sequence deduplication, diff suggestions, and on-demand frame/ARIA evidence
+ * loading. Mount it once per thread: it keeps no state for another one.
  */
-export function useTesterSession(threadRef: ScopedThreadRef, setup: TesterSetup) {
+export function useTesterSession(threadRef: ScopedThreadRef) {
   const threadKey = scopedThreadKey(threadRef);
   const [state, setState] = useState<TesterState | null>(null);
-  const [capabilities, setCapabilities] = useState<ResolvedRunCapabilities | null>(null);
   const [suggestions, setSuggestions] = useState<TesterSuggestionsResult | null>(null);
-  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [evidenceCache, setEvidenceCache] = useState<Record<string, TesterEvidenceResult | null>>({});
-  const evidenceCacheRef = useRef<Record<string, TesterEvidenceResult | null>>({});
-  const evidenceInflightRef = useRef<Set<string>>(new Set());
+  const [evidenceCache, setEvidenceCache] = useState<
+    Readonly<Record<string, TesterEvidenceResult>>
+  >({});
+  const requestedEvidence = useRef(new Set<string>());
 
   const lastSeqRef = useRef<number>(-1);
-  const readCmd = useAtomCommand(previewEnvironment.testerRead);
-  const preflightCmd = useAtomCommand(previewEnvironment.testerPreflight);
-  const suggestionsCmd = useAtomCommand(previewEnvironment.testerSuggestions);
-  const runCmd = useAtomCommand(previewEnvironment.testerCommand);
-  const evidenceCmd = useAtomCommand(previewEnvironment.testerEvidence);
+  const read = useAtomCommand(previewEnvironment.testerRead);
+  const suggest = useAtomCommand(previewEnvironment.testerSuggestions);
+  const run = useAtomCommand(previewEnvironment.testerCommand);
+  const readEvidence = useAtomCommand(previewEnvironment.testerEvidence);
 
-  // Store latest command runners in refs so effects never re-fire on every render
-  const readCmdRef = useRef(readCmd);
-  readCmdRef.current = readCmd;
-  const preflightCmdRef = useRef(preflightCmd);
-  preflightCmdRef.current = preflightCmd;
-  const suggestionsCmdRef = useRef(suggestionsCmd);
-  suggestionsCmdRef.current = suggestionsCmd;
-  const runCmdRef = useRef(runCmd);
-  runCmdRef.current = runCmd;
-  const evidenceCmdRef = useRef(evidenceCmd);
-  evidenceCmdRef.current = evidenceCmd;
-  const setupRef = useRef(setup);
-  setupRef.current = setup;
-
-  // Real-time push subscription
-  const subKey = useMemo(
-    () => ({
-      environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId },
-    }),
-    [threadRef.environmentId, threadRef.threadId],
-  );
-  const eventResult = useAtomValue(previewEnvironment.testerEvents(subKey));
-
-  const applyIncomingState = useCallback(
-    (next: TesterState, seq?: number) => {
-      if (seq !== undefined && seq < lastSeqRef.current) return;
-      if (seq !== undefined) lastSeqRef.current = seq;
-      setState(next);
-      setLoading(false);
-      const summary = summarizeTesterState(next);
-      if (summary) {
-        useTesterStatusBadgeStore.getState().setSummary(threadKey, summary);
-      }
-    },
-    [threadKey],
+  const { environmentId, threadId } = threadRef;
+  const eventResult = useAtomValue(
+    previewEnvironment.testerEvents({ environmentId, input: { threadId } }),
   );
 
-  // Apply streamed push events as they arrive
+  const applyIncomingState = useStableCallback((next: TesterState, seq?: number) => {
+    if (seq !== undefined && seq < lastSeqRef.current) return;
+    if (seq !== undefined) lastSeqRef.current = seq;
+    setState(next);
+    const summary = summarizeTesterState(next);
+    if (summary) useTesterStatusBadgeStore.getState().setSummary(threadKey, summary);
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Merges the server's push stream with command replies, dropping whichever is older.
   useEffect(() => {
     if (AsyncResult.isSuccess(eventResult)) {
       applyIncomingState(eventResult.value.state, eventResult.value.seq);
     }
   }, [eventResult, applyIncomingState]);
 
-  // Initial read & diff suggestions
-  const refresh = useCallback(async () => {
+  /** Also runs whenever the person asks to look for apps and changes again. */
+  const refresh = useStableCallback(async () => {
+    void suggest({ environmentId, input: { threadId } }).then((result) => {
+      // Suggestions are a shortcut; without them the person writes their own checks.
+      setSuggestions(result._tag === "Success" ? result.value : NO_SUGGESTIONS);
+    });
     try {
-      const res = await readCmdRef.current({
-        environmentId: threadRef.environmentId,
-        input: { threadId: threadRef.threadId },
-      });
-      const next = unwrapCommandResult(res);
-      applyIncomingState(next);
-    } catch (err) {
-      setError(thrownErrorMessage(err));
-      setLoading(false);
+      applyIncomingState(unwrapCommandResult(await read({ environmentId, input: { threadId } })));
+    } catch (cause) {
+      setError(thrownErrorMessage(cause));
     }
-  }, [threadRef.environmentId, threadRef.threadId, applyIncomingState]);
-
-  useEffect(() => {
-    let cancelled = false;
-    lastSeqRef.current = -1;
-    setLoading(true);
-    setError(null);
-    void refresh();
-    void suggestionsCmdRef
-      .current({
-        environmentId: threadRef.environmentId,
-        input: { threadId: threadRef.threadId },
-      })
-      .then((res) => {
-        if (!cancelled && res._tag === "Success") setSuggestions(res.value);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [refresh, threadRef.environmentId, threadRef.threadId]);
-
-  // Live preflight check whenever setup changes
-  const setupSignature = JSON.stringify({
-    surfaceKind: setup.surfaceKind,
-    provider: setup.provider,
-    runMode: setup.runMode,
-    playwrightMode: setup.playwrightMode,
-    viewport: setup.viewport,
-    url: setup.url,
-    observationOnly: setup.observationOnly,
-    allowedOrigins: setup.allowedOrigins,
-    providerOptions: setup.providerOptions,
   });
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Asks the server to look for running apps once, when the panel opens.
   useEffect(() => {
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      void preflightCmdRef
-        .current({
-          environmentId: threadRef.environmentId,
-          input: { threadId: threadRef.threadId, setup: setupRef.current },
-        })
-        .then((res) => {
-          if (!cancelled && res._tag === "Success") setCapabilities(res.value);
-        })
-        .catch(() => undefined);
-    }, 180);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [threadRef.environmentId, threadRef.threadId, setupSignature]);
+    void refresh();
+  }, [refresh]);
 
-  const dispatchCommand = useCallback(
-    async (action: TesterCommand["action"]): Promise<TesterCommandResult | null> => {
-      setBusy(true);
-      setError(null);
-      try {
-        const res = await runCmdRef.current({
-          environmentId: threadRef.environmentId,
-          input: {
-            threadId: threadRef.threadId,
-            action,
-          },
-        });
-        const value = unwrapCommandResult(res);
-        applyIncomingState(value.state);
-        return value;
-      } catch (err) {
-        setError(thrownErrorMessage(err));
-        return null;
-      } finally {
-        setBusy(false);
-      }
-    },
-    [threadRef.environmentId, threadRef.threadId, applyIncomingState],
-  );
-
-  const loadStepEvidence = useCallback(
-    async (runId: string, seq: number): Promise<TesterEvidenceResult | null> => {
-      const cacheKey = `${runId}:${seq}`;
-      if (cacheKey in evidenceCacheRef.current) {
-        return evidenceCacheRef.current[cacheKey] ?? null;
-      }
-      if (evidenceInflightRef.current.has(cacheKey)) {
-        return null;
-      }
-      evidenceInflightRef.current.add(cacheKey);
-      try {
-        const res = await evidenceCmdRef.current({
-          environmentId: threadRef.environmentId,
-          input: { threadId: threadRef.threadId, runId, seq },
-        });
-        const value = res._tag === "Success" ? res.value : null;
-        evidenceCacheRef.current = { ...evidenceCacheRef.current, [cacheKey]: value };
-        setEvidenceCache(evidenceCacheRef.current);
-        return value;
-      } catch {
-        return null;
-      } finally {
-        evidenceInflightRef.current.delete(cacheKey);
-      }
-    },
-    [threadRef.environmentId, threadRef.threadId],
-  );
-
-  const activeRun: TesterRun | null = useMemo(() => {
-    if (!state) return null;
-    if (state.activeRunId) {
-      return state.runs.find((r) => r.id === state.activeRunId) ?? state.runs[0] ?? null;
+  const dispatchCommand = async (
+    action: TesterCommand["action"],
+  ): Promise<TesterCommandResult | null> => {
+    setBusy(true);
+    setError(null);
+    try {
+      const value = unwrapCommandResult(await run({ environmentId, input: { threadId, action } }));
+      applyIncomingState(value.state);
+      return value;
+    } catch (cause) {
+      setError(thrownErrorMessage(cause));
+      return null;
+    } finally {
+      setBusy(false);
     }
-    return state.runs[0] ?? null;
-  }, [state]);
+  };
+
+  const loadStepEvidence = useStableCallback(async (runId: string, seq: number) => {
+    const key = `${runId}:${seq}`;
+    if (requestedEvidence.current.has(key)) return;
+    requestedEvidence.current.add(key);
+    const result = await readEvidence({ environmentId, input: { threadId, runId, seq } });
+    const evidence = result._tag === "Success" ? result.value : null;
+    if (evidence) {
+      setEvidenceCache((cache) => ({ ...cache, [key]: evidence }));
+    } else {
+      // Opening the step again tries again.
+      requestedEvidence.current.delete(key);
+    }
+  });
+
+  const activeRun: TesterRun | null =
+    state?.runs.find((candidate) => candidate.id === state.activeRunId) ?? state?.runs[0] ?? null;
 
   return {
     state,
     activeRun,
-    capabilities,
     suggestions,
-    loading,
     busy,
     error,
     clearError: () => setError(null),
@@ -336,4 +243,53 @@ export function useTesterSession(threadRef: ScopedThreadRef, setup: TesterSetup)
     loadStepEvidence,
     evidenceCache,
   };
+}
+
+/**
+ * Asks the server whether a setup can run, shortly after it stops changing. A failed question is
+ * reported as such: the panel must not offer to start something nobody could check.
+ */
+export function useTesterPreflight(threadRef: ScopedThreadRef, setup: TesterSetup) {
+  const { environmentId, threadId } = threadRef;
+  const ask = useAtomCommand(previewEnvironment.testerPreflight);
+  const [answer, setAnswer] = useState<{
+    readonly key: string;
+    readonly result: TesterPreflight;
+  } | null>(null);
+
+  // Only what can change the answer. Text a person is typing shouldn't ask again.
+  const key = JSON.stringify([
+    setup.surfaceKind,
+    setup.provider,
+    setup.runMode,
+    setup.playwrightMode,
+    setup.url,
+    setup.deviceId,
+    setup.observationOnly,
+    setup.allowedOrigins,
+    setup.providerOptions,
+    setup.specFilter,
+  ]);
+  /** False once the setup has moved on, so a slow answer can't cover a newer one. */
+  const isCurrent = useStableCallback((asked: string) => asked === key);
+  const checkFor = useStableCallback(async (asked: string): Promise<TesterPreflight> => {
+    let result: TesterPreflight;
+    try {
+      const reply = await ask({ environmentId, input: { threadId, setup } });
+      result = { status: "done", capabilities: unwrapCommandResult(reply) };
+    } catch (cause) {
+      result = { status: "failed", message: thrownErrorMessage(cause) ?? UNKNOWN_FAILURE };
+    }
+    if (isCurrent(asked)) setAnswer({ key: asked, result });
+    return result;
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Asks the server once the setup has been still for a moment; a change cancels the timer.
+  useEffect(() => {
+    const timer = window.setTimeout(() => void checkFor(key), 250);
+    return () => window.clearTimeout(timer);
+  }, [checkFor, key]);
+
+  const preflight: TesterPreflight = answer?.key === key ? answer.result : CHECKING;
+  return { preflight, check: () => checkFor(key) };
 }

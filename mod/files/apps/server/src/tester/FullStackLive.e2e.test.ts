@@ -124,7 +124,12 @@ describe("Full-stack live Omnitrix Tester E2E (Real Chromium + Git + Loop 2 + Sa
       platform: process.platform,
       desktopLiveAvailable: true,
       discoveredPorts: [
-        { url: baseUrl, port: Number(new URL(baseUrl).port), label: "Strict CSP Shop", source: "thread-port" },
+        {
+          url: baseUrl,
+          port: Number(new URL(baseUrl).port),
+          label: "Strict CSP Shop",
+          source: "thread-port",
+        },
       ],
       bootedDevices: [],
     };
@@ -272,7 +277,9 @@ describe("Full-stack live Omnitrix Tester E2E (Real Chromium + Git + Loop 2 + Sa
       expect(loop1Run.phase).toBe("completed");
       expect(loop1Run.outcome).toBe("findings");
       expect(loop1Run.tickets.length).toBeGreaterThanOrEqual(1);
-      const couponTicket = loop1Run.tickets.find((t) => t.failedRequests.some((r) => r.status === 500));
+      const couponTicket = loop1Run.tickets.find((t) =>
+        t.failedRequests.some((r) => r.status === 500),
+      );
       expect(couponTicket).toBeTruthy();
 
       // Verify real JPEG frame & semantic locator captured in Loop 1

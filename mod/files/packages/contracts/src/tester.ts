@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import { ThreadId } from "./baseSchemas.ts";
+import { ModelSelection } from "./modelSelection.ts";
 
 const ShortId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(160));
 const LabelText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200));
@@ -47,11 +48,7 @@ export type TesterRunMode = typeof TesterRunMode.Type;
 export const TesterViewportPreset = Schema.Literals(["desktop", "mobile-web", "both"]);
 export type TesterViewportPreset = typeof TesterViewportPreset.Type;
 
-export const TesterHandoffMode = Schema.Literals([
-  "review",
-  "auto-confirmed",
-  "auto-all",
-]);
+export const TesterHandoffMode = Schema.Literals(["review", "auto-confirmed", "auto-all"]);
 export type TesterHandoffMode = typeof TesterHandoffMode.Type;
 
 export const TesterFixDestination = Schema.Literals(["active-thread", "fix-subthread"]);
@@ -216,6 +213,7 @@ export const TesterTargetDescriptor = Schema.Struct({
   urlOrRef: TargetUrl,
   source: Schema.Literals([
     "thread-port",
+    "project-port",
     "configured",
     "manual",
     "electron-cdp",
@@ -261,8 +259,23 @@ export const TesterSetup = Schema.Struct({
   maxCostUsd: Schema.Number.check(Schema.isBetween({ minimum: 0.05, maximum: 25 })),
   allowedOrigins: Schema.Array(TargetUrl),
   observationOnly: Schema.Boolean,
-  specFilter: Schema.String.check(Schema.isMaxLength(300)),
+  /** Test files, one per line, or a filter typed by the user. */
+  specFilter: Schema.String.check(Schema.isMaxLength(6000)),
   providerOptions: Schema.Record(Schema.String, Schema.String),
+  /** The checks to run, one flow each. Empty or missing means one flow from the goal. */
+  checks: Schema.optional(
+    Schema.Array(Schema.String.check(Schema.isMaxLength(300))).check(Schema.isMaxLength(8)),
+  ),
+  /** The model that runs the test. Missing means the thread's model. */
+  testerModel: Schema.optional(ModelSelection),
+  /** A second model that only finds things on screen. Missing means `testerModel`. */
+  locatorModel: Schema.optional(ModelSelection),
+  /** Work from page text and controls only; no screenshot is sent to a model. */
+  textOnly: Schema.optional(Schema.Boolean),
+  /** What the user pays per million tokens. `maxCostUsd` applies only when this is set. */
+  pricePerMillionTokens: Schema.optional(
+    Schema.Number.check(Schema.isBetween({ minimum: 0.01, maximum: 500 })),
+  ),
 });
 export type TesterSetup = typeof TesterSetup.Type;
 
@@ -281,6 +294,8 @@ export const ResolvedRunCapabilities = Schema.Struct({
   executionMode: Schema.String,
   setupReason: Schema.NullOr(Schema.String),
   setupAction: Schema.NullOr(Schema.String),
+  /** Which answer has to change before this can run. Missing means the tester. */
+  blockedBy: Schema.optional(Schema.Literals(["app", "tester"])),
   mediaMode: Schema.Literals(["live", "artifacts", "status"]),
   controls: Schema.Array(TesterControlCapability),
   evidenceKinds: Schema.Array(Schema.String),
@@ -289,6 +304,24 @@ export const ResolvedRunCapabilities = Schema.Struct({
   supportsKnownStepTotal: Schema.Boolean,
 });
 export type ResolvedRunCapabilities = typeof ResolvedRunCapabilities.Type;
+
+/** One question a tester asks before it can run; answers are saved in `providerOptions`. */
+export const TesterSetupField = Schema.Struct({
+  key: ShortId,
+  label: LabelText,
+  kind: Schema.Literals(["text", "file", "command", "choice"]),
+  help: Schema.optional(Schema.String),
+  placeholder: Schema.optional(Schema.String),
+  required: Schema.Boolean,
+  options: Schema.optional(
+    Schema.Array(Schema.Struct({ value: Schema.String, label: Schema.String })),
+  ),
+  defaultValue: Schema.optional(Schema.String),
+});
+export type TesterSetupField = typeof TesterSetupField.Type;
+
+export const TesterAdapterStatus = Schema.Literals(["ready", "needs-setup", "coming-next"]);
+export type TesterAdapterStatus = typeof TesterAdapterStatus.Type;
 
 export const TesterAdapterDescriptor = Schema.Struct({
   id: ShortId,
@@ -302,6 +335,19 @@ export const TesterAdapterDescriptor = Schema.Struct({
   supportsLiveView: Schema.Boolean,
   supportsTakeover: Schema.Boolean,
   supportsAI: Schema.Boolean,
+  /** One plain sentence for the tester's card. */
+  summary: Schema.optional(Schema.String),
+  status: Schema.optional(TesterAdapterStatus),
+  setupAction: Schema.optional(Schema.NullOr(Schema.String)),
+  setupFields: Schema.optional(Schema.Array(TesterSetupField)),
+  /** Whether a run needs the user to choose a model in Tester. */
+  needsModel: Schema.optional(Schema.Boolean),
+  /** What the user sees while it runs. */
+  watchMode: Schema.optional(Schema.Literals(["live", "progress", "results"])),
+  /** The goals it can work toward. */
+  goals: Schema.optional(Schema.Array(TesterRunMode)),
+  /** The run limits it obeys besides time, which applies to every tester. */
+  limits: Schema.optional(Schema.Array(Schema.Literals(["steps", "cost"]))),
 });
 export type TesterAdapterDescriptor = typeof TesterAdapterDescriptor.Type;
 
@@ -317,6 +363,23 @@ export const TesterSuggestion = Schema.Struct({
   touchedFiles: Schema.Array(Schema.String),
 });
 export type TesterSuggestion = typeof TesterSuggestion.Type;
+
+/** A test file already in the project. */
+export const TesterSavedTest = Schema.Struct({
+  provider: TesterProviderId,
+  path: Schema.String,
+  name: Schema.String,
+});
+export type TesterSavedTest = typeof TesterSavedTest.Type;
+
+/** What one small picture test showed about a model. */
+export const TesterModelCheck = Schema.Struct({
+  instanceId: Schema.String,
+  model: Schema.String,
+  result: Schema.Literals(["sees", "text-only"]),
+  checkedAt: Schema.Number,
+});
+export type TesterModelCheck = typeof TesterModelCheck.Type;
 
 export const TesterRunProfile = Schema.Struct({
   name: LabelText,
@@ -461,6 +524,8 @@ export const LoopRecord = Schema.Struct({
   buildRetries: Schema.Int,
   haltReason: Schema.NullOr(Schema.String),
   undo: LoopUndoState,
+  /** Where the coding agent is with this round's fixes. Missing means none were sent. */
+  fixState: Schema.optional(Schema.Literals(["working", "done", "stopped"])),
 });
 export type LoopRecord = typeof LoopRecord.Type;
 
@@ -475,7 +540,14 @@ export const TesterAutoCountdown = Schema.Struct({
 export type TesterAutoCountdown = typeof TesterAutoCountdown.Type;
 
 export const TesterTakeoverPrompt = Schema.Struct({
-  reason: Schema.Literals(["user_requested", "sensitive_input", "stuck_screen", "captcha_or_2fa", "agent_approval"]),
+  reason: Schema.Literals([
+    "user_requested",
+    "sensitive_input",
+    "stuck_screen",
+    "captcha_or_2fa",
+    "agent_approval",
+    "model_unavailable",
+  ]),
   message: Schema.String,
   owner: Schema.Literals(["agent", "human", "unclaimed"]),
   capturePaused: Schema.Boolean,
@@ -507,6 +579,28 @@ export const TesterRun = Schema.Struct({
   loops: Schema.Array(LoopRecord),
   artifactDir: Schema.NullOr(Schema.String),
   remoteCancelStatus: Schema.NullOr(Schema.String),
+  /** Answered model requests, and how many of them carried a screenshot. */
+  modelCalls: Schema.optional(Schema.Int),
+  modelCallsWithImage: Schema.optional(Schema.Int),
+  /** Time spent testing, without pauses, fixing or rebuilding. */
+  testingMs: Schema.optional(Schema.Number),
+  /** The checks this run set out to do, in order, with where each one got to. */
+  checks: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        title: Schema.String,
+        result: Schema.Literals([
+          "waiting",
+          "running",
+          "passed",
+          "failed",
+          "blocked",
+          "not-reached",
+        ]),
+      }),
+    ),
+  ),
 });
 export type TesterRun = typeof TesterRun.Type;
 
@@ -520,6 +614,7 @@ export const TesterState = Schema.Struct({
   dismissedFingerprints: Schema.Array(ShortId),
   targets: Schema.Array(TesterTargetDescriptor),
   adapters: Schema.Array(TesterAdapterDescriptor),
+  modelChecks: Schema.optional(Schema.Array(TesterModelCheck)),
 });
 export type TesterState = typeof TesterState.Type;
 
@@ -568,6 +663,11 @@ export const TesterSuggestionsResult = Schema.Struct({
   hasWorkspacePlaywright: Schema.Boolean,
   hasTauriApp: Schema.Boolean,
   hasElectronApp: Schema.Boolean,
+  touchedFiles: Schema.optional(Schema.Array(Schema.String)),
+  touchesInterface: Schema.optional(Schema.Boolean),
+  /** Focused checks worked out from the changed files, without a model. */
+  suggestedChecks: Schema.optional(Schema.Array(Schema.String)),
+  savedTests: Schema.optional(Schema.Array(TesterSavedTest)),
 });
 export type TesterSuggestionsResult = typeof TesterSuggestionsResult.Type;
 
@@ -615,6 +715,8 @@ export const TesterCommand = Schema.Struct({
       runId: ShortId,
       mode: Schema.Literals(["pause", "resume", "stop", "cancel-countdown", "switch-to-review"]),
       hint: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
+      /** Resumes with this model for the rest of the run. */
+      modelSelection: Schema.optional(ModelSelection),
     }),
     Schema.TaggedStruct("takeover", {
       runId: ShortId,
@@ -649,11 +751,23 @@ export const TesterCommand = Schema.Struct({
       setup: Schema.NullOr(TesterSetup),
     }),
     Schema.TaggedStruct("authProfile", {
-      mode: Schema.Literals(["begin-manual-login", "save-session", "delete"]),
+      mode: Schema.Literals([
+        "begin-manual-login",
+        "cancel-manual-login",
+        "save-session",
+        "delete",
+      ]),
       name: Schema.optional(LabelText),
       url: Schema.optional(TargetUrl),
       profileId: Schema.optional(ShortId),
       runId: Schema.optional(ShortId),
+    }),
+    /** Shows the model a small picture and saves whether it can read it. */
+    Schema.TaggedStruct("checkModel", { modelSelection: ModelSelection }),
+    /** Asks the model for checks that suit the current changes. */
+    Schema.TaggedStruct("suggestChecks", {
+      modelSelection: ModelSelection,
+      goal: Schema.String.check(Schema.isMaxLength(1500)),
     }),
   ]),
 });
@@ -664,6 +778,8 @@ export const TesterCommandResult = Schema.Struct({
   exported: Schema.optional(TesterExportResult),
   artifactDir: Schema.optional(Schema.String),
   manualLoginTabId: Schema.optional(Schema.String),
+  modelCheck: Schema.optional(TesterModelCheck),
+  suggestedChecks: Schema.optional(Schema.Array(Schema.String)),
 });
 export type TesterCommandResult = typeof TesterCommandResult.Type;
 
@@ -694,12 +810,12 @@ export function createDefaultTesterSetup(url = "http://localhost:3000"): TesterS
     batchCapPerLoop: 4,
     pauseBetweenLoops: false,
     autoPauseOnRegressions: true,
-    promoteFixedToTests: false,
+    promoteFixedToTests: true,
     continueOnError: true,
     deepLocate: false,
     saveFrames: true,
     stepLimit: 25,
-    timeoutMs: 180_000,
+    timeoutMs: 600_000,
     maxCostUsd: 2.0,
     allowedOrigins: [],
     observationOnly: false,

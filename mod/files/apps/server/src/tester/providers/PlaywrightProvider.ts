@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, relative, isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
-import type { ResolvedRunCapabilities, TesterSetup } from "@t3tools/contracts";
+import type { ResolvedRunCapabilities, TesterSetup, TesterSetupField } from "@t3tools/contracts";
 import { parseStackFrames } from "../OracleSidecar.ts";
 import { redactText } from "../secretMask.ts";
 import type {
@@ -102,14 +102,6 @@ module.exports = class OmnitrixPlaywrightReporter {
 };
 `;
 
-/**
- * Helper fixture script written for Playwright Watch Live mode so a supported
- * Chromium project can bind its live test browser context to T3's live stream
- * and cooperate with pause/takeover requests between actions.
- */
-export const PLAYWRIGHT_WATCH_LIVE_FIXTURE_GUIDE = `// Optional Watch Live fixture: import { test } from "./omnitrix-live-fixture"
-// Connects Chromium test pages to T3's live preview stream when OMNITRIX_TESTER_CDP_URL is set.`;
-
 export function resolvePlaywrightCli(cwd: string): string | null {
   try {
     const req = createRequire(join(cwd, "package.json"));
@@ -138,20 +130,27 @@ export function detectWorkspacePlaywrightConfig(cwd: string): string | null {
   return null;
 }
 
-export function hasWatchLiveFixture(cwd: string): boolean {
-  const candidates = [
-    join(cwd, "tests", "omnitrix-live.fixture.ts"),
-    join(cwd, "e2e", "omnitrix-live.fixture.ts"),
-    join(cwd, ".omnitrix", "playwright-live-fixture.ts"),
-  ];
-  return candidates.some((p) => existsSync(p));
+/** Playwright reads filters as patterns, so picked files are escaped; one filter per line. */
+export function playwrightFilters(specFilter: string, cwd: string): string[] {
+  const text = specFilter.trim();
+  if (existsSync(join(cwd, text))) return [escapePattern(text)];
+  return text
+    .split(text.includes("\n") ? "\n" : /\s+/)
+    .map((f) => f.trim())
+    .filter((f) => f && !f.startsWith("-"))
+    .map((f) => (existsSync(join(cwd, f)) ? escapePattern(f) : f));
 }
+
+const escapePattern = (path: string) => path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 function readScreenshotAttachment(
   attachments: ReadonlyArray<{ name: string; contentType: string; path: string }>,
 ): Buffer | null {
   for (const att of attachments) {
-    if (!/image\/(png|jpeg|webp)/i.test(att.contentType) && !/\.(png|jpe?g|webp)$/i.test(att.path)) {
+    if (
+      !/image\/(png|jpeg|webp)/i.test(att.contentType) &&
+      !/\.(png|jpe?g|webp)$/i.test(att.path)
+    ) {
       continue;
     }
     if (!existsSync(att.path)) continue;
@@ -165,21 +164,50 @@ function readScreenshotAttachment(
   return null;
 }
 
+/** How the project's specs run. Shared with the tester that runs both. */
+export const PLAYWRIGHT_MODE_FIELD: TesterSetupField = {
+  key: "playwrightMode",
+  label: "How Playwright runs",
+  kind: "choice",
+  help: "One at a time makes progress easier to follow. Specs always use Playwright's own browser.",
+  required: false,
+  options: [
+    { value: "workspace", label: "Use my config" },
+    { value: "watch-live", label: "One at a time" },
+  ],
+  defaultValue: "workspace",
+};
+
+/** The panel answers setup fields through `providerOptions`; older setups set the mode directly. */
+function runsOneAtATime(setup: TesterSetup): boolean {
+  return (
+    (setup.providerOptions[PLAYWRIGHT_MODE_FIELD.key] ?? setup.playwrightMode) === "watch-live"
+  );
+}
+
 export const playwrightProviderAdapter: TesterProviderAdapter = {
   id: "playwright",
   version: "2.0.0",
-  displayName: "Playwright Suite",
+  displayName: "Playwright",
   description:
     "Run workspace Playwright specs with existing fixtures & retries, or bind a Chromium project via Watch live mode.",
   supportedSurfaces: ["web", "mobile-web", "electron"],
   supportsAI: false,
   supportsDeterministic: true,
-  supportsLiveView: true,
-  supportsLivePause: true,
-  supportsTakeover: true,
+  supportsLiveView: false,
+  supportsLivePause: false,
+  supportsTakeover: false,
   supportsVisionOverlay: false,
   supportsAsyncCloud: false,
   supportsRemoteCancel: false,
+  card: {
+    summary: "Runs the Playwright tests saved in this project",
+    needsModel: false,
+    watchMode: "progress",
+    goals: ["regression-suite"],
+    limits: [],
+    setupFields: [PLAYWRIGHT_MODE_FIELD],
+  },
 
   async preflight(
     setup: TesterSetup,
@@ -190,10 +218,10 @@ export const playwrightProviderAdapter: TesterProviderAdapter = {
       return {
         ready: false,
         targetLabel: setup.url || "Workspace Playwright",
-        providerLabel: "Playwright Suite",
-        executionMode: setup.playwrightMode === "watch-live" ? "Watch live" : "Workspace",
-        setupReason: "@playwright/test is not installed in this workspace.",
-        setupAction: "Install @playwright/test in this project or switch Engine to Vision AI.",
+        providerLabel: "Playwright",
+        executionMode: runsOneAtATime(setup) ? "One spec at a time" : "Your Playwright config",
+        setupReason: "Playwright isn't installed in this project.",
+        setupAction: "Install @playwright/test, then check again.",
         mediaMode: "artifacts",
         controls: [],
         evidenceKinds: ["trace", "screenshots", "logs"],
@@ -203,32 +231,20 @@ export const playwrightProviderAdapter: TesterProviderAdapter = {
       };
     }
 
-    const isWatchLive = setup.playwrightMode === "watch-live";
-    const fixtureReady = hasWatchLiveFixture(probe.cwd);
+    const isWatchLive = runsOneAtATime(setup);
     const configPath = detectWorkspacePlaywrightConfig(probe.cwd);
 
     return {
       ready: true,
       targetLabel: configPath ? relative(probe.cwd, configPath) : "Workspace Playwright",
-      providerLabel: isWatchLive ? "Playwright (Watch live)" : "Playwright (Workspace)",
-      executionMode: isWatchLive
-        ? fixtureReady
-          ? "Managed Watch live (Chromium fixture)"
-          : "Watch live (managed browser bridge)"
-        : "Workspace config & fixtures",
-      setupReason:
-        isWatchLive && !fixtureReady
-          ? "Managed Watch live runs with --workers=1 and cooperative browser control; add .omnitrix/playwright-live-fixture.ts to attach custom fixtures directly."
-          : null,
-      setupAction:
-        isWatchLive && !fixtureReady
-          ? "Workspace specs still run cleanly; Switch to Workspace mode for full parallel project configs."
-          : null,
-      mediaMode: isWatchLive ? "live" : "artifacts",
-      controls: isWatchLive ? ["pause", "takeover", "retry-attempt"] : [],
-      evidenceKinds: isWatchLive
-        ? ["live-stream", "screenshots", "trace", "logs"]
-        : ["screenshots", "trace", "logs"],
+      providerLabel: "Playwright",
+      executionMode: isWatchLive ? "One spec at a time" : "Your Playwright config",
+      setupReason: null,
+      setupAction: null,
+      // The specs run in Playwright's own browser, so there is nothing to pause or take over.
+      mediaMode: "artifacts",
+      controls: [],
+      evidenceKinds: ["screenshots", "trace", "logs"],
       exportFormats: ["playwright"],
       supportsVisionOverlay: false,
       supportsKnownStepTotal: true,
@@ -241,7 +257,7 @@ export const playwrightProviderAdapter: TesterProviderAdapter = {
       throw new Error("Install @playwright/test in this workspace before running its suite.");
     }
 
-    const isWatchLive = ctx.setup.playwrightMode === "watch-live";
+    const isWatchLive = runsOneAtATime(ctx.setup);
     const scratch = await mkdtemp(join(tmpdir(), "omnitrix-playwright-"));
 
     // In Watch Live mode, open a T3 managed surface so the stage is live and
@@ -264,7 +280,7 @@ export const playwrightProviderAdapter: TesterProviderAdapter = {
 
       const args = [cli, "test"];
       if (ctx.setup.specFilter.trim()) {
-        args.push(...ctx.setup.specFilter.trim().split(/\s+/).filter(Boolean));
+        args.push(...playwrightFilters(ctx.setup.specFilter, ctx.cwd));
       }
       if (isWatchLive) {
         args.push("--workers=1");
@@ -350,11 +366,7 @@ export const playwrightProviderAdapter: TesterProviderAdapter = {
               attemptId: ctx.attemptId,
               phase: "assert",
               status:
-                statusStr === "passed"
-                  ? "passed"
-                  : statusStr === "skipped"
-                    ? "skipped"
-                    : "failed",
+                statusStr === "passed" ? "passed" : statusStr === "skipped" ? "skipped" : "failed",
               title: event.title,
               actionSummary: `${statusStr} · ${Number(event.duration ?? 0)} ms (attempt ${Number(event.retry ?? 0) + 1})`,
               routeOrScreen: ctx.setup.url || "playwright",
@@ -371,13 +383,16 @@ export const playwrightProviderAdapter: TesterProviderAdapter = {
             const relPaths = attachments
               .map((a) => {
                 const rel = relative(ctx.cwd, a.path);
-                return rel && !rel.startsWith("..") && !isAbsolute(rel) ? `${a.name}: ${rel}` : null;
+                return rel && !rel.startsWith("..") && !isAbsolute(rel)
+                  ? `${a.name}: ${rel}`
+                  : null;
               })
               .filter((v): v is string => v !== null);
             const message = redactText(String(event.message ?? "Test failed"), { maxLength: 1200 });
             const stack = typeof event.stack === "string" ? event.stack : undefined;
             const frames = parseStackFrames(stack, ctx.cwd);
-            const stepInfo = typeof event.key === "string" ? stepByTestId.get(event.key) : undefined;
+            const stepInfo =
+              typeof event.key === "string" ? stepByTestId.get(event.key) : undefined;
             const frameBuf = readScreenshotAttachment(attachments);
             ctx.recordFinding({
               causalKey: `pw:${String(event.key ?? event.title)}`,
@@ -432,7 +447,8 @@ export const playwrightProviderAdapter: TesterProviderAdapter = {
             }
           }
         } catch (err) {
-          lastError = err instanceof Error ? err.message : "Could not parse Playwright event stream.";
+          lastError =
+            err instanceof Error ? err.message : "Could not parse Playwright event stream.";
           terminate();
         }
       });
@@ -442,7 +458,9 @@ export const playwrightProviderAdapter: TesterProviderAdapter = {
         const code = await done;
         ctx.signal.throwIfAborted();
         if (!seenEnd || (!failed && (code !== 0 || (lastError && passed === 0)))) {
-          const detail = lastError || redactText(stderrTail, { maxLength: 800 }) ||
+          const detail =
+            lastError ||
+            redactText(stderrTail, { maxLength: 800 }) ||
             "No completed Playwright checks. Verify your Playwright configuration and test match.";
           throw new Error(detail);
         }

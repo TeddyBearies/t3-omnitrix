@@ -1,14 +1,14 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { FlaskConicalIcon } from "lucide-react";
 import { Toggle } from "~/components/ui/toggle";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { cn } from "~/lib/utils";
 import { useOmnitrixConfig } from "~/omnitrixConfig";
 import { useTesterBadgeSummary } from "~/state/testerAtoms";
+import { JuryriggIcon } from "./Juryrigg";
 
 /**
- * Thread toolbar button for Omnitrix Tester.
+ * Thread toolbar button for Juryrigg, the app tester.
  * Renders nothing when `appTester` is disabled in Omnitrix settings, and shows a
  * steady semantic status dot (amber running · coral bugs/needs input · emerald clean).
  */
@@ -26,17 +26,24 @@ export function TesterHeaderButton(props: {
     return null;
   }
 
-  const dotClass = summary?.needsHumanInput || (summary?.openConfirmedCount ?? 0) > 0
-    ? "bg-rose-500"
-    : summary?.isRunning
-      ? "bg-amber-500"
-      : summary?.isClean
-        ? "bg-emerald-500"
-        : null;
+  const bugs = summary?.openConfirmedCount ?? 0;
+  // The dot's colour and its words come from one place, so the colour is never the only cue.
+  const status = summary?.needsHumanInput
+    ? { dot: "bg-destructive", text: gt("Needs you") }
+    : bugs > 0
+      ? {
+          dot: "bg-destructive",
+          text: gt("{count, plural, one {# bug} other {# bugs}} to review", { count: bugs }),
+        }
+      : summary?.isRunning
+        ? { dot: "bg-warning", text: gt("Testing your app") }
+        : summary?.isClean
+          ? { dot: "bg-success", text: gt("Last test passed") }
+          : null;
 
   const tooltip = props.shortcutLabel
-    ? gt("Toggle App Tester ({shortcut})", { shortcut: props.shortcutLabel })
-    : gt("Toggle App Tester");
+    ? gt("Toggle Juryrigg Tester ({shortcut})", { shortcut: props.shortcutLabel })
+    : gt("Toggle Juryrigg Tester");
 
   return (
     <Tooltip>
@@ -45,16 +52,20 @@ export function TesterHeaderButton(props: {
           className="relative shrink-0 [-webkit-app-region:no-drag]"
           pressed={props.open}
           onPressedChange={props.onToggle}
-          aria-label={gt("Toggle App Tester")}
+          aria-label={
+            status
+              ? gt("Toggle Juryrigg Tester. {status}", { status: status.text })
+              : gt("Toggle Juryrigg Tester")
+          }
           variant="ghost"
           size="sm"
         >
-          <FlaskConicalIcon className="size-4" />
-          {dotClass ? (
+          <JuryriggIcon className="size-4" />
+          {status ? (
             <span
               className={cn(
-                "pointer-events-none absolute right-1 top-1 size-1.5 rounded-full",
-                dotClass,
+                "pointer-events-none absolute right-0.5 top-0.5 size-1.5 rounded-full",
+                status.dot,
               )}
               aria-hidden="true"
             />
@@ -62,14 +73,8 @@ export function TesterHeaderButton(props: {
         </Toggle>
       </TooltipTrigger>
       <TooltipPopup side="bottom">
-        <div className="flex items-center gap-1.5">
-          <span>{tooltip}</span>
-          {summary && summary.openConfirmedCount > 0 ? (
-            <span className="rounded bg-rose-500/20 px-1 font-mono text-[10px] text-rose-300">
-              {summary.openConfirmedCount}
-            </span>
-          ) : null}
-        </div>
+        <p>{tooltip}</p>
+        {status ? <p className="text-muted-foreground">{status.text}</p> : null}
       </TooltipPopup>
     </Tooltip>
   );

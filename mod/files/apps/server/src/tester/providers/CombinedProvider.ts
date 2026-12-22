@@ -5,6 +5,7 @@ import type {
   TesterProviderAdapter,
   TesterRunContext,
 } from "../types.ts";
+import { PLAYWRIGHT_MODE_FIELD } from "./PlaywrightProvider.ts";
 
 /**
  * Combined Diff Sweep provider: composes Vision AI exploration/verification and
@@ -18,9 +19,8 @@ export function createCombinedProvider(
   return {
     id: "combined",
     version: "2.0.0",
-    displayName: "Combined Sweep (Vision AI + Playwright)",
-    description:
-      "Runs Vision AI diff-guided checks and workspace Playwright specs together in one unified ticket board.",
+    displayName: "AI tester and Playwright",
+    description: "Runs the AI tester on what changed, then this project's Playwright specs.",
     supportedSurfaces: ["web", "mobile-web", "electron"],
     supportsAI: true,
     supportsDeterministic: true,
@@ -30,6 +30,14 @@ export function createCombinedProvider(
     supportsVisionOverlay: true,
     supportsAsyncCloud: false,
     supportsRemoteCancel: false,
+    card: {
+      summary: "The AI explores, then your Playwright tests run. One bug list",
+      needsModel: true,
+      watchMode: "live",
+      goals: ["diff-sweep", "goal", "exploratory", "regression-suite"],
+      limits: ["steps", "cost"],
+      setupFields: [PLAYWRIGHT_MODE_FIELD],
+    },
 
     async preflight(
       setup: TesterSetup,
@@ -40,23 +48,23 @@ export function createCombinedProvider(
         playwrightProvider.preflight({ ...setup, provider: "playwright" }, probe),
       ]);
 
-      if (!visionCaps.ready && !pwCaps.ready) {
+      if (!visionCaps.ready || !pwCaps.ready) {
         return {
           ...visionCaps,
-          providerLabel: "Combined Sweep",
-          setupReason: visionCaps.setupReason || pwCaps.setupReason || "Neither Vision AI nor Playwright is ready.",
+          ready: false,
+          providerLabel: "AI tester and Playwright",
+          setupReason: visionCaps.setupReason ?? pwCaps.setupReason,
+          setupAction: visionCaps.setupAction ?? pwCaps.setupAction,
         };
       }
 
       return {
         ready: true,
         targetLabel: visionCaps.targetLabel,
-        providerLabel: pwCaps.ready ? "Vision AI + Playwright" : "Vision AI (Playwright skipped)",
-        executionMode: pwCaps.ready
-          ? "Vision AI live sweep + Playwright suite"
-          : "Vision AI live sweep (no workspace Playwright)",
-        setupReason: !pwCaps.ready ? `Playwright skipped: ${pwCaps.setupReason ?? "not installed"}` : null,
-        setupAction: !pwCaps.ready ? pwCaps.setupAction : null,
+        providerLabel: "AI tester and Playwright",
+        executionMode: "AI tester, then Playwright",
+        setupReason: null,
+        setupAction: null,
         mediaMode: "live",
         controls: ["pause", "takeover"],
         evidenceKinds: ["frames", "a11y", "console", "network", "screenshots", "trace"],
@@ -107,7 +115,7 @@ export function createCombinedProvider(
         failedChecks: visionOutcome.failedChecks + pwOutcome.failedChecks,
         blockedChecks: visionOutcome.blockedChecks + pwOutcome.blockedChecks,
         skippedChecks: visionOutcome.skippedChecks + pwOutcome.skippedChecks,
-        summary: `Vision: ${visionOutcome.summary} · Playwright: ${pwOutcome.summary}`,
+        summary: `AI tester: ${visionOutcome.summary}. Playwright: ${pwOutcome.summary}`,
         incompleteReason: visionOutcome.incompleteReason ?? pwOutcome.incompleteReason ?? null,
       };
     },

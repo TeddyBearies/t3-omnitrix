@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { LogicalPoint, TesterTargetDescriptor } from "@t3tools/contracts";
 import type {
-  AdapterProbeContext,
   AtomicObservation,
   SurfaceAvailability,
   SurfaceCapabilities,
@@ -32,43 +31,21 @@ const DESKTOP_CAPABILITIES: SurfaceCapabilities = {
 export const desktopSurfaceAdapter: TargetSurfaceAdapter = {
   id: "desktop",
   version: "1.0.0",
-  displayName: "Native Desktop (Gated / Isolated VM)",
+  displayName: "Native desktop app",
   description:
     "Test native macOS/Linux/Windows apps via isolated VM/noVNC or explicitly gated local screen control.",
   capabilities: DESKTOP_CAPABILITIES,
 
-  async checkAvailability(ctx: AdapterProbeContext): Promise<SurfaceAvailability> {
-    if (!ctx.desktopLiveAvailable) {
-      return {
-        available: false,
-        reason: "Native desktop control requires Omnitrix Desktop or an isolated VM/noVNC endpoint.",
-        setupAction: "Launch Omnitrix Desktop or configure a cua/noVNC container URL in Run settings.",
-      };
-    }
+  async checkAvailability(): Promise<SurfaceAvailability> {
     return {
-      available: true,
-      reason: null,
-      setupAction: "Local desktop control uses a single-session hands-off lock. Press Esc or Stop to abort immediately.",
+      available: false,
+      reason: "Testing native desktop apps isn't built yet.",
+      setupAction: null,
     };
   },
 
-  async discoverTargets(ctx: AdapterProbeContext): Promise<ReadonlyArray<TesterTargetDescriptor>> {
-    if (!ctx.desktopLiveAvailable) return [];
-    return [
-      {
-        id: `desktop:${ctx.platform}`,
-        kind: "desktop",
-        label: `Native Desktop (${ctx.platform === "darwin" ? "macOS" : ctx.platform === "win32" ? "Windows" : "Linux"})`,
-        urlOrRef: `desktop://${ctx.platform}`,
-        source: "desktop-host",
-        available: activeDesktopLockRunId === null,
-        detail:
-          activeDesktopLockRunId === null
-            ? "Single-session hands-off lock ready"
-            : `Locked by active desktop run ${activeDesktopLockRunId}`,
-        setupHint: "Use an isolated VM/noVNC target for background unattended desktop runs.",
-      },
-    ];
+  async discoverTargets(): Promise<ReadonlyArray<TesterTargetDescriptor>> {
+    return [];
   },
 
   async open(options: SurfaceOpenOptions): Promise<TargetSurface> {

@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { join } from "node:path";
 import type { ResolvedRunCapabilities, TesterSetup } from "@t3tools/contracts";
 import { redactText } from "../secretMask.ts";
@@ -10,31 +10,41 @@ import type {
   TesterRunContext,
 } from "../types.ts";
 
-function binaryExists(cmd: string): boolean {
-  const probe = process.platform === "win32" ? "where" : "which";
-  return spawnSync(probe, [cmd], { stdio: "ignore", windowsHide: true }).status === 0;
-}
-
 /**
- * Generic MCP Tester adapter (v3) — connects to configured MCP testing servers
- * (e.g., playwright-mcp, chrome-devtools-mcp, or third-party AI QA MCP servers)
- * through a single normalized Tester UI.
+ * Runs the user's own test command and reads its exit code. The id and option key keep their
+ * first names so saved setups still load.
  */
 export const mcpTesterProviderAdapter: TesterProviderAdapter = {
   id: "mcp-tester",
   version: "1.0.0",
-  displayName: "MCP Testing Agent",
-  description:
-    "Run an external MCP testing agent (playwright-mcp, chrome-devtools-mcp, or custom QA MCP server) inside the unified Tester UI.",
+  displayName: "Your own command",
+  description: "Runs a test command from this project. It passes when the command exits with 0.",
   supportedSurfaces: ["web", "mobile-web", "electron", "ios", "android", "desktop"],
-  supportsAI: true,
-  supportsDeterministic: false,
+  supportsAI: false,
+  supportsDeterministic: true,
   supportsLiveView: false,
   supportsLivePause: false,
   supportsTakeover: false,
   supportsVisionOverlay: false,
   supportsAsyncCloud: false,
   supportsRemoteCancel: false,
+  card: {
+    summary: "Runs a command such as npm test and tells you if it passed",
+    needsModel: false,
+    watchMode: "results",
+    goals: ["regression-suite", "goal"],
+    limits: [],
+    setupFields: [
+      {
+        key: "mcpCommand",
+        label: "Command",
+        kind: "command",
+        placeholder: "npm run test:e2e",
+        help: "Runs in this project's folder. OMNITRIX_TESTER_TARGET_URL holds the app's address.",
+        required: true,
+      },
+    ],
+  },
 
   async preflight(setup: TesterSetup): Promise<ResolvedRunCapabilities> {
     const command = setup.providerOptions.mcpCommand?.trim();
@@ -42,14 +52,14 @@ export const mcpTesterProviderAdapter: TesterProviderAdapter = {
       return {
         ready: false,
         targetLabel: setup.url || setup.surfaceKind,
-        providerLabel: "MCP Testing Agent",
-        executionMode: "MCP connector",
-        setupReason: "No MCP testing command configured in provider options (`mcpCommand`).",
-        setupAction: "Set `mcpCommand` in Run settings (e.g. `npx @playwright/mcp@latest`) or switch to Vision AI.",
+        providerLabel: "Your own command",
+        executionMode: "Command",
+        setupReason: "Enter the command to run.",
+        setupAction: null,
         mediaMode: "artifacts",
         controls: [],
-        evidenceKinds: ["logs", "mcp-events"],
-        exportFormats: ["playwright", "vision-yaml"],
+        evidenceKinds: ["logs"],
+        exportFormats: [],
         supportsVisionOverlay: false,
         supportsKnownStepTotal: false,
       };
@@ -57,14 +67,14 @@ export const mcpTesterProviderAdapter: TesterProviderAdapter = {
     return {
       ready: true,
       targetLabel: setup.url || setup.surfaceKind,
-      providerLabel: `MCP (${command.split(/\s+/)[0]})`,
-      executionMode: "MCP stdio connector",
+      providerLabel: "Your own command",
+      executionMode: command,
       setupReason: null,
       setupAction: null,
       mediaMode: "artifacts",
       controls: [],
-      evidenceKinds: ["logs", "mcp-events"],
-      exportFormats: ["playwright", "vision-yaml"],
+      evidenceKinds: ["logs"],
+      exportFormats: [],
       supportsVisionOverlay: false,
       supportsKnownStepTotal: false,
     };
@@ -73,12 +83,12 @@ export const mcpTesterProviderAdapter: TesterProviderAdapter = {
   async run(ctx: TesterRunContext): Promise<ProviderRunOutcome> {
     const cmdLine = ctx.setup.providerOptions.mcpCommand?.trim();
     if (!cmdLine) {
-      throw new Error("Configure `mcpCommand` in Run settings before launching MCP Testing Agent.");
+      throw new Error("Enter the command to run first.");
     }
     const parts = cmdLine.split(/\s+/).filter(Boolean);
     const bin = parts[0]!;
     const args = parts.slice(1);
-    ctx.setPhaseDetail(`MCP connector: ${bin}`);
+    ctx.setPhaseDetail(cmdLine);
 
     const started = Date.now();
     const result = await new Promise<{ code: number | null; output: string }>((resolve) => {
@@ -111,30 +121,35 @@ export const mcpTesterProviderAdapter: TesterProviderAdapter = {
       });
     });
 
+    if (result.code === -1) throw new Error(`Couldn't start "${bin}": ${result.output}`);
     const ok = result.code === 0;
     const step = ctx.recordStep({
       loopIndex: ctx.loopIndex,
       attemptId: ctx.attemptId,
       phase: "assert",
       status: ok ? "passed" : "failed",
-      title: `MCP runner (${bin})`,
-      actionSummary: redactText(result.output || (ok ? "Completed" : `Exited ${result.code}`), { maxLength: 600 }),
-      routeOrScreen: ctx.setup.url || "mcp",
+      title: cmdLine.slice(0, 120),
+      actionSummary: redactText(result.output || (ok ? "Completed" : `Exited ${result.code}`), {
+        maxLength: 600,
+      }),
+      routeOrScreen: ctx.setup.url || "command",
       durationMs: Date.now() - started,
     });
 
     if (!ok) {
       ctx.recordFinding({
         causalKey: `mcp:${bin}:${result.code}`,
-        title: `MCP tester reported failure (${bin})`,
-        summary: redactText(result.output || `Exited with status ${result.code}`, { maxLength: 1200 }),
+        title: `"${cmdLine.slice(0, 80)}" failed`,
+        summary: redactText(result.output || `Exited with status ${result.code}`, {
+          maxLength: 1200,
+        }),
         category: "app_defect",
         severity: "high",
         confidence: "confirmed",
-        expected: ctx.setup.successCriteria || "MCP testing run passes",
+        expected: ctx.setup.successCriteria || "The command passes",
         actual: redactText(result.output || `Exit code ${result.code}`, { maxLength: 600 }),
-        routeOrScreen: ctx.setup.url || "mcp",
-        reproSteps: [`Run MCP command: ${cmdLine}`],
+        routeOrScreen: ctx.setup.url || "command",
+        reproSteps: [`Run: ${cmdLine}`],
         stepSeq: step.seq,
         stepId: step.stepId,
       });
@@ -146,7 +161,7 @@ export const mcpTesterProviderAdapter: TesterProviderAdapter = {
       failedChecks: ok ? 0 : 1,
       blockedChecks: 0,
       skippedChecks: 0,
-      summary: ok ? "MCP run passed" : "MCP run failed",
+      summary: ok ? "The command passed" : "The command failed",
     };
   },
 };
@@ -158,7 +173,8 @@ export const stagehandProviderAdapter: TesterProviderAdapter = {
   id: "stagehand",
   version: "1.0.0",
   displayName: "Stagehand",
-  description: "Optional Browserbase Stagehand AI automation runner using your workspace Stagehand setup.",
+  description:
+    "Optional Browserbase Stagehand AI automation runner using your workspace Stagehand setup.",
   supportedSurfaces: ["web", "mobile-web"],
   supportsAI: true,
   supportsDeterministic: false,
@@ -168,8 +184,19 @@ export const stagehandProviderAdapter: TesterProviderAdapter = {
   supportsVisionOverlay: false,
   supportsAsyncCloud: false,
   supportsRemoteCancel: false,
+  card: {
+    summary: "Runs a Stagehand script from this project",
+    notFinished: "Running Stagehand scripts isn't built yet.",
+    needsModel: false,
+    watchMode: "results",
+    goals: ["regression-suite"],
+    limits: [],
+  },
 
-  async preflight(setup: TesterSetup, probe: AdapterProbeContext): Promise<ResolvedRunCapabilities> {
+  async preflight(
+    setup: TesterSetup,
+    probe: AdapterProbeContext,
+  ): Promise<ResolvedRunCapabilities> {
     const installed = existsSync(join(probe.cwd, "node_modules", "@browserbasehq", "stagehand"));
     return {
       ready: installed,
@@ -177,7 +204,7 @@ export const stagehandProviderAdapter: TesterProviderAdapter = {
       providerLabel: "Stagehand",
       executionMode: "Workspace Stagehand",
       setupReason: installed ? null : "@browserbasehq/stagehand is not installed in this project.",
-      setupAction: installed ? null : "Install @browserbasehq/stagehand or use Omnitrix Vision AI.",
+      setupAction: installed ? null : "Install @browserbasehq/stagehand or use the AI tester.",
       mediaMode: "artifacts",
       controls: [],
       evidenceKinds: ["logs", "screenshots"],
@@ -189,7 +216,7 @@ export const stagehandProviderAdapter: TesterProviderAdapter = {
 
   async run(ctx: TesterRunContext): Promise<ProviderRunOutcome> {
     if (!existsSync(join(ctx.cwd, "node_modules", "@browserbasehq", "stagehand"))) {
-      throw new Error("Install @browserbasehq/stagehand in this workspace or use Omnitrix Vision AI.");
+      throw new Error("Install @browserbasehq/stagehand in this workspace or use the AI tester.");
     }
     ctx.recordStep({
       loopIndex: ctx.loopIndex,
@@ -197,7 +224,8 @@ export const stagehandProviderAdapter: TesterProviderAdapter = {
       phase: "notice",
       status: "passed",
       title: "Stagehand adapter ready",
-      actionSummary: "Configure a Stagehand script path in `providerOptions.script` to execute workspace flows.",
+      actionSummary:
+        "Configure a Stagehand script path in `providerOptions.script` to execute workspace flows.",
       routeOrScreen: ctx.setup.url,
     });
     return {
@@ -207,7 +235,8 @@ export const stagehandProviderAdapter: TesterProviderAdapter = {
       blockedChecks: 1,
       skippedChecks: 0,
       summary: "Stagehand script path required",
-      incompleteReason: "Provide `providerOptions.script` pointing to a workspace Stagehand runner.",
+      incompleteReason:
+        "Provide `providerOptions.script` pointing to a workspace Stagehand runner.",
     };
   },
 };
@@ -218,36 +247,52 @@ export const stagehandProviderAdapter: TesterProviderAdapter = {
 export const firebaseAppTestingProviderAdapter: TesterProviderAdapter = {
   id: "cloud-firebase",
   version: "1.0.0",
-  displayName: "Firebase App Testing Agent",
-  description:
-    "Import or run Google Firebase App Distribution AI testing agent results inside Omnitrix Tester.",
+  displayName: "Firebase report",
+  description: "Reads a Firebase App Testing result file and turns failed steps into bugs.",
   supportedSurfaces: ["android", "ios"],
-  supportsAI: true,
+  supportsAI: false,
   supportsDeterministic: false,
   supportsLiveView: false,
   supportsLivePause: false,
   supportsTakeover: false,
   supportsVisionOverlay: false,
-  supportsAsyncCloud: true,
-  supportsRemoteCancel: true,
+  supportsAsyncCloud: false,
+  supportsRemoteCancel: false,
+  card: {
+    summary: "Turns a Firebase App Testing report into a bug list",
+    needsModel: false,
+    watchMode: "results",
+    goals: ["regression-suite"],
+    limits: [],
+    setupFields: [
+      {
+        key: "reportJsonPath",
+        label: "Report file",
+        kind: "file",
+        placeholder: "/path/to/result.json",
+        help: "The JSON result you downloaded from Firebase.",
+        required: true,
+      },
+      { key: "appId", label: "App ID", kind: "text", required: false },
+    ],
+  },
 
   async preflight(setup: TesterSetup): Promise<ResolvedRunCapabilities> {
-    const hasFirebaseCli = binaryExists("firebase");
     const importPath = setup.providerOptions.reportJsonPath?.trim();
-    const ready = Boolean(importPath && existsSync(importPath)) || hasFirebaseCli;
+    const ready = Boolean(importPath && existsSync(importPath));
     return {
       ready,
       targetLabel: setup.providerOptions.appId || setup.deviceId || "Firebase App Distribution",
-      providerLabel: "Firebase App Testing Agent",
-      executionMode: importPath ? "Imported App Testing report" : "Async Firebase App Distribution",
+      providerLabel: "Firebase report",
+      executionMode: "Imported report",
       setupReason: ready
         ? null
-        : "Firebase CLI not detected and no `reportJsonPath` artifact provided.",
-      setupAction: ready
-        ? null
-        : "Install `firebase-tools` (`firebase login`) or specify `reportJsonPath` to import a test result JSON.",
+        : importPath
+          ? `There is no file at ${importPath}.`
+          : "Choose a report file.",
+      setupAction: null,
       mediaMode: "artifacts",
-      controls: ["remote-cancel"],
+      controls: [],
       evidenceKinds: ["firebase-report", "step-rationale", "screenshots"],
       exportFormats: ["maestro"],
       supportsVisionOverlay: false,
@@ -258,9 +303,7 @@ export const firebaseAppTestingProviderAdapter: TesterProviderAdapter = {
   async run(ctx: TesterRunContext): Promise<ProviderRunOutcome> {
     const reportPath = ctx.setup.providerOptions.reportJsonPath?.trim();
     if (!reportPath || !existsSync(reportPath)) {
-      throw new Error(
-        "Provide a Firebase App Distribution test result JSON in `providerOptions.reportJsonPath`, or configure Firebase App ID + release artifact.",
-      );
+      throw new Error("Choose a Firebase report file first.");
     }
 
     const parsed = JSON.parse(readFileSync(reportPath, "utf8")) as {
@@ -291,7 +334,10 @@ export const firebaseAppTestingProviderAdapter: TesterProviderAdapter = {
         ctx.recordFinding({
           causalKey: `firebase:${s.action ?? recorded.seq}`,
           title: `Firebase goal step failed: ${s.action ?? "Step " + recorded.seq}`,
-          summary: redactText(s.error || s.rationale || "Step failed in Firebase App Testing Agent", { maxLength: 1000 }),
+          summary: redactText(
+            s.error || s.rationale || "Step failed in Firebase App Testing Agent",
+            { maxLength: 1000 },
+          ),
           category: "app_defect",
           severity: "high",
           confidence: "confirmed",
@@ -312,12 +358,7 @@ export const firebaseAppTestingProviderAdapter: TesterProviderAdapter = {
       blockedChecks: 0,
       skippedChecks: 0,
       summary: `Imported Firebase report: ${passed} passed · ${failed} failed`,
-      remoteCancelStatus: "Local report import (no remote job running)",
     };
-  },
-
-  async requestRemoteCancel(runId: string): Promise<string> {
-    return `Requested cancellation for Firebase test run ${runId} (remote cancellation is best-effort).`;
   },
 };
 
@@ -327,32 +368,51 @@ export const firebaseAppTestingProviderAdapter: TesterProviderAdapter = {
 export const androidJourneysProviderAdapter: TesterProviderAdapter = {
   id: "cloud-journeys",
   version: "1.0.0",
-  displayName: "Android Studio Journeys",
+  displayName: "Android Journeys",
   description:
     "Run Google Android Studio Journeys natural-language XML journeys via Gradle against an Android device or emulator.",
   supportedSurfaces: ["android"],
-  supportsAI: true,
+  supportsAI: false,
   supportsDeterministic: false,
-  supportsLiveView: true,
+  supportsLiveView: false,
   supportsLivePause: false,
   supportsTakeover: false,
   supportsVisionOverlay: false,
-  supportsAsyncCloud: true,
-  supportsRemoteCancel: true,
+  supportsAsyncCloud: false,
+  supportsRemoteCancel: false,
+  card: {
+    summary: "Runs your Android Studio Journeys through Gradle",
+    needsModel: false,
+    watchMode: "results",
+    goals: ["regression-suite"],
+    limits: [],
+    setupFields: [
+      {
+        key: "gradleTask",
+        label: "Gradle task",
+        kind: "text",
+        placeholder: "validateDebugJourneysTest",
+        defaultValue: "validateDebugJourneysTest",
+        required: false,
+      },
+    ],
+  },
 
-  async preflight(setup: TesterSetup, probe: AdapterProbeContext): Promise<ResolvedRunCapabilities> {
-    const hasGradle = existsSync(join(probe.cwd, "gradlew")) || existsSync(join(probe.cwd, "gradlew.bat"));
+  async preflight(
+    setup: TesterSetup,
+    probe: AdapterProbeContext,
+  ): Promise<ResolvedRunCapabilities> {
+    const hasGradle =
+      existsSync(join(probe.cwd, "gradlew")) || existsSync(join(probe.cwd, "gradlew.bat"));
     return {
       ready: hasGradle,
       targetLabel: setup.deviceId || "Android Gradle Runner",
-      providerLabel: "Android Studio Journeys",
+      providerLabel: "Android Journeys",
       executionMode: "Gradle Journeys task",
-      setupReason: hasGradle ? null : "No Gradle wrapper (gradlew) found in this workspace.",
-      setupAction: hasGradle
-        ? null
-        : "Open an Android Gradle project configured with the Journeys plugin, or use Vision AI / Maestro.",
+      setupReason: hasGradle ? null : "This project has no Gradle wrapper (gradlew).",
+      setupAction: hasGradle ? null : "Open an Android project that has the Journeys plugin.",
       mediaMode: "artifacts",
-      controls: ["remote-cancel"],
+      controls: [],
       evidenceKinds: ["journeys-report", "screenshots", "logs"],
       exportFormats: ["maestro"],
       supportsVisionOverlay: false,
@@ -363,7 +423,9 @@ export const androidJourneysProviderAdapter: TesterProviderAdapter = {
   async run(ctx: TesterRunContext): Promise<ProviderRunOutcome> {
     const gradlew = process.platform === "win32" ? "gradlew.bat" : "./gradlew";
     if (!existsSync(join(ctx.cwd, process.platform === "win32" ? "gradlew.bat" : "gradlew"))) {
-      throw new Error("Android Studio Journeys requires an Android project with a Gradle wrapper (gradlew).");
+      throw new Error(
+        "Android Studio Journeys requires an Android project with a Gradle wrapper (gradlew).",
+      );
     }
     const task = ctx.setup.providerOptions.gradleTask?.trim() || "validateDebugJourneysTest";
     ctx.setPhaseDetail(`Gradle: ${task}`);
@@ -394,6 +456,7 @@ export const androidJourneysProviderAdapter: TesterProviderAdapter = {
       });
     });
 
+    if (result.code === -1) throw new Error(`Couldn't start Gradle: ${result.output}`);
     const ok = result.code === 0;
     const step = ctx.recordStep({
       loopIndex: ctx.loopIndex,
@@ -401,7 +464,9 @@ export const androidJourneysProviderAdapter: TesterProviderAdapter = {
       phase: "assert",
       status: ok ? "passed" : "failed",
       title: `Journeys Gradle task (${task})`,
-      actionSummary: redactText(result.output || (ok ? "Passed" : `Failed (${result.code})`), { maxLength: 600 }),
+      actionSummary: redactText(result.output || (ok ? "Passed" : `Failed (${result.code})`), {
+        maxLength: 600,
+      }),
       routeOrScreen: ctx.setup.deviceId || "android",
       durationMs: Date.now() - started,
     });
@@ -410,7 +475,9 @@ export const androidJourneysProviderAdapter: TesterProviderAdapter = {
       ctx.recordFinding({
         causalKey: `journeys:${task}`,
         title: `Android Journeys task failed: ${task}`,
-        summary: redactText(result.output || `Gradle exited with code ${result.code}`, { maxLength: 1200 }),
+        summary: redactText(result.output || `Gradle exited with code ${result.code}`, {
+          maxLength: 1200,
+        }),
         category: "app_defect",
         severity: "high",
         confidence: "confirmed",
@@ -430,11 +497,6 @@ export const androidJourneysProviderAdapter: TesterProviderAdapter = {
       blockedChecks: 0,
       skippedChecks: 0,
       summary: ok ? `Journeys ${task} passed` : `Journeys ${task} failed`,
-      remoteCancelStatus: "Local Gradle runner stopped cleanly",
     };
-  },
-
-  async requestRemoteCancel(runId: string): Promise<string> {
-    return `Stopped local observation and terminated Gradle Journeys run ${runId}.`;
   },
 };

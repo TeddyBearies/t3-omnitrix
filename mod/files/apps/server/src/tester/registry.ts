@@ -1,11 +1,12 @@
-import type {
-  ResolvedRunCapabilities,
-  TesterAdapterDescriptor,
-  TesterExportFormat,
-  TesterProviderId,
-  TesterSetup,
-  TesterSurfaceKind,
-  TesterTargetDescriptor,
+import {
+  createDefaultTesterSetup,
+  type ResolvedRunCapabilities,
+  type TesterAdapterDescriptor,
+  type TesterExportFormat,
+  type TesterProviderId,
+  type TesterSetup,
+  type TesterSurfaceKind,
+  type TesterTargetDescriptor,
 } from "@t3tools/contracts";
 import type {
   AdapterProbeContext,
@@ -13,6 +14,27 @@ import type {
   TargetSurfaceAdapter,
   TesterProviderAdapter,
 } from "./types.ts";
+
+function unavailable(
+  targetLabel: string,
+  providerLabel: string,
+  setupReason: string,
+): ResolvedRunCapabilities {
+  return {
+    ready: false,
+    targetLabel,
+    providerLabel,
+    executionMode: "unavailable",
+    setupReason,
+    setupAction: "Choose another tester.",
+    mediaMode: "status",
+    controls: [],
+    evidenceKinds: [],
+    exportFormats: [],
+    supportsVisionOverlay: false,
+    supportsKnownStepTotal: false,
+  };
+}
 
 /**
  * Pluggable module registry for Omnitrix Tester.
@@ -66,7 +88,9 @@ export class TesterAdapterRegistry {
     return [...this.exporters.values()];
   }
 
-  async discoverTargets(probe: AdapterProbeContext): Promise<ReadonlyArray<TesterTargetDescriptor>> {
+  async discoverTargets(
+    probe: AdapterProbeContext,
+  ): Promise<ReadonlyArray<TesterTargetDescriptor>> {
     const groups = await Promise.all(
       this.listSurfaces().map((surface) =>
         surface.discoverTargets(probe).catch(() => [] as ReadonlyArray<TesterTargetDescriptor>),
@@ -75,7 +99,9 @@ export class TesterAdapterRegistry {
     return groups.flat();
   }
 
-  async describeAdapters(probe: AdapterProbeContext): Promise<ReadonlyArray<TesterAdapterDescriptor>> {
+  async describeAdapters(
+    probe: AdapterProbeContext,
+  ): Promise<ReadonlyArray<TesterAdapterDescriptor>> {
     const out: TesterAdapterDescriptor[] = [];
 
     for (const surface of this.listSurfaces()) {
@@ -100,51 +126,32 @@ export class TesterAdapterRegistry {
 
     for (const provider of this.listProviders()) {
       const defaultSetup: TesterSetup = {
+        ...createDefaultTesterSetup(probe.discoveredPorts[0]?.url),
         surfaceKind: provider.supportedSurfaces[0] ?? "web",
         provider: provider.id,
-        runMode: "diff-sweep",
-        playwrightMode: "workspace",
-        viewport: "desktop",
-        url: probe.discoveredPorts[0]?.url ?? "http://localhost:3000",
-        goal: "",
-        hint: "",
-        successCriteria: "",
-        expectedText: "",
-        authProfileId: null,
-        handoffMode: "review",
-        fixDestination: "active-thread",
-        maxLoops: 1,
-        batchCapPerLoop: 4,
-        pauseBetweenLoops: false,
-        autoPauseOnRegressions: true,
-        promoteFixedToTests: false,
-        continueOnError: true,
-        deepLocate: false,
-        saveFrames: true,
-        stepLimit: 25,
-        timeoutMs: 180_000,
-        maxCostUsd: 2.0,
-        allowedOrigins: [],
-        observationOnly: false,
-        specFilter: "",
-        providerOptions: {},
       };
       const caps = await provider.preflight(defaultSetup, probe).catch((err) => ({
         ready: false,
         setupReason: err instanceof Error ? err.message : "Provider unavailable.",
+        setupAction: null,
       }));
+      const { notFinished, ...card } = provider.card ?? {};
+      const ready = caps.ready && !notFinished;
       out.push({
         id: provider.id,
         kind: "provider",
         version: provider.version,
         displayName: provider.displayName,
         description: provider.description,
-        available: caps.ready,
-        unavailableReason: caps.setupReason,
+        available: ready,
+        unavailableReason: notFinished ?? (caps.ready ? null : caps.setupReason),
         supportedSurfaces: [...provider.supportedSurfaces],
         supportsLiveView: provider.supportsLiveView,
         supportsTakeover: provider.supportsTakeover,
         supportsAI: provider.supportsAI,
+        ...card,
+        status: notFinished ? "coming-next" : ready ? "ready" : "needs-setup",
+        setupAction: notFinished || ready ? null : caps.setupAction,
       });
     }
 
@@ -157,7 +164,10 @@ export class TesterAdapterRegistry {
         description: exporter.description,
         available: true,
         unavailableReason: null,
-        supportedSurfaces: exporter.id === "maestro" ? ["ios", "android"] : ["web", "mobile-web", "electron", "tauri"],
+        supportedSurfaces:
+          exporter.id === "maestro"
+            ? ["ios", "android"]
+            : ["web", "mobile-web", "electron", "tauri"],
         supportsLiveView: false,
         supportsTakeover: false,
         supportsAI: false,
@@ -202,7 +212,7 @@ export class TesterAdapterRegistry {
         providerLabel: setup.provider,
         executionMode: "unsupported",
         setupReason: `Testing provider "${setup.provider}" is not registered.`,
-        setupAction: "Select Vision AI, Playwright, or another available engine.",
+        setupAction: "Choose another tester.",
         mediaMode: "status",
         controls: [],
         evidenceKinds: [],
@@ -212,14 +222,18 @@ export class TesterAdapterRegistry {
       };
     }
 
+    if (provider.card?.notFinished) {
+      return unavailable(surface.displayName, provider.displayName, provider.card.notFinished);
+    }
+
     if (!provider.supportedSurfaces.includes(setup.surfaceKind)) {
       return {
         ready: false,
         targetLabel: surface.displayName,
         providerLabel: provider.displayName,
         executionMode: "incompatible",
-        setupReason: `${provider.displayName} does not support ${surface.displayName} targets.`,
-        setupAction: `Switch to a compatible target (${provider.supportedSurfaces.join(", ")}) or pick Vision AI.`,
+        setupReason: `${provider.displayName} can't test this kind of app.`,
+        setupAction: "Choose another tester or another app.",
         mediaMode: "status",
         controls: [],
         evidenceKinds: [],
@@ -236,6 +250,7 @@ export class TesterAdapterRegistry {
         targetLabel: surface.displayName,
         providerLabel: provider.displayName,
         executionMode: "surface-unavailable",
+        blockedBy: "app",
         setupReason: surfaceAvail.reason ?? `${surface.displayName} is unavailable.`,
         setupAction: surfaceAvail.setupAction ?? "Start or connect the selected target first.",
         mediaMode: "status",

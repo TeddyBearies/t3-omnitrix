@@ -57,7 +57,9 @@ export function upsertFindingIntoTickets(
     .filter((r): r is FailedRequestEvidence => r !== null)
     .slice(0, 8);
   const consoleErrors = signals
-    .filter((s) => s.kind === "console_error" || s.kind === "page_error" || s.kind === "worker_error")
+    .filter(
+      (s) => s.kind === "console_error" || s.kind === "page_error" || s.kind === "worker_error",
+    )
     .map((s) => clean(s.message, 400))
     .slice(0, 8);
   const stackTrace = formatStackFrames(stackFrames);
@@ -70,12 +72,19 @@ export function upsertFindingIntoTickets(
       failedRequests,
       (r) => `${r.method}:${r.url}:${r.status}`,
     );
-    const mergedConsole = Array.from(new Set([...prev.consoleErrors, ...consoleErrors])).slice(0, 10);
+    const mergedConsole = Array.from(new Set([...prev.consoleErrors, ...consoleErrors])).slice(
+      0,
+      10,
+    );
     const mergedFrames = prev.stackFrames.length > 0 ? prev.stackFrames : stackFrames;
     const upgradedSeverity =
-      SEVERITY_RANK[finding.severity] < SEVERITY_RANK[prev.severity] ? finding.severity : prev.severity;
+      SEVERITY_RANK[finding.severity] < SEVERITY_RANK[prev.severity]
+        ? finding.severity
+        : prev.severity;
     const upgradedConfidence =
-      prev.confidence === "confirmed" || finding.confidence === "confirmed" ? "confirmed" : "suspected";
+      prev.confidence === "confirmed" || finding.confidence === "confirmed"
+        ? "confirmed"
+        : "suspected";
 
     const updated: BugTicket = {
       ...prev,
@@ -101,7 +110,8 @@ export function upsertFindingIntoTickets(
         finding.stepSeq != null && finding.stepId
           ? { runId: context.runId, stepSeq: finding.stepSeq, stepId: finding.stepId }
           : prev.evidenceAt,
-      screenshotStepSeq: finding.frame && finding.stepSeq != null ? finding.stepSeq : prev.screenshotStepSeq,
+      screenshotStepSeq:
+        finding.frame && finding.stepSeq != null ? finding.stepSeq : prev.screenshotStepSeq,
       stackTrace: stackTrace ?? prev.stackTrace,
       stackFrames: mergedFrames,
       failedRequests: mergedRequests,
@@ -374,7 +384,7 @@ export function buildFailureDigest(input: {
 }): string {
   const clean = (s: string, max = 1400) => redactText(s, { masker: input.masker, maxLength: max });
   const lines: string[] = [
-    `## Omnitrix Tester Failure Digest (Run \`${input.runId.slice(0, 8)}\` · Loop ${input.loopIndex})`,
+    `## Juryrigg Tester Failure Digest (Run \`${input.runId.slice(0, 8)}\` · Loop ${input.loopIndex})`,
     `Target: ${input.targetUrl || "workspace"} · Engine: ${input.providerLabel}`,
     `Fix the ${input.selectedTickets.length} reviewed finding(s) below without regressing previously passing flows.`,
   ];
@@ -413,8 +423,12 @@ export function buildFailureDigest(input: {
     );
     if (ticket.locatorContext?.playwrightLocator || ticket.locatorContext?.componentHint) {
       const parts = [
-        ticket.locatorContext.playwrightLocator ? `locator=\`${ticket.locatorContext.playwrightLocator}\`` : null,
-        ticket.locatorContext.componentHint ? `component=\`${ticket.locatorContext.componentHint}\`` : null,
+        ticket.locatorContext.playwrightLocator
+          ? `locator=\`${ticket.locatorContext.playwrightLocator}\``
+          : null,
+        ticket.locatorContext.componentHint
+          ? `component=\`${ticket.locatorContext.componentHint}\``
+          : null,
       ].filter(Boolean);
       lines.push(`- **UI Target:** ${parts.join(" · ")}`);
     }
@@ -429,7 +443,12 @@ export function buildFailureDigest(input: {
       }
     }
     if (ticket.stackTrace) {
-      lines.push("- **Source-mapped Stack (app frames first):**", "```", clean(ticket.stackTrace, 900), "```");
+      lines.push(
+        "- **Source-mapped Stack (app frames first):**",
+        "```",
+        clean(ticket.stackTrace, 900),
+        "```",
+      );
     } else if (ticket.consoleErrors.length > 0) {
       lines.push(`- **Console Errors:** ${ticket.consoleErrors.slice(0, 3).join(" | ")}`);
     }

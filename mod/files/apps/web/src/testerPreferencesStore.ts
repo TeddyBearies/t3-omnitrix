@@ -1,146 +1,186 @@
-import { createDefaultTesterSetup, type TesterSetup } from "@t3tools/contracts";
+import {
+  createDefaultTesterSetup,
+  type ModelSelection,
+  type TesterSetup,
+} from "@t3tools/contracts";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
+/** The answers a person can give. One they haven't given follows what Tester finds. */
+export type TesterAnswer = "app" | "screen" | "goal" | "checks" | "tester" | "model";
+
+export type TesterSetupPatch = { [K in keyof TesterSetup]?: TesterSetup[K] | undefined };
+
 export interface TesterProjectPreferences {
   readonly setup: TesterSetup;
+  readonly chosen: ReadonlyArray<TesterAnswer>;
+  /** Whether every question was answered once, so a visit can open on the summary. */
+  readonly setupDone: boolean;
   readonly showOverlays: boolean;
   readonly diagnosticsOpen: boolean;
   readonly stageRatio: number;
-  readonly activeRailTab: "steps" | "tickets";
 }
 
 interface TesterPreferencesState {
   readonly byProject: Readonly<Record<string, TesterProjectPreferences>>;
-  readonly getForProject: (projectKey: string, defaultUrl?: string) => TesterProjectPreferences;
-  readonly patchSetup: (projectKey: string, patch: Partial<TesterSetup>, defaultUrl?: string) => void;
-  readonly replaceSetup: (projectKey: string, setup: TesterSetup) => void;
-  readonly setShowOverlays: (projectKey: string, value: boolean) => void;
-  readonly setDiagnosticsOpen: (projectKey: string, value: boolean) => void;
-  readonly setStageRatio: (projectKey: string, ratio: number) => void;
-  readonly setActiveRailTab: (projectKey: string, tab: "steps" | "tickets") => void;
+  /** The model to start with in a project that has none yet, by environment. */
+  readonly defaultModels: Readonly<Record<string, ModelSelection>>;
+  /** Saves answers. `chosen` names the ones the person gave, as opposed to ones filled in. */
+  readonly answer: (
+    projectKey: string,
+    patch: TesterSetupPatch,
+    chosen?: ReadonlyArray<TesterAnswer>,
+  ) => void;
+  readonly replaceSetup: (
+    projectKey: string,
+    setup: TesterSetup,
+    options: { readonly chosen?: ReadonlyArray<TesterAnswer>; readonly setupDone: boolean },
+  ) => void;
+  readonly update: (
+    projectKey: string,
+    patch: Partial<Omit<TesterProjectPreferences, "setup" | "chosen">>,
+  ) => void;
+  readonly reset: (projectKey: string) => void;
+  readonly setDefaultModel: (environmentId: string, selection: ModelSelection | null) => void;
 }
 
-function defaultPrefs(defaultUrl?: string): TesterProjectPreferences {
+export const ALL_TESTER_ANSWERS: ReadonlyArray<TesterAnswer> = [
+  "app",
+  "screen",
+  "goal",
+  "checks",
+  "tester",
+  "model",
+];
+
+const DEFAULT_PREFERENCES: TesterProjectPreferences = {
+  setup: createDefaultTesterSetup(""),
+  chosen: [],
+  setupDone: false,
+  showOverlays: true,
+  diagnosticsOpen: false,
+  stageRatio: 0.62,
+};
+
+export function testerProjectKey(environmentId: string, projectId: string): string {
+  return `${environmentId}:${projectId}`;
+}
+
+/** Applies a patch; an `undefined` value removes that answer. */
+export function patchTesterSetup(setup: TesterSetup, patch: TesterSetupPatch): TesterSetup {
+  const next: Record<string, unknown> = { ...setup, ...patch };
+  for (const [key, value] of Object.entries(patch)) if (value === undefined) delete next[key];
+  return next as unknown as TesterSetup;
+}
+
+/**
+ * A project's answers. Older versions kept one set per environment, so a project without its own
+ * starts from that one.
+ */
+export function resolveTesterPreferences(
+  byProject: Readonly<Record<string, TesterProjectPreferences>>,
+  projectKey: string,
+): TesterProjectPreferences {
+  const stored = byProject[projectKey] ?? byProject[projectKey.split(":")[0] ?? ""];
+  if (!stored) return DEFAULT_PREFERENCES;
   return {
-    setup: createDefaultTesterSetup(defaultUrl ?? "http://localhost:3000"),
-    showOverlays: true,
-    diagnosticsOpen: false,
-    stageRatio: 0.6,
-    activeRailTab: "steps",
+    ...DEFAULT_PREFERENCES,
+    ...stored,
+    setup: { ...DEFAULT_PREFERENCES.setup, ...stored.setup },
   };
 }
 
-export function resolveTesterPreferences(
-  stored: TesterProjectPreferences | undefined,
-  defaultUrl?: string,
-): TesterProjectPreferences {
-  if (!stored) return defaultPrefs(defaultUrl);
+/** Version 2 counted fixing toward a fixed three-minute limit nobody could change. */
+export function migrateTesterPreferences(persisted: unknown): Partial<TesterPreferencesState> {
+  const old = (persisted as { byProject?: Record<string, { setup?: TesterSetup }> } | null)
+    ?.byProject;
+  if (!old) return { byProject: {}, defaultModels: {} };
   return {
-    ...defaultPrefs(defaultUrl),
-    ...stored,
-    setup: {
-      ...createDefaultTesterSetup(defaultUrl),
-      ...stored.setup,
-    },
+    defaultModels: {},
+    byProject: Object.fromEntries(
+      Object.entries(old).map(([key, value]) => {
+        const {
+          promoteFixedToTests: _,
+          timeoutMs,
+          ...setup
+        } = {
+          ...DEFAULT_PREFERENCES.setup,
+          ...value.setup,
+        };
+        return [
+          key,
+          {
+            ...DEFAULT_PREFERENCES,
+            setup: {
+              ...setup,
+              promoteFixedToTests: DEFAULT_PREFERENCES.setup.promoteFixedToTests,
+              timeoutMs: timeoutMs === 180_000 ? DEFAULT_PREFERENCES.setup.timeoutMs : timeoutMs,
+            },
+          },
+        ];
+      }),
+    ),
   };
 }
 
 export const useTesterPreferencesStore = create<TesterPreferencesState>()(
   persist(
-    (set, get) => ({
-      byProject: {},
-
-      getForProject(projectKey, defaultUrl) {
-        return resolveTesterPreferences(get().byProject[projectKey], defaultUrl);
-      },
-
-      patchSetup(projectKey, patch, defaultUrl) {
-        set((state) => {
-          const current = state.byProject[projectKey] ?? defaultPrefs(defaultUrl);
-          return {
-            byProject: {
-              ...state.byProject,
-              [projectKey]: {
-                ...current,
-                setup: {
-                  ...createDefaultTesterSetup(defaultUrl),
-                  ...current.setup,
-                  ...patch,
-                },
-              },
-            },
-          };
-        });
-      },
-
-      replaceSetup(projectKey, setup) {
-        set((state) => {
-          const current = state.byProject[projectKey] ?? defaultPrefs(setup.url);
-          return {
-            byProject: {
-              ...state.byProject,
-              [projectKey]: {
-                ...current,
-                setup,
-              },
-            },
-          };
-        });
-      },
-
-      setShowOverlays(projectKey, value) {
-        set((state) => {
-          const current = state.byProject[projectKey] ?? defaultPrefs();
-          return {
-            byProject: {
-              ...state.byProject,
-              [projectKey]: { ...current, showOverlays: value },
-            },
-          };
-        });
-      },
-
-      setDiagnosticsOpen(projectKey, value) {
-        set((state) => {
-          const current = state.byProject[projectKey] ?? defaultPrefs();
-          return {
-            byProject: {
-              ...state.byProject,
-              [projectKey]: { ...current, diagnosticsOpen: value },
-            },
-          };
-        });
-      },
-
-      setStageRatio(projectKey, ratio) {
-        const clamped = Math.min(0.76, Math.max(0.38, ratio));
-        set((state) => {
-          const current = state.byProject[projectKey] ?? defaultPrefs();
-          return {
-            byProject: {
-              ...state.byProject,
-              [projectKey]: { ...current, stageRatio: clamped },
-            },
-          };
-        });
-      },
-
-      setActiveRailTab(projectKey, tab) {
-        set((state) => {
-          const current = state.byProject[projectKey] ?? defaultPrefs();
-          return {
-            byProject: {
-              ...state.byProject,
-              [projectKey]: { ...current, activeRailTab: tab },
-            },
-          };
-        });
-      },
-    }),
+    (set) => {
+      const change = (
+        projectKey: string,
+        update: (current: TesterProjectPreferences) => TesterProjectPreferences,
+      ) =>
+        set((state) => ({
+          byProject: {
+            ...state.byProject,
+            [projectKey]: update(resolveTesterPreferences(state.byProject, projectKey)),
+          },
+        }));
+      return {
+        byProject: {},
+        defaultModels: {},
+        answer(projectKey, patch, chosen = []) {
+          change(projectKey, (current) => ({
+            ...current,
+            setup: patchTesterSetup(current.setup, patch),
+            chosen: [...new Set([...current.chosen, ...chosen])],
+          }));
+        },
+        replaceSetup(projectKey, setup, options) {
+          change(projectKey, (current) => ({
+            ...current,
+            setup,
+            chosen: options.chosen ?? current.chosen,
+            setupDone: options.setupDone,
+          }));
+        },
+        update(projectKey, patch) {
+          change(projectKey, (current) => ({
+            ...current,
+            ...patch,
+            stageRatio: Math.min(0.76, Math.max(0.38, patch.stageRatio ?? current.stageRatio)),
+          }));
+        },
+        reset(projectKey) {
+          change(projectKey, (current) => ({
+            ...current,
+            setup: DEFAULT_PREFERENCES.setup,
+            chosen: [],
+            setupDone: false,
+          }));
+        },
+        setDefaultModel(environmentId, selection) {
+          set((state) => {
+            const { [environmentId]: _, ...rest } = state.defaultModels;
+            return { defaultModels: selection ? { ...rest, [environmentId]: selection } : rest };
+          });
+        },
+      };
+    },
     {
       name: "t3.omnitrix.testerPreferences.v2",
-      version: 2,
+      version: 3,
+      migrate: (persisted) => migrateTesterPreferences(persisted) as TesterPreferencesState,
     },
   ),
 );

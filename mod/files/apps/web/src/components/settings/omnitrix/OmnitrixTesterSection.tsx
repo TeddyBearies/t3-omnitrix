@@ -1,31 +1,33 @@
 import { useGT } from "gt-react";
-import { FlaskConicalIcon, ShieldCheckIcon } from "lucide-react";
+import { ShieldCheckIcon } from "lucide-react";
+
+import { JuryriggIcon } from "~/components/tester/Juryrigg";
 
 /**
- * Settings → Omnitrix → Features → App Tester configuration & privacy summary card.
+ * Settings → Omnitrix → Features → Juryrigg Tester configuration & privacy summary card.
  */
 export function OmnitrixTesterSection() {
   const gt = useGT();
   return (
-    <div className="mt-2 space-y-2 rounded-lg border border-border/70 bg-background/70 p-2.5 text-[11px] text-muted-foreground">
+    <div className="mt-2 space-y-2 rounded-lg border border-border/70 bg-background/70 p-2.5 text-xs text-muted-foreground">
       <div className="flex items-start gap-2">
-        <FlaskConicalIcon className="mt-0.5 size-3.5 shrink-0 text-emerald-500" />
+        <JuryriggIcon className="mt-0.5 size-3.5 shrink-0 text-success" />
         <div className="space-y-1">
           <div className="font-medium text-foreground">
-            {gt("Built-in Engines, Targets & Guardrails")}
+            {gt("Set up tests in the Juryrigg panel")}
           </div>
           <p className="leading-relaxed">
             {gt(
-              "Uses your thread's configured T3 model for Vision AI (no separate API key required), T3's isolated ServerBrowser for live Web/Mobile-Web/Electron/Tauri sessions, and workspace Playwright suites. Configure loop counts, auto-handoff batch caps, named run profiles, and saved auth sessions directly inside the Tester panel (⌘⌥Y / Ctrl+Alt+Y).",
+              "Open Juryrigg beside a chat (⌘⌥Y or Ctrl+Alt+Y) and it asks what to test, who should test it, and which AI to use. It works with the AI accounts and API services you've already added to T3.",
             )}
           </p>
         </div>
       </div>
       <div className="flex items-start gap-2 border-t border-border/50 pt-2">
-        <ShieldCheckIcon className="mt-0.5 size-3.5 shrink-0 text-sky-400" />
+        <ShieldCheckIcon className="mt-0.5 size-3.5 shrink-0 text-info" />
         <p className="leading-relaxed">
           {gt(
-            "Privacy & safety: Sensitive password/OTP fields pause frame capture and model observation automatically. Diagnostics and Failure Digests strip known secrets, tokens, and query strings before storage or agent handoff. Turning App Tester off immediately stops active runs and releases live input.",
+            "Pictures stop while a password or one-time code is on screen. Known passwords, keys and tokens are removed from reports before they're saved or sent to your coding agent. Turning this off stops a running test.",
           )}
         </p>
       </div>

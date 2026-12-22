@@ -39,9 +39,11 @@ import {
   clampWatchAnchor,
   dockWatchAnchor,
   dragWatchAnchor,
+  liftWatchAnchor,
   resolveWatchAlertState,
   yieldedWatchChip,
 } from "./omnitrixWatchGeometry";
+import { useWatchKeepClear } from "./omnitrixKeepClear";
 import { OmnitrixWatchSurface } from "./OmnitrixWatchSurface";
 import { useOmnitrixWheelLoadout } from "./omnitrixWheelLoadout";
 import { useOmnitrixActions } from "./useOmnitrixActions";
@@ -179,6 +181,7 @@ export function OmnitrixFlyingWatch() {
   }));
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const keepClear = useWatchKeepClear();
 
   useEffect(() => subscribeOpenOmnitrixArtifacts(() => setArtifactsOpen(true)), []);
 
@@ -365,7 +368,8 @@ export function OmnitrixFlyingWatch() {
   }
 
   const alertState = resolveWatchAlertState(actions);
-  const effective = clampWatchAnchor(anchor, viewport, dial.open);
+  const placed = clampWatchAnchor(anchor, viewport, dial.open);
+  const effective = dial.open || dragging ? placed : liftWatchAnchor(placed, viewport, keepClear);
   const showClosedHintOnRight = viewport.w - effective.right < 220;
 
   const moveTransition =
@@ -428,7 +432,11 @@ export function OmnitrixFlyingWatch() {
             const result = await bridge.captureClips(items);
             if (result.ids.length > 0 && resolved?.kind === "clips") {
               dial.flashCoreToast("ok", "Saved to Clips");
-            } else if (result.ids.length > 0 && resolved?.kind === "new-thread" && bridge.attachClips) {
+            } else if (
+              result.ids.length > 0 &&
+              resolved?.kind === "new-thread" &&
+              bridge.attachClips
+            ) {
               const attached = await bridge.attachClips({
                 type: "attach-clips",
                 ids: result.ids,
@@ -486,7 +494,9 @@ export function OmnitrixFlyingWatch() {
         if (resolved?.kind === "new-thread") {
           if (resolved.environmentId && resolved.projectId) {
             const created = await handleNewThread({
-              environmentId: resolved.environmentId as Parameters<typeof handleNewThread>[0]["environmentId"],
+              environmentId: resolved.environmentId as Parameters<
+                typeof handleNewThread
+              >[0]["environmentId"],
               projectId: resolved.projectId as Parameters<typeof handleNewThread>[0]["projectId"],
             });
             if (created) {
@@ -515,10 +525,11 @@ export function OmnitrixFlyingWatch() {
           dial.flashCoreToast("warn", "No chat");
           return [];
         }
-        useSidebarPendingFileDropStore
-          .getState()
-          .queuePendingFileDrop({ threadRef, files });
-        void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(threadRef) });
+        useSidebarPendingFileDropStore.getState().queuePendingFileDrop({ threadRef, files });
+        void navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(threadRef),
+        });
         return [];
       }}
       onUndoCapture={async (ids) => {

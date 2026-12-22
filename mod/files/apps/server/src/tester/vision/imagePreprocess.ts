@@ -44,26 +44,24 @@ export function projectBboxToLogical(
 ): LogicalRect {
   const [rawX1, rawY1, rawX2, rawY2] = bbox;
   const x1Prep =
-    coordSpace === "normalized-1000"
-      ? (rawX1 / 1000) * geometry.preparedSize.width
-      : rawX1;
+    coordSpace === "normalized-1000" ? (rawX1 / 1000) * geometry.preparedSize.width : rawX1;
   const y1Prep =
-    coordSpace === "normalized-1000"
-      ? (rawY1 / 1000) * geometry.preparedSize.height
-      : rawY1;
+    coordSpace === "normalized-1000" ? (rawY1 / 1000) * geometry.preparedSize.height : rawY1;
   const x2Prep =
-    coordSpace === "normalized-1000"
-      ? (rawX2 / 1000) * geometry.preparedSize.width
-      : rawX2;
+    coordSpace === "normalized-1000" ? (rawX2 / 1000) * geometry.preparedSize.width : rawX2;
   const y2Prep =
-    coordSpace === "normalized-1000"
-      ? (rawY2 / 1000) * geometry.preparedSize.height
-      : rawY2;
+    coordSpace === "normalized-1000" ? (rawY2 / 1000) * geometry.preparedSize.height : rawY2;
 
   const clampedX1 = Math.max(0, Math.min(geometry.contentSize.width, Math.min(x1Prep, x2Prep)));
   const clampedY1 = Math.max(0, Math.min(geometry.contentSize.height, Math.min(y1Prep, y2Prep)));
-  const clampedX2 = Math.max(clampedX1 + 1, Math.min(geometry.contentSize.width, Math.max(x1Prep, x2Prep)));
-  const clampedY2 = Math.max(clampedY1 + 1, Math.min(geometry.contentSize.height, Math.max(y1Prep, y2Prep)));
+  const clampedX2 = Math.max(
+    clampedX1 + 1,
+    Math.min(geometry.contentSize.width, Math.max(x1Prep, x2Prep)),
+  );
+  const clampedY2 = Math.max(
+    clampedY1 + 1,
+    Math.min(geometry.contentSize.height, Math.max(y1Prep, y2Prep)),
+  );
 
   return {
     left: Math.round(clampedX1 * geometry.scaleX),

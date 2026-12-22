@@ -61,8 +61,9 @@ async function extractSemanticLocatorAt(
         const el = doc.elementFromPoint(x, y);
         if (!el) return null;
         const target =
-          el.closest('button,a[href],input,textarea,select,[role="button"],[role="tab"],[role="link"],[role="menuitem"],[data-testid]') ??
-          el;
+          el.closest(
+            'button,a[href],input,textarea,select,[role="button"],[role="tab"],[role="link"],[role="menuitem"],[data-testid]',
+          ) ?? el;
         const tag = String(target.tagName || "").toLowerCase();
         const testId =
           target.getAttribute("data-testid") ||
@@ -77,26 +78,27 @@ async function extractSemanticLocatorAt(
             : tag === "a"
               ? "link"
               : tag === "input"
-                ? (target.getAttribute("type") === "checkbox"
-                    ? "checkbox"
-                    : target.getAttribute("type") === "radio"
-                      ? "radio"
-                      : "textbox")
+                ? target.getAttribute("type") === "checkbox"
+                  ? "checkbox"
+                  : target.getAttribute("type") === "radio"
+                    ? "radio"
+                    : "textbox"
                 : tag === "textarea"
                   ? "textbox"
                   : tag === "select"
                     ? "combobox"
                     : undefined);
-        const accessibleName = String(
-          target.getAttribute("aria-label") ||
-          target.getAttribute("placeholder") ||
-          target.getAttribute("title") ||
-          target.innerText ||
-          "",
-        )
-          .trim()
-          .replace(/\s+/g, " ")
-          .slice(0, 120) || undefined;
+        const accessibleName =
+          String(
+            target.getAttribute("aria-label") ||
+              target.getAttribute("placeholder") ||
+              target.getAttribute("title") ||
+              target.innerText ||
+              "",
+          )
+            .trim()
+            .replace(/\s+/g, " ")
+            .slice(0, 120) || undefined;
 
         const escapeSingle = (value: string) => value.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
         let playwrightLocator: string | undefined;
@@ -164,10 +166,16 @@ async function extractSemanticLocatorAt(
   return {
     ...(raw.testId ? { testId: raw.testId } : {}),
     ...(raw.role ? { role: raw.role } : {}),
-    ...(raw.accessibleName ? { accessibleName: redactText(raw.accessibleName, { masker, maxLength: 140 }) } : {}),
-    ...(raw.playwrightLocator ? { playwrightLocator: redactText(raw.playwrightLocator, { masker, maxLength: 240 }) } : {}),
+    ...(raw.accessibleName
+      ? { accessibleName: redactText(raw.accessibleName, { masker, maxLength: 140 }) }
+      : {}),
+    ...(raw.playwrightLocator
+      ? { playwrightLocator: redactText(raw.playwrightLocator, { masker, maxLength: 240 }) }
+      : {}),
     ...(raw.xpaths ? { xpaths: raw.xpaths } : {}),
-    ...(raw.domSnippet ? { domSnippet: redactText(raw.domSnippet, { masker, maxLength: 600 }) } : {}),
+    ...(raw.domSnippet
+      ? { domSnippet: redactText(raw.domSnippet, { masker, maxLength: 600 }) }
+      : {}),
     ...(raw.componentHint ? { componentHint: raw.componentHint } : {}),
   };
 }
@@ -274,7 +282,9 @@ class ManagedWebSurface implements TargetSurface {
 
   private assertGeneration(expectedGeneration?: number): void {
     if (expectedGeneration !== undefined && expectedGeneration !== this.generation) {
-      throw new Error("Page state changed before the action could execute. Re-observing fresh screen.");
+      throw new Error(
+        "Page state changed before the action could execute. Re-observing fresh screen.",
+      );
     }
   }
 
@@ -296,7 +306,9 @@ class ManagedWebSurface implements TargetSurface {
             const rects = el.getClientRects();
             if (!rects || rects.length === 0) return false;
             const style = g.getComputedStyle(el);
-            return style.visibility !== "hidden" && style.display !== "none" && style.opacity !== "0";
+            return (
+              style.visibility !== "hidden" && style.display !== "none" && style.opacity !== "0"
+            );
           };
           const detectSensitive = (root: any): { sensitive: boolean; reason: string | null } => {
             for (const el of root.querySelectorAll(selector)) {
@@ -399,7 +411,11 @@ class ManagedWebSurface implements TargetSurface {
 
   async click(
     point: LogicalPoint,
-    opts?: { readonly button?: "left" | "right"; readonly count?: number; readonly expectedGeneration?: number },
+    opts?: {
+      readonly button?: "left" | "right";
+      readonly count?: number;
+      readonly expectedGeneration?: number;
+    },
   ): Promise<void> {
     await this.handle.act(async (page) => {
       this.assertGeneration(opts?.expectedGeneration);
@@ -417,9 +433,12 @@ class ManagedWebSurface implements TargetSurface {
   ): Promise<LogicalPoint | null> {
     return this.handle.act(async (page) => {
       this.assertGeneration(opts?.expectedGeneration);
-      const unescape = (s: string) => s.replace(/\\'/g, "'").replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+      const unescape = (s: string) =>
+        s.replace(/\\'/g, "'").replace(/\\"/g, '"').replace(/\\\\/g, "\\");
       const testIdMatch = locatorExpr.match(/^getByTestId\(['"](.+)['"]\)$/);
-      const roleMatch = locatorExpr.match(/^getByRole\(['"]([^'"]+)['"],\s*\{\s*name:\s*['"](.+)['"]\s*\}\)$/);
+      const roleMatch = locatorExpr.match(
+        /^getByRole\(['"]([^'"]+)['"],\s*\{\s*name:\s*['"](.+)['"]\s*\}\)$/,
+      );
       const textMatch = locatorExpr.match(/^getByText\(['"](.+)['"]/);
       const cssMatch = locatorExpr.match(/^locator\(['"](.+)['"]\)$/);
 
@@ -448,7 +467,10 @@ class ManagedWebSurface implements TargetSurface {
     });
   }
 
-  async type(text: string, opts?: { readonly clear?: boolean; readonly sensitive?: boolean }): Promise<void> {
+  async type(
+    text: string,
+    opts?: { readonly clear?: boolean; readonly sensitive?: boolean },
+  ): Promise<void> {
     await this.handle.act(async (page) => {
       if (opts?.clear) {
         const mod = process.platform === "darwin" ? "Meta" : "Control";
@@ -465,7 +487,10 @@ class ManagedWebSurface implements TargetSurface {
     });
   }
 
-  async scroll(point: LogicalPoint, delta: { readonly dx: number; readonly dy: number }): Promise<void> {
+  async scroll(
+    point: LogicalPoint,
+    delta: { readonly dx: number; readonly dy: number },
+  ): Promise<void> {
     await this.handle.act(async (page) => {
       await page.mouse.move(point.x, point.y);
       await page.mouse.wheel(delta.dx, delta.dy);
@@ -514,11 +539,18 @@ class ManagedWebSurface implements TargetSurface {
   }
 }
 
+const PORT_ORIGIN = {
+  "thread-port": "started in this thread",
+  "project-port": "running from this project",
+  configured: "running on this computer",
+} as const;
+
 export const webSurfaceAdapter: TargetSurfaceAdapter = {
   id: "web",
   version: "2.0.0",
   displayName: "Desktop Web",
-  description: "T3 native Chromium browser stream with live takeover, popups, and semantic locators.",
+  description:
+    "T3 native Chromium browser stream with live takeover, popups, and semantic locators.",
   capabilities: WEB_CAPABILITIES,
 
   async checkAvailability(): Promise<SurfaceAvailability> {
@@ -529,11 +561,11 @@ export const webSurfaceAdapter: TargetSurfaceAdapter = {
     return ctx.discoveredPorts.map((port) => ({
       id: `web:${port.url}`,
       kind: "web" as const,
-      label: `${port.label} (${port.url})`,
+      label: port.url.replace(/^https?:\/\//, "").replace(/\/$/, ""),
       urlOrRef: port.url,
       source: port.source,
       available: true,
-      detail: `Desktop 1280×800 · ${port.source === "thread-port" ? "Running in this thread" : "Configured preview"}`,
+      detail: `${port.label.replace(/ :\d+$/, "")}, ${PORT_ORIGIN[port.source]}`,
     }));
   },
 
@@ -564,16 +596,9 @@ export const mobileWebSurfaceAdapter: TargetSurfaceAdapter = {
   displayName: "Mobile Web (390×844)",
   description: "Responsive mobile web viewport streamed inside T3 with overflow & touch checks.",
 
-  async discoverTargets(ctx: AdapterProbeContext): Promise<ReadonlyArray<TesterTargetDescriptor>> {
-    return ctx.discoveredPorts.map((port) => ({
-      id: `mobile-web:${port.url}`,
-      kind: "mobile-web" as const,
-      label: `${port.label} · Mobile (${port.url})`,
-      urlOrRef: port.url,
-      source: port.source,
-      available: true,
-      detail: "Mobile Web 390×844 · Responsive overflow & clipped-control checks",
-    }));
+  // The same apps as the web surface; the setup's screen size decides how they open.
+  async discoverTargets(): Promise<ReadonlyArray<TesterTargetDescriptor>> {
+    return [];
   },
 
   async open(options: SurfaceOpenOptions, host: TesterHostBridge): Promise<TargetSurface> {
@@ -599,7 +624,8 @@ export const electronSurfaceAdapter: TargetSurfaceAdapter = {
   id: "electron",
   version: "2.0.0",
   displayName: "Electron App (CDP)",
-  description: "Attach to a local Electron app via --remote-debugging-port with serialized capture.",
+  description:
+    "Attach to a local Electron app via --remote-debugging-port with serialized capture.",
   capabilities: {
     ...WEB_CAPABILITIES,
     supportsAuthProfiles: false,
@@ -610,7 +636,8 @@ export const electronSurfaceAdapter: TargetSurfaceAdapter = {
       return {
         available: true,
         reason: null,
-        setupAction: "Start your Electron app with --remote-debugging-port=9222 and enter http://127.0.0.1:9222.",
+        setupAction:
+          "Start your Electron app with --remote-debugging-port=9222 and enter http://127.0.0.1:9222.",
       };
     }
     return { available: true, reason: null };
@@ -630,15 +657,18 @@ export const electronSurfaceAdapter: TargetSurfaceAdapter = {
       {
         id: "electron:9222",
         kind: "electron",
-        label: reachable ? "Electron App (CDP :9222)" : "Electron App (Start with --remote-debugging-port=9222)",
+        label: "This project's Electron app",
         urlOrRef: cdpUrl,
         source: "electron-cdp",
         available: reachable,
         detail: reachable
-          ? "Connected Electron debug endpoint"
-          : "Launch Electron with --remote-debugging-port=9222 to attach Tester.",
+          ? "Running with debugging on"
+          : "Start it with --remote-debugging-port=9222",
         ...(!reachable
-          ? { setupHint: "Launch Electron with ELECTRON_EXTRA_LAUNCH_ARGS=--remote-debugging-port=9222" }
+          ? {
+              setupHint:
+                "Launch Electron with ELECTRON_EXTRA_LAUNCH_ARGS=--remote-debugging-port=9222",
+            }
           : {}),
       },
     ];

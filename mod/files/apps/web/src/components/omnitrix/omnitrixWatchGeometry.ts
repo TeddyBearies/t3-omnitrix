@@ -49,6 +49,38 @@ export function clampWatchAnchor(
   };
 }
 
+/** A bar of buttons, in client pixels. */
+export interface WatchKeepClear {
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+}
+
+/** Lifts the closed core above any bar it would cover. Its saved place doesn't change. */
+export function liftWatchAnchor(
+  anchor: WatchAnchorCenter,
+  viewport: WatchViewport,
+  bars: ReadonlyArray<WatchKeepClear>,
+): WatchAnchorCenter {
+  const x = viewport.w - anchor.right;
+  const y = viewport.h - anchor.bottom;
+  const covered = bars.filter(
+    (bar) =>
+      x + WATCH_CLOSED_MARGIN > bar.left &&
+      x - WATCH_CLOSED_MARGIN < bar.right &&
+      y + WATCH_CLOSED_MARGIN > bar.top &&
+      y - WATCH_CLOSED_MARGIN < bar.bottom,
+  );
+  if (covered.length === 0) return anchor;
+  const top = Math.min(...covered.map((bar) => bar.top));
+  return clampWatchAnchor(
+    { right: anchor.right, bottom: viewport.h - top + WATCH_CLOSED_MARGIN },
+    viewport,
+    false,
+  );
+}
+
 /** Anchor after dragging by (dx, dy) client pixels from where the press started. */
 export function dragWatchAnchor(
   start: WatchAnchorCenter,

@@ -22,7 +22,10 @@ const MOBILE_CAPABILITIES: SurfaceCapabilities = {
   supportsA11yTree: true,
 };
 
-function runAgentDevice(args: ReadonlyArray<string>, cwd: string): { ok: boolean; stdout: string; stderr: string } {
+function runAgentDevice(
+  args: ReadonlyArray<string>,
+  cwd: string,
+): { ok: boolean; stdout: string; stderr: string } {
   const res = spawnSync("npx", ["--no-install", "agent-device", ...args], {
     cwd,
     encoding: "utf8",
@@ -57,7 +60,9 @@ function createMobileSurfaceAdapter(platform: "ios" | "android"): TargetSurfaceA
       return { available: true, reason: null };
     },
 
-    async discoverTargets(ctx: AdapterProbeContext): Promise<ReadonlyArray<TesterTargetDescriptor>> {
+    async discoverTargets(
+      ctx: AdapterProbeContext,
+    ): Promise<ReadonlyArray<TesterTargetDescriptor>> {
       return ctx.bootedDevices
         .filter((d) => d.platform === platform)
         .map((device) => ({
@@ -66,7 +71,8 @@ function createMobileSurfaceAdapter(platform: "ios" | "android"): TargetSurfaceA
           label: `${device.name} (${label})`,
           urlOrRef: device.deviceId,
           source: "device-service" as const,
-          available: device.state.toLowerCase() === "booted" || device.state.toLowerCase() === "online",
+          available:
+            device.state.toLowerCase() === "booted" || device.state.toLowerCase() === "online",
           detail: `${device.hostId} · ${device.state}`,
           deviceHostId: device.hostId,
           deviceId: device.deviceId,
@@ -93,7 +99,8 @@ function createMobileSurfaceAdapter(platform: "ios" | "android"): TargetSurfaceA
 
         async observe(): Promise<AtomicObservation> {
           const snap = runAgentDevice(["snapshot", "--json", ...scopeFlags], host.cwd);
-          const logicalSize = platform === "ios" ? { width: 393, height: 852 } : { width: 412, height: 915 };
+          const logicalSize =
+            platform === "ios" ? { width: 393, height: 852 } : { width: 412, height: 915 };
           return {
             observationId: `mob_${randomUUID().slice(0, 12)}`,
             targetId: `${platform}:${deviceId}`,
@@ -105,7 +112,9 @@ function createMobileSurfaceAdapter(platform: "ios" | "android"): TargetSurfaceA
             devicePixelRatio: 3,
             zoom: 1,
             orientation: "portrait",
-            urlOrScreen: snap.ok ? `${platform}://${deviceId}` : `${platform}://${deviceId} (unattached)`,
+            urlOrScreen: snap.ok
+              ? `${platform}://${deviceId}`
+              : `${platform}://${deviceId} (unattached)`,
             title: `${label} · ${deviceId}`,
             sensitiveVisible: false,
             capturePausedReason: null,
@@ -119,7 +128,10 @@ function createMobileSurfaceAdapter(platform: "ios" | "android"): TargetSurfaceA
         },
 
         async click(point: LogicalPoint): Promise<void> {
-          const res = runAgentDevice(["tap", String(Math.round(point.x)), String(Math.round(point.y)), ...scopeFlags], host.cwd);
+          const res = runAgentDevice(
+            ["tap", String(Math.round(point.x)), String(Math.round(point.y)), ...scopeFlags],
+            host.cwd,
+          );
           if (!res.ok) throw new Error(res.stderr.trim() || `Tap failed on ${label}.`);
           generation += 1;
         },
@@ -136,9 +148,21 @@ function createMobileSurfaceAdapter(platform: "ios" | "android"): TargetSurfaceA
           generation += 1;
         },
 
-        async scroll(point: LogicalPoint, delta: { readonly dx: number; readonly dy: number }): Promise<void> {
+        async scroll(
+          point: LogicalPoint,
+          delta: { readonly dx: number; readonly dy: number },
+        ): Promise<void> {
           const dir = delta.dy >= 0 ? "down" : "up";
-          runAgentDevice(["scroll", dir, String(Math.round(point.x)), String(Math.round(point.y)), ...scopeFlags], host.cwd);
+          runAgentDevice(
+            [
+              "scroll",
+              dir,
+              String(Math.round(point.x)),
+              String(Math.round(point.y)),
+              ...scopeFlags,
+            ],
+            host.cwd,
+          );
           generation += 1;
         },
 

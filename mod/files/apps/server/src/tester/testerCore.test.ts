@@ -79,7 +79,11 @@ describe("secretMask (Aho-Corasick + maskTree)", () => {
 
 describe("Vision core (imagePreprocess, sectionLocate, TaskCache, 4-tier waterfall)", () => {
   it("pads to model block size and clips projected bounding boxes safely to logical bounds", () => {
-    const geom = prepareImageGeometry({ width: 1280, height: 800 }, { width: 1280, height: 800 }, 28);
+    const geom = prepareImageGeometry(
+      { width: 1280, height: 800 },
+      { width: 1280, height: 800 },
+      28,
+    );
     expect(geom.preparedSize.width % 28).toBe(0);
     expect(geom.preparedSize.height % 28).toBe(0);
 
@@ -174,7 +178,10 @@ describe("Vision core (imagePreprocess, sectionLocate, TaskCache, 4-tier waterfa
       },
       getGeneration: () => 1,
       observe: async () => obs,
-      resolveSemanticLocatorAt: async () => ({ testId: "apply-btn", playwrightLocator: "getByTestId('apply-btn')" }),
+      resolveSemanticLocatorAt: async () => ({
+        testId: "apply-btn",
+        playwrightLocator: "getByTestId('apply-btn')",
+      }),
       resolveRectForCachedFeature: async (f) =>
         f.testId === "cached-btn" ? { left: 100, top: 100, width: 80, height: 32 } : null,
       click: async () => {},
@@ -194,7 +201,11 @@ describe("Vision core (imagePreprocess, sectionLocate, TaskCache, 4-tier waterfa
         deepLocate: false,
         planRect: { left: 10, top: 20, width: 100, height: 40 },
       },
-      { surface: fakeSurface, cache, askModel: async () => ({ text: "", estimatedCostUsd: 0, usedVision: false }) },
+      {
+        surface: fakeSurface,
+        cache,
+        askModel: async () => ({ text: "", estimatedCostUsd: 0, usedVision: false }),
+      },
     );
     expect(planHit.hitBy).toBe("plan");
 
@@ -206,10 +217,20 @@ describe("Vision core (imagePreprocess, sectionLocate, TaskCache, 4-tier waterfa
         observation: obs,
         deepLocate: false,
         domControls: [
-          { index: 0, role: "button", label: "Apply Coupon", testId: "apply-btn", rect: { left: 20, top: 30, width: 90, height: 34 } },
+          {
+            index: 0,
+            role: "button",
+            label: "Apply Coupon",
+            testId: "apply-btn",
+            rect: { left: 20, top: 30, width: 90, height: 34 },
+          },
         ],
       },
-      { surface: fakeSurface, cache, askModel: async () => ({ text: "", estimatedCostUsd: 0, usedVision: false }) },
+      {
+        surface: fakeSurface,
+        cache,
+        askModel: async () => ({ text: "", estimatedCostUsd: 0, usedVision: false }),
+      },
     );
     expect(semHit.hitBy).toBe("semantic");
 
@@ -218,7 +239,11 @@ describe("Vision core (imagePreprocess, sectionLocate, TaskCache, 4-tier waterfa
     cache.resetSessionConsumption();
     const cacheHit = await resolveElementWaterfall(
       { prompt: "Pay Now", route: "/checkout", observation: obs, deepLocate: false },
-      { surface: fakeSurface, cache, askModel: async () => ({ text: "", estimatedCostUsd: 0, usedVision: false }) },
+      {
+        surface: fakeSurface,
+        cache,
+        askModel: async () => ({ text: "", estimatedCostUsd: 0, usedVision: false }),
+      },
     );
     expect(cacheHit.hitBy).toBe("cache");
 
@@ -234,7 +259,8 @@ describe("Vision core (imagePreprocess, sectionLocate, TaskCache, 4-tier waterfa
           usedVision: false,
         };
       },
-      (p) => (p && typeof p === "object" && (p as { ok?: unknown }).ok === true ? { ok: true } : null),
+      (p) =>
+        p && typeof p === "object" && (p as { ok?: unknown }).ok === true ? { ok: true } : null,
     );
     expect(calls).toBe(2);
     expect(retried.data.ok).toBe(true);
@@ -300,7 +326,9 @@ describe("TicketSynthesizer & LoopController circuit breakers", () => {
     const batch = selectAutoHandoffBatch(tickets, "auto-confirmed", 1);
     expect(batch.selectedIds).toHaveLength(1);
     expect(batch.queuedIds).toHaveLength(1);
-    expect(batch.updatedTickets.find((t) => t.category === "setup_flake")?.queuedForNextLoop).toBe(false);
+    expect(batch.updatedTickets.find((t) => t.category === "setup_flake")?.queuedForNextLoop).toBe(
+      false,
+    );
 
     // Blocked Loop 2 re-test MUST NOT mark tickets fixed (leaves them open + unverified)
     const blockedRec = reconcileTicketsAfterLoop({
@@ -343,7 +371,12 @@ describe("TicketSynthesizer & LoopController circuit breakers", () => {
 
   it("halts on stagnation, A<->B oscillation, and regression spikes", () => {
     const setup = { ...createDefaultTesterSetup(), maxLoops: 5, autoPauseOnRegressions: true };
-    const mkTicket = (fp: string, status: "open" | "regressed", consecutiveOpenLoops: number, lastSeenLoop: number) => ({
+    const mkTicket = (
+      fp: string,
+      status: "open" | "regressed",
+      consecutiveOpenLoops: number,
+      lastSeenLoop: number,
+    ) => ({
       id: "t_" + fp,
       fingerprint: fp,
       title: fp,
@@ -415,9 +448,15 @@ describe("TicketSynthesizer & LoopController circuit breakers", () => {
 
 describe("UndoEngine (isolated checkpoint + shared-worktree 3-way inverse merge)", () => {
   it("preserves unrelated user edits via 3-way inverse merge and flags overlapping hunks for review", () => {
-    const preFix = ["line 1", "const buggy = true;", "line 3", "line 4", "const userArea = 1;"].join("\n") + "\n";
-    const postFix = ["line 1", "const buggy = false;", "line 3", "line 4", "const userArea = 1;"].join("\n") + "\n";
-    const laterUserEdit = ["line 1", "const buggy = false;", "line 3", "line 4", "const userArea = 999;"].join("\n") + "\n";
+    const preFix =
+      ["line 1", "const buggy = true;", "line 3", "line 4", "const userArea = 1;"].join("\n") +
+      "\n";
+    const postFix =
+      ["line 1", "const buggy = false;", "line 3", "line 4", "const userArea = 1;"].join("\n") +
+      "\n";
+    const laterUserEdit =
+      ["line 1", "const buggy = false;", "line 3", "line 4", "const userArea = 999;"].join("\n") +
+      "\n";
 
     // Non-overlapping edit -> clean inverse preserving userArea = 999!
     const cleanMerge = threeWayInverseMerge(postFix, laterUserEdit, preFix);
@@ -426,7 +465,9 @@ describe("UndoEngine (isolated checkpoint + shared-worktree 3-way inverse merge)
     expect(cleanMerge.merged).toContain("const userArea = 999;");
 
     // Overlapping edit on line 2 -> conflict!
-    const overlapEdit = ["line 1", "const buggy = 'custom';", "line 3", "line 4", "const userArea = 1;"].join("\n") + "\n";
+    const overlapEdit =
+      ["line 1", "const buggy = 'custom';", "line 3", "line 4", "const userArea = 1;"].join("\n") +
+      "\n";
     const conflictMerge = threeWayInverseMerge(postFix, overlapEdit, preFix);
     expect(conflictMerge.clean).toBe(false);
     expect(conflictMerge.conflictDiff).toContain("const buggy");
@@ -504,7 +545,9 @@ describe("RegressionExporter (Playwright, Vision YAML, Maestro)", () => {
             {
               intent: "Click Apply Coupon",
               action: "click",
-              semanticLocator: { playwrightLocator: "getByRole('button', { name: 'Apply Coupon' })" },
+              semanticLocator: {
+                playwrightLocator: "getByRole('button', { name: 'Apply Coupon' })",
+              },
             },
           ],
           expectedAssertion: 'Visible text "20% off"',

@@ -4,9 +4,18 @@ import type {
   SemanticLocatorSnapshot,
   TesterHitSource,
 } from "@t3tools/contracts";
-import type { AtomicObservation, TargetSurface, VlmMessageRequest, VlmMessageResponse } from "../types.ts";
+import type {
+  AtomicObservation,
+  TargetSurface,
+  VlmMessageRequest,
+  VlmMessageResponse,
+} from "../types.ts";
 import { prepareImageGeometry, projectBboxToLogical, rectCenter } from "./imagePreprocess.ts";
-import { expandSearchArea, mergeSearchAreaResults, projectFineBoxFromSection } from "./sectionLocate.ts";
+import {
+  expandSearchArea,
+  mergeSearchAreaResults,
+  projectFineBoxFromSection,
+} from "./sectionLocate.ts";
 import type { TaskCache } from "./taskCache.ts";
 
 export interface LocateRequest {
@@ -76,7 +85,9 @@ export async function parseJsonWithSemanticRetry<T>(
     };
   }
 
-  throw new Error(`Model did not return valid structured JSON after retry: ${lastRaw.slice(0, 160)}`);
+  throw new Error(
+    `Model did not return valid structured JSON after retry: ${lastRaw.slice(0, 160)}`,
+  );
 }
 
 /**
@@ -101,7 +112,8 @@ export async function resolveElementWaterfall(
   // Tier 1: Direct Plan coordinates (when deepLocate is disabled)
   if (!deepLocate && planRect && planRect.width > 1 && planRect.height > 1) {
     const point = rectCenter(planRect);
-    const semanticLocator = (await surface.resolveSemanticLocatorAt?.(point).catch(() => null)) ?? null;
+    const semanticLocator =
+      (await surface.resolveSemanticLocatorAt?.(point).catch(() => null)) ?? null;
     return {
       hitBy: "plan",
       point,
@@ -118,17 +130,16 @@ export async function resolveElementWaterfall(
     const direct =
       domControls.find((c) => c.testId && c.testId.toLowerCase() === needle) ??
       domControls.find((c) => c.label.trim().toLowerCase() === needle) ??
-      domControls.find(
-        (c) => needle.length >= 4 && c.label.trim().toLowerCase().includes(needle),
-      );
+      domControls.find((c) => needle.length >= 4 && c.label.trim().toLowerCase().includes(needle));
     if (direct) {
       const point = rectCenter(direct.rect);
-      const semanticLocator =
-        (await surface.resolveSemanticLocatorAt?.(point).catch(() => null)) ?? {
-          ...(direct.testId ? { testId: direct.testId } : {}),
-          role: direct.role,
-          accessibleName: direct.label,
-        };
+      const semanticLocator = (await surface
+        .resolveSemanticLocatorAt?.(point)
+        .catch(() => null)) ?? {
+        ...(direct.testId ? { testId: direct.testId } : {}),
+        role: direct.role,
+        accessibleName: direct.label,
+      };
       return {
         hitBy: "semantic",
         point,
@@ -146,10 +157,11 @@ export async function resolveElementWaterfall(
     const rect = await surface.resolveRectForCachedFeature(cached.entry.feature).catch(() => null);
     if (rect) {
       const point = rectCenter(rect);
-      const semanticLocator =
-        (await surface.resolveSemanticLocatorAt?.(point).catch(() => null)) ?? {
-          ...cached.entry.feature,
-        };
+      const semanticLocator = (await surface
+        .resolveSemanticLocatorAt?.(point)
+        .catch(() => null)) ?? {
+        ...cached.entry.feature,
+      };
       return {
         hitBy: "cache",
         point,
@@ -165,20 +177,18 @@ export async function resolveElementWaterfall(
 
   // Tier 4: AI Locate (+ Two-Stage Section Crop/Zoom when deepLocate is enabled)
   const geometry = prepareImageGeometry(observation.logicalSize, observation.shotSize);
-  const controlSummary = (domControls ?? [])
-    .slice(0, 45)
-    .map((c) => ({
-      index: c.index,
-      role: c.role,
-      label: c.label,
-      ...(c.testId ? { testId: c.testId } : {}),
-      bbox: [
-        Math.round((c.rect.left / observation.logicalSize.width) * 1000),
-        Math.round((c.rect.top / observation.logicalSize.height) * 1000),
-        Math.round(((c.rect.left + c.rect.width) / observation.logicalSize.width) * 1000),
-        Math.round(((c.rect.top + c.rect.height) / observation.logicalSize.height) * 1000),
-      ],
-    }));
+  const controlSummary = (domControls ?? []).slice(0, 45).map((c) => ({
+    index: c.index,
+    role: c.role,
+    label: c.label,
+    ...(c.testId ? { testId: c.testId } : {}),
+    bbox: [
+      Math.round((c.rect.left / observation.logicalSize.width) * 1000),
+      Math.round((c.rect.top / observation.logicalSize.height) * 1000),
+      Math.round(((c.rect.left + c.rect.width) / observation.logicalSize.width) * 1000),
+      Math.round(((c.rect.top + c.rect.height) / observation.logicalSize.height) * 1000),
+    ],
+  }));
 
   const locateSchemaPrompt = [
     `Locate the UI element described as: "${prompt}".`,
@@ -204,7 +214,10 @@ export async function resolveElementWaterfall(
         bbox?: unknown;
         references?: unknown;
       };
-      if (typeof obj.controlIndex === "number" && domControls?.some((c) => c.index === obj.controlIndex)) {
+      if (
+        typeof obj.controlIndex === "number" &&
+        domControls?.some((c) => c.index === obj.controlIndex)
+      ) {
         return {
           controlIndex: obj.controlIndex,
           bbox: null as readonly [number, number, number, number] | null,
@@ -242,7 +255,9 @@ export async function resolveElementWaterfall(
   } else {
     const initialRect = projectBboxToLogical(pass1.bbox!, geometry, "normalized-1000");
     if (deepLocate) {
-      const refRects = pass1.references.map((r) => projectBboxToLogical(r, geometry, "normalized-1000"));
+      const refRects = pass1.references.map((r) =>
+        projectBboxToLogical(r, geometry, "normalized-1000"),
+      );
       const merged = mergeSearchAreaResults(initialRect, refRects);
       searchAreaRect = expandSearchArea(merged, observation.logicalSize);
       // Pass 2 fine locate projected within the expanded search section
@@ -292,10 +307,13 @@ export async function resolveElementWaterfall(
   }
 
   const point = rectCenter(targetRect);
-  const semanticLocator = (await surface.resolveSemanticLocatorAt?.(point).catch(() => null)) ?? null;
+  const semanticLocator =
+    (await surface.resolveSemanticLocatorAt?.(point).catch(() => null)) ?? null;
   if (semanticLocator) {
     cache.saveLocate(route, prompt, {
-      ...(semanticLocator.playwrightLocator ? { playwrightLocator: semanticLocator.playwrightLocator } : {}),
+      ...(semanticLocator.playwrightLocator
+        ? { playwrightLocator: semanticLocator.playwrightLocator }
+        : {}),
       ...(semanticLocator.testId ? { testId: semanticLocator.testId } : {}),
       ...(semanticLocator.role ? { role: semanticLocator.role } : {}),
       ...(semanticLocator.accessibleName ? { accessibleName: semanticLocator.accessibleName } : {}),

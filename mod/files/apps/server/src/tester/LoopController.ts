@@ -71,6 +71,27 @@ export async function waitForBuildHealthy(
   };
 }
 
+/** Whether an app on this computer answers at all. Other addresses aren't contacted here. */
+export async function localAppAnswers(url: string): Promise<boolean> {
+  let host: string;
+  try {
+    const parsed = new URL(url);
+    if (!/^https?:$/.test(parsed.protocol)) return true;
+    host = parsed.hostname;
+  } catch {
+    return true;
+  }
+  if (!/^(localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1\])$|\.localhost$/.test(host)) return true;
+  try {
+    const res = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(4_000) });
+    await res.body?.cancel();
+    return true;
+  } catch (err) {
+    // A local certificate the browser accepts can still fail here; the app did answer.
+    return url.startsWith("https:") && !/ECONNREFUSED/.test(String((err as Error)?.cause ?? err));
+  }
+}
+
 /**
  * Evaluates anti-churn circuit breakers after Loop `k` triage:
  * 1. Stagnation: a confirmed defect stays open across >= 2 consecutive fix attempts.

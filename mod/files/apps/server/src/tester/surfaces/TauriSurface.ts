@@ -93,7 +93,8 @@ export const tauriSurfaceAdapter: TargetSurfaceAdapter = {
         return {
           available: false,
           reason: "Windows Tauri WebView2 testing requires tauri-driver and msedgedriver on PATH.",
-          setupAction: "Install via `cargo install tauri-driver` and Edge WebDriver, or start `tauri dev`.",
+          setupAction:
+            "Install via `cargo install tauri-driver` and Edge WebDriver, or start `tauri dev`.",
         };
       }
       return { available: true, reason: null };
@@ -102,7 +103,8 @@ export const tauriSurfaceAdapter: TargetSurfaceAdapter = {
       return {
         available: false,
         reason: "macOS WKWebView app-window attachment requires the T3 Omnitrix desktop host.",
-        setupAction: "Open Omnitrix Desktop or configure build.devUrl in src-tauri/tauri.conf.json.",
+        setupAction:
+          "Open Omnitrix Desktop or configure build.devUrl in src-tauri/tauri.conf.json.",
       };
     }
     return { available: true, reason: null };
@@ -132,10 +134,7 @@ export const tauriSurfaceAdapter: TargetSurfaceAdapter = {
 
   async open(options: SurfaceOpenOptions, host: TesterHostBridge): Promise<TargetSurface> {
     const tauri = detectTauriConfig(host.cwd);
-    const resolvedUrl =
-      options.setup.url ||
-      tauri?.devUrl ||
-      "http://localhost:1420";
+    const resolvedUrl = options.setup.url || tauri?.devUrl || "http://localhost:1420";
 
     // Attach to the Tauri dev/WebView endpoint through T3's live streamed browser surface
     // while preserving the `tauri` surface kind so diagnostics and UI identify the Tauri target.

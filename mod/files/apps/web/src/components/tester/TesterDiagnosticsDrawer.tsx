@@ -1,12 +1,8 @@
-import type {
-  OracleSignal,
-  TesterEvidenceResult,
-  TesterRun,
-  TesterStep,
-} from "@t3tools/contracts";
+import type { OracleSignal, TesterEvidenceResult, TesterRun, TesterStep } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon, TerminalIcon } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useState } from "react";
+import { Checkbox } from "~/components/ui/checkbox";
 import { cn } from "~/lib/utils";
 
 export interface TesterDiagnosticsDrawerProps {
@@ -26,52 +22,29 @@ export function TesterDiagnosticsDrawer(props: TesterDiagnosticsDrawerProps) {
   const [tab, setTab] = useState<DiagTab>("console");
   const [scopeToStep, setScopeToStep] = useState(false);
 
-  const signals = useMemo(() => {
-    const all = run?.signals ?? [];
-    if (!scopeToStep || !selectedStep) return all;
-    return all.filter(
-      (s) => s.stepSeq === selectedStep.seq || selectedStep.oracleSignalIds.includes(s.id),
-    );
-  }, [run?.signals, scopeToStep, selectedStep]);
-
-  const consoleSignals = useMemo(
-    () =>
-      signals.filter(
-        (s) =>
-          s.kind === "console_error" ||
-          s.kind === "page_error" ||
-          s.kind === "worker_error" ||
-          s.kind === "state_assertion",
-      ),
-    [signals],
-  );
-
-  const networkSignals = useMemo(
-    () => signals.filter((s) => s.kind === "http_error" || s.kind === "graphql_error"),
-    [signals],
-  );
-
-  const crashSignals = useMemo(
-    () =>
-      signals.filter(
-        (s) =>
-          s.kind === "crash" ||
-          s.kind === "blank_screen" ||
-          s.kind === "stuck_spinner" ||
-          s.kind === "layout_overflow" ||
-          s.kind === "clipped_control" ||
-          s.kind === "broken_image",
-      ),
-    [signals],
-  );
+  const all = run?.signals ?? [];
+  const signals =
+    scopeToStep && selectedStep
+      ? all.filter(
+          (s) => s.stepSeq === selectedStep.seq || selectedStep.oracleSignalIds.includes(s.id),
+        )
+      : all;
+  const ofKind = (kinds: ReadonlyArray<OracleSignal["kind"]>) =>
+    signals.filter((signal) => kinds.includes(signal.kind));
+  const consoleSignals = ofKind(["console_error", "page_error", "worker_error", "state_assertion"]);
+  const networkSignals = ofKind(["http_error", "graphql_error"]);
+  const crashSignals = ofKind([
+    "crash",
+    "blank_screen",
+    "stuck_spinner",
+    "layout_overflow",
+    "clipped_control",
+    "broken_image",
+  ]);
 
   return (
-    <section
-      className="shrink-0 border-t border-border/80 bg-card/85"
-      aria-label={gt("Test diagnostics")}
-    >
-      {/* Collapsed summary toggle bar */}
-      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[11px]">
+    <section className="shrink-0 border-t border-border" aria-label={gt("Technical details")}>
+      <div className="flex items-center justify-between gap-2 px-4 py-2 text-sm">
         <button
           type="button"
           onClick={onToggleOpen}
@@ -79,40 +52,23 @@ export function TesterDiagnosticsDrawer(props: TesterDiagnosticsDrawerProps) {
         >
           {open ? <ChevronDownIcon className="size-3.5" /> : <ChevronUpIcon className="size-3.5" />}
           <TerminalIcon className="size-3" />
-          <span>{gt("Diagnostics")}</span>
-          <span
-            className={cn(
-              "rounded px-1.5 py-0.2 font-mono text-[10px]",
-              consoleSignals.length > 0
-                ? "bg-rose-500/15 text-rose-400"
-                : "bg-muted text-muted-foreground",
-            )}
-          >
-            {gt("Console")} ({consoleSignals.length})
-          </span>
-          <span
-            className={cn(
-              "rounded px-1.5 py-0.2 font-mono text-[10px]",
-              networkSignals.length > 0
-                ? "bg-amber-500/15 text-amber-400"
-                : "bg-muted text-muted-foreground",
-            )}
-          >
-            {gt("Network")} ({networkSignals.length})
-          </span>
-          <span className="rounded bg-muted px-1.5 py-0.2 font-mono text-[10px] text-muted-foreground">
-            {gt("Audits & Crashes")} ({crashSignals.length})
-          </span>
+          <span>{gt("Technical details")}</span>
+          {signals.length > 0 ? (
+            <span className="text-destructive-foreground text-xs">
+              {gt("{count, plural, one {# problem} other {# problems}} recorded", {
+                count: signals.length,
+              })}
+            </span>
+          ) : null}
         </button>
 
         {open && selectedStep ? (
-          <label className="flex items-center gap-1.5 text-[10.5px] text-muted-foreground">
-            <input
-              type="checkbox"
+          <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Checkbox
               checked={scopeToStep}
-              onChange={(e) => setScopeToStep(e.target.checked)}
+              onCheckedChange={(checked) => setScopeToStep(checked)}
             />
-            {gt("Step")} #{selectedStep.seq} {gt("only")}
+            {gt("This step only")}
           </label>
         ) : null}
       </div>
@@ -121,15 +77,15 @@ export function TesterDiagnosticsDrawer(props: TesterDiagnosticsDrawerProps) {
         <div className="border-t border-border/60">
           <div
             role="tablist"
-            aria-label={gt("Diagnostic views")}
-            className="flex items-center gap-1 border-b border-border/50 px-2.5 py-1 text-[11px]"
+            aria-label={gt("Technical details")}
+            className="flex flex-wrap items-center gap-1 border-border border-b px-4 py-1.5 text-sm"
           >
             {(
               [
-                ["console", `${gt("Console")} (${consoleSignals.length})`],
-                ["network", `${gt("Network")} (${networkSignals.length})`],
-                ["crashes", `${gt("Audits / Crashes")} (${crashSignals.length})`],
-                ["a11y", gt("DOM / A11y Tree")],
+                ["console", gt("Console ({count})", { count: consoleSignals.length })],
+                ["network", gt("Network ({count})", { count: networkSignals.length })],
+                ["crashes", gt("Page problems ({count})", { count: crashSignals.length })],
+                ["a11y", gt("Page structure")],
               ] as const
             ).map(([id, label]) => (
               <button
@@ -139,7 +95,7 @@ export function TesterDiagnosticsDrawer(props: TesterDiagnosticsDrawerProps) {
                 aria-selected={tab === id}
                 onClick={() => setTab(id)}
                 className={cn(
-                  "rounded px-2 py-0.5 text-[11px]",
+                  "min-h-8 rounded-md px-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                   tab === id
                     ? "bg-secondary font-semibold text-foreground"
                     : "text-muted-foreground hover:text-foreground",
@@ -150,7 +106,7 @@ export function TesterDiagnosticsDrawer(props: TesterDiagnosticsDrawerProps) {
             ))}
           </div>
 
-          <div className="max-h-48 overflow-y-auto p-2.5 text-[11px]">
+          <div className="max-h-48 overflow-y-auto p-2.5 text-sm">
             {tab === "console" ? (
               <SignalList signals={consoleSignals} onOpenWorkspaceFile={onOpenWorkspaceFile} />
             ) : tab === "network" ? (
@@ -158,12 +114,12 @@ export function TesterDiagnosticsDrawer(props: TesterDiagnosticsDrawerProps) {
             ) : tab === "crashes" ? (
               <SignalList signals={crashSignals} onOpenWorkspaceFile={onOpenWorkspaceFile} />
             ) : evidence?.a11ySnapshot ? (
-              <pre className="whitespace-pre-wrap break-words font-mono text-[10.5px] leading-relaxed text-foreground/90">
+              <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-foreground/90">
                 {evidence.a11ySnapshot}
               </pre>
             ) : (
               <div className="text-muted-foreground">
-                {gt("Select a captured step to inspect its redacted text ARIA/DOM tree.")}
+                {gt("Open a step to see the page as text.")}
               </div>
             )}
           </div>
@@ -179,33 +135,33 @@ function SignalList(props: {
 }) {
   const gt = useGT();
   if (props.signals.length === 0) {
-    return <div className="text-muted-foreground">{gt("No signals recorded in this view.")}</div>;
+    return <div className="text-muted-foreground">{gt("Nothing recorded.")}</div>;
   }
   return (
     <div className="space-y-1.5">
       {props.signals.map((sig) => (
         <div
           key={sig.id}
-          className="rounded-md border border-border/70 bg-background/80 p-2 font-mono text-[10.5px]"
+          className="rounded-md border border-border/70 bg-background/80 p-2 font-mono text-xs"
         >
           <div className="flex items-center justify-between gap-2">
             <span
               className={cn(
                 "font-semibold",
                 sig.severity === "blocker"
-                  ? "text-rose-400"
+                  ? "text-destructive-foreground"
                   : sig.severity === "high"
-                    ? "text-amber-400"
-                    : "text-sky-400",
+                    ? "text-warning-foreground"
+                    : "text-info-foreground",
               )}
             >
-              [{sig.kind}] {sig.message}
+              {sig.message}
             </span>
-            <span className="shrink-0 text-[10px] text-muted-foreground">{sig.routeOrScreen}</span>
+            <span className="shrink-0 text-xs text-muted-foreground">{sig.routeOrScreen}</span>
           </div>
 
           {sig.request?.bodySnippet ? (
-            <pre className="mt-1 whitespace-pre-wrap break-all rounded bg-muted/40 p-1.5 text-[10px] text-muted-foreground">
+            <pre className="mt-1 whitespace-pre-wrap break-all rounded bg-muted/40 p-1.5 text-xs text-muted-foreground">
               {sig.request.bodySnippet}
             </pre>
           ) : null}
@@ -214,6 +170,7 @@ function SignalList(props: {
             <div className="mt-1 space-y-0.5 border-l-2 border-border pl-2">
               {sig.stackFrames.slice(0, 6).map((frame, i) => (
                 <div
+                  // oxlint-disable-next-line react/no-array-index-key -- A recorded stack never changes, and recursion repeats frames.
                   key={`${sig.id}-f-${i}`}
                   className={cn(
                     "flex items-center gap-1.5",
@@ -225,7 +182,7 @@ function SignalList(props: {
                     <button
                       type="button"
                       onClick={() => props.onOpenWorkspaceFile!(frame.workspaceRelative!)}
-                      className="underline decoration-emerald-500/60 underline-offset-2 hover:text-emerald-400"
+                      className="underline underline-offset-2 hover:text-foreground"
                     >
                       {frame.workspaceRelative}
                       {frame.line !== null ? `:${frame.line}` : ""}

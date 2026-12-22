@@ -696,7 +696,7 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..e7052be1c67047956590bf26f02a9f36
            sideChatDisabledReason={sideChatDisabledReason}
          >
 diff --git a/apps/web/src/components/CommandPalette.tsx b/apps/web/src/components/CommandPalette.tsx
-index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..8d6ea4fb33f5c4a93224a982ccc7c9e66e379b19 100644
+index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..9c1ad2bd3163319e3b22bb04ae64159bcd0c30fb 100644
 --- a/apps/web/src/components/CommandPalette.tsx
 +++ b/apps/web/src/components/CommandPalette.tsx
 @@ -1,6 +1,7 @@
@@ -707,11 +707,7 @@ index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..8d6ea4fb33f5c4a93224a982ccc7c9e6
  import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
  import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
  import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
-@@ -63,9 +64,11 @@ import {
-   ArrowLeftIcon,
-   BugIcon,
-   ChartNoAxesColumnIcon,
-+  FlaskConicalIcon,
+@@ -66,6 +67,7 @@ import {
    CheckIcon,
    ChevronRightIcon,
    CornerLeftUpIcon,
@@ -719,6 +715,14 @@ index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..8d6ea4fb33f5c4a93224a982ccc7c9e6
    FileSearchIcon,
    FolderGit2Icon,
    FolderIcon,
+@@ -84,6 +86,7 @@ import {
+   TextSearchIcon,
+   UserPlusIcon,
+ } from "lucide-react";
++import { JuryriggIcon } from "./tester/Juryrigg";
+ import { openThreadFind } from "./chat/threadFindStore";
+ import { dispatchPreviewAction } from "./preview/previewActionBus";
+ import { previewBridge } from "./preview/previewBridge";
 @@ -98,7 +101,7 @@ import {
    type ReactNode,
  } from "react";
@@ -805,7 +809,7 @@ index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..8d6ea4fb33f5c4a93224a982ccc7c9e6
    if (activeThreadKey !== null && supportsThreadFind) {
      actionItems.push({
        kind: "action",
-@@ -1548,6 +1600,21 @@ function OpenCommandPaletteDialog(props: {
+@@ -1548,6 +1600,33 @@ function OpenCommandPaletteDialog(props: {
      });
    }
  
@@ -814,10 +818,22 @@ index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..8d6ea4fb33f5c4a93224a982ccc7c9e6
 +    actionItems.push({
 +      kind: "action",
 +      value: "action:open-app-tester",
-+      searchTerms: ["tester", "test", "playwright", "vision", "qa", "bugs", "e2e", "loop"],
-+      title: gt("Open App Tester"),
++      searchTerms: [
++        "juryrigg",
++        "jury rigg",
++        "app tester",
++        "tester",
++        "test",
++        "playwright",
++        "vision",
++        "qa",
++        "bugs",
++        "e2e",
++        "loop",
++      ],
++      title: gt("Open Juryrigg Tester"),
 +      shortcutCommand: "tester.toggle",
-+      icon: <FlaskConicalIcon className={ITEM_ICON_CLASS} />,
++      icon: <JuryriggIcon className={ITEM_ICON_CLASS} />,
 +      run: async () => {
 +        useRightPanelStore.getState().open(threadRef, "tester");
 +      },
@@ -852,17 +868,17 @@ index 0ecc4ece2d0c22889694e468f5221a92d4b279aa..a174fb1d46dfb2a63864d4768cfe2246
          <span className="flex pointer-fine:invisible pointer-fine:in-data-highlighted:visible">
            {props.settings}
 diff --git a/apps/web/src/components/RightPanelTabs.tsx b/apps/web/src/components/RightPanelTabs.tsx
-index 2ce8f22f63f5e88da3858d49f1aa088d88da84d9..e8113726ece8ccb33721de173fdfc73db9d553fa 100644
+index 2ce8f22f63f5e88da3858d49f1aa088d88da84d9..2d6f83cf37211927aaf9aa1bca999dd8d5123de4 100644
 --- a/apps/web/src/components/RightPanelTabs.tsx
 +++ b/apps/web/src/components/RightPanelTabs.tsx
-@@ -39,6 +39,7 @@ import { restrictToFirstScrollableAncestor, restrictToHorizontalAxis } from "@dn
- import { horizontalListSortingStrategy, SortableContext, useSortable } from "@dnd-kit/sortable";
- import { CSS } from "@dnd-kit/utilities";
+@@ -53,6 +53,7 @@ import {
+   Volume2Icon,
+   VolumeOffIcon,
+ } from "lucide-react";
++import { JuryriggIcon } from "./tester/Juryrigg";
  import {
-+  FlaskConical,
-   CircleDotIcon,
-   Smartphone,
-   ChevronDown,
+   type KeyboardEvent as ReactKeyboardEvent,
+   type MouseEvent as ReactMouseEvent,
 @@ -149,6 +150,7 @@ export interface RightPanelTabsProps {
    onAddPullRequest: () => void;
    onAddPullRequests: () => void;
@@ -883,7 +899,7 @@ index 2ce8f22f63f5e88da3858d49f1aa088d88da84d9..e8113726ece8ccb33721de173fdfc73d
    pullRequest: msg("This thread's branch has no pull request yet."),
    pullRequests: msg("This thread has no linked items."),
    device: msg("Devices are only available from a thread."),
-+  tester: msg("Enable App Tester in Omnitrix settings to run tests."),
++  tester: msg("Enable Juryrigg Tester in Omnitrix settings to run tests."),
    sideChat: msg("Side chats start after the first message."),
  } as const;
  
@@ -891,7 +907,7 @@ index 2ce8f22f63f5e88da3858d49f1aa088d88da84d9..e8113726ece8ccb33721de173fdfc73d
    pullRequest: msg("No pull request on this branch yet."),
    pullRequests: msg("No linked items available."),
    device: msg("Available from a thread."),
-+  tester: msg("Enable App Tester in Omnitrix settings."),
++  tester: msg("Enable Juryrigg Tester in Omnitrix settings."),
    sideChat: msg("Available after the first message."),
  } as const;
  
@@ -918,9 +934,9 @@ index 2ce8f22f63f5e88da3858d49f1aa088d88da84d9..e8113726ece8ccb33721de173fdfc73d
 +    ...(props.onAddTester
 +      ? [
 +          {
-+            label: msg("Tester"),
-+            description: msg("Run Vision AI & Playwright tests with live takeover and bug tickets."),
-+            icon: FlaskConical,
++            label: msg("Juryrigg Tester"),
++            description: msg("Test the app you're building and fix the bugs it finds."),
++            icon: JuryriggIcon,
 +            shortcut: "Y",
 +            available: props.testerAvailable === true,
 +            disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.tester),
@@ -931,31 +947,33 @@ index 2ce8f22f63f5e88da3858d49f1aa088d88da84d9..e8113726ece8ccb33721de173fdfc73d
      ...(props.onAddSideChat
        ? [
            {
-@@ -590,6 +610,7 @@ function surfaceTitle(
+@@ -590,6 +610,8 @@ function surfaceTitle(
    resolve: MessageResolver = m,
  ): string {
    switch (surface.kind) {
-+    case "tester": return resolve(msg("Tester"));
++    case "tester":
++      return resolve(msg("Juryrigg Tester"));
      case "diff":
        return resolve(msg("Diff"));
      case "files":
-@@ -677,6 +698,7 @@ function SurfaceIcon({
+@@ -677,6 +699,8 @@ function SurfaceIcon({
    switch (surface.kind) {
      case "preview":
        return <PreviewFavicon capturedUrl={previewCapturedUrl} url={previewUrl} />;
-+    case "tester": return <FlaskConical className="size-3 shrink-0" />;
++    case "tester":
++      return <JuryriggIcon className="size-3 shrink-0" />;
      case "diff":
        return <FileDiff className="size-3 shrink-0" />;
      case "files":
-@@ -1225,6 +1247,18 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
+@@ -1225,6 +1249,18 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
        disabledReason: messages(SURFACE_DISABLED_REASONS.device),
        onClick: props.onAddDevice,
      },
 +    ...(props.onAddTester
 +      ? [
 +          {
-+            label: msg("Tester"),
-+            icon: FlaskConical,
++            label: msg("Juryrigg Tester"),
++            icon: JuryriggIcon,
 +            shortcut: "Y",
 +            available: props.testerAvailable === true,
 +            disabledReason: messages(SURFACE_DISABLED_REASONS.tester),
@@ -966,7 +984,7 @@ index 2ce8f22f63f5e88da3858d49f1aa088d88da84d9..e8113726ece8ccb33721de173fdfc73d
      ...(props.onAddSideChat
        ? [
            {
-@@ -1642,6 +1676,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
+@@ -1642,6 +1678,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
              onAddPullRequest={props.onAddPullRequest}
              onAddPullRequests={props.onAddPullRequests}
              onAddDevice={props.onAddDevice}
@@ -974,7 +992,7 @@ index 2ce8f22f63f5e88da3858d49f1aa088d88da84d9..e8113726ece8ccb33721de173fdfc73d
              onAddSideChat={props.onAddSideChat}
              browserAvailable={props.browserAvailable}
              terminalAvailable={props.terminalAvailable}
-@@ -1650,6 +1685,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
+@@ -1650,6 +1687,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
              pullRequestAvailable={props.pullRequestAvailable}
              pullRequestsAvailable={props.pullRequestsAvailable}
              deviceAvailable={props.deviceAvailable}
@@ -5143,22 +5161,27 @@ index 254b1ffeac9370d02ca64816bfdb24093a556b20..a2d30d70d6632b9450839d893882cd4b
                      if (event.key !== "ArrowLeft" || event.altKey || event.ctrlKey || event.metaKey)
                        return;
 diff --git a/apps/web/src/components/chat/RightPanelSurfaceContent.tsx b/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
-index 80f27c8dce5689c8171a9e53c55359a777f86178..06d6cf4968046bdfc691231ec5f696a6f14ae1ee 100644
+index 80f27c8dce5689c8171a9e53c55359a777f86178..930df48b965371d037e1da10d1a6fc9d33c3ea57 100644
 --- a/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
 +++ b/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
 @@ -31,6 +31,7 @@ import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel"
  const PreviewPanel = lazy(() =>
    import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
  );
-+const TesterPanel = lazy(()=>import("../tester/TesterPanel"));
++const TesterPanel = lazy(() => import("../tester/TesterPanel"));
  const DiffPanel = lazy(() => import("../DiffPanel"));
  const DevicePanel = lazy(() =>
    import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
-@@ -88,6 +89,7 @@ export function RightPanelSurfaceContent(props: {
+@@ -88,6 +89,12 @@ export function RightPanelSurfaceContent(props: {
    const gt = useGT();
    if (surface === null) return null;
    switch (surface.kind) {
-+    case "tester": return <Suspense fallback={null}><TesterPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} configuredUrls={props.configuredPreviewUrls} visible={visible}/></Suspense>;
++    case "tester":
++      return (
++        <Suspense fallback={null}>
++          <TesterPanel threadRef={threadRef} visible={visible} />
++        </Suspense>
++      );
      case "preview":
        return (
          <Suspense fallback={null}>
@@ -5499,10 +5522,16 @@ index f0e429415d0bd3b0f37a7c500f66c7045d27e6d1..8240a76f73f3741ea3b28a1c4870b9f2
    };
  
 diff --git a/apps/web/src/components/chat/useRightPanelActions.ts b/apps/web/src/components/chat/useRightPanelActions.ts
-index c2da4e2f6dd5b6f02c1ec74f95bf97288304d313..60a1ecf2fc51d46fb9ccdeb7f2e4dbed294b4e9d 100644
+index c2da4e2f6dd5b6f02c1ec74f95bf97288304d313..9e14f703d156a89ae2b52a841b2d4c39532953e3 100644
 --- a/apps/web/src/components/chat/useRightPanelActions.ts
 +++ b/apps/web/src/components/chat/useRightPanelActions.ts
-@@ -160,6 +160,20 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
+@@ -1,4 +1,5 @@
+ import { msg } from "gt-react";
++import { pressTesterShortcut, type TesterShortcut } from "../tester/testerShortcuts";
+ import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
+ import { m } from "~/i18n/messages";
+ import type { ToolCallDiffTarget } from "../../diffPanelStore";
+@@ -160,6 +161,23 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
      useRightPanelStore.getState().open(activeThreadRef, "device");
    };
    const addDeviceSurfaceStable = useStableCallback(addDeviceSurface);
@@ -5519,15 +5548,21 @@ index c2da4e2f6dd5b6f02c1ec74f95bf97288304d313..60a1ecf2fc51d46fb9ccdeb7f2e4dbed
 +    }
 +    useRightPanelStore.getState().open(activeThreadRef, "tester");
 +  };
++  const testerShortcut = (event: KeyboardEvent, shortcut: TesterShortcut) => {
++    if (activeThreadRef && !event.repeat) pressTesterShortcut(activeThreadRef, shortcut);
++  };
 +  const toggleTesterPanelStable = useStableCallback(toggleTesterPanel);
    const openFileSurface = (relativePath: string) => {
      if (!activeThreadRef || !activeProject) return;
      useRightPanelStore.getState().openFile(activeThreadRef, relativePath);
-@@ -323,12 +337,15 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
+@@ -323,12 +341,18 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
        if (!event.repeat) closeRightPanelSurface(activeRightPanelSurface);
      },
      "diff.toggle": () => onToggleDiff(),
 +    "tester.toggle": () => toggleTesterPanel(),
++    "tester.runDiffSweep": ({ event }) => testerShortcut(event, "test-changes"),
++    "tester.takeControl": ({ event }) => testerShortcut(event, "take-control"),
++    "tester.stopLoop": ({ event }) => testerShortcut(event, "stop"),
    } satisfies ChatShortcutCommands;
  
    return {
@@ -5956,17 +5991,17 @@ index cd2edf604458a00e6efddf89f944c272df5205bb..2259e01e686cb0e86d90483f79a2bc90
        setCreatedInstanceId(brandedId);
        setIsSaving(false);
 diff --git a/apps/web/src/components/settings/KeybindingsSettings.logic.ts b/apps/web/src/components/settings/KeybindingsSettings.logic.ts
-index e90f58d7566beb358a6befbfe08984f91067fb4d..f0030aff767134ebf495fd3a03254e5c2291ab02 100644
+index e90f58d7566beb358a6befbfe08984f91067fb4d..e7ba049acdb3c803d2ef89a4e5d30d74aad034c3 100644
 --- a/apps/web/src/components/settings/KeybindingsSettings.logic.ts
 +++ b/apps/web/src/components/settings/KeybindingsSettings.logic.ts
 @@ -430,6 +430,10 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
    "pullRequest.copyNumber": msg("Pull Request: Copy Number"),
    "diff.toggle": msg("Diff: Toggle"),
    "preview.toggle": msg("Preview: Toggle"),
-+  "tester.toggle": msg("Tester: Toggle"),
-+  "tester.runDiffSweep": msg("Tester: Run Diff Sweep"),
-+  "tester.takeControl": msg("Tester: Take Control"),
-+  "tester.stopLoop": msg("Tester: Stop Loop"),
++  "tester.toggle": msg("Juryrigg Tester: Toggle"),
++  "tester.runDiffSweep": msg("Juryrigg Tester: Test What I Just Changed"),
++  "tester.takeControl": msg("Juryrigg Tester: Take Control"),
++  "tester.stopLoop": msg("Juryrigg Tester: Stop the Test"),
    "preview.refresh": msg("Preview: Refresh"),
    "preview.zoomIn": msg("Preview: Zoom In"),
    "preview.zoomOut": msg("Preview: Zoom Out"),
@@ -6442,16 +6477,16 @@ index 51ac4d7e19add280a237d4f21d97ee6c4d39bdf4..ddb573b33cb87329141d918d7112e12c
    "/settings/appearance": null,
    "/settings/chat": null,
 diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
-index 1dbc9b9fc6366629630f13742cf4ef9954692c81..e689927cbbb348d72bd79e63205c87b6ce0f2065 100644
+index 1dbc9b9fc6366629630f13742cf4ef9954692c81..fa87de41d8daede67e36deb11b137e09cbf94818 100644
 --- a/apps/web/src/components/sidebar/SidebarChrome.tsx
 +++ b/apps/web/src/components/sidebar/SidebarChrome.tsx
-@@ -1,4 +1,4 @@
--import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
-+import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, FlaskConicalIcon, SettingsIcon } from "lucide-react";
+@@ -1,4 +1,5 @@
+ import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
++import { JuryriggIcon } from "../tester/Juryrigg";
  import type { ReactNode } from "react";
  import { T, useGT } from "gt-react";
  import { memo } from "react";
-@@ -33,6 +33,8 @@ import {
+@@ -33,6 +34,8 @@ import {
    useSidebar,
  } from "../ui/sidebar";
  import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -6460,7 +6495,7 @@ index 1dbc9b9fc6366629630f13742cf4ef9954692c81..e689927cbbb348d72bd79e63205c87b6
  import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
  import { readIssueListPreferences } from "../issue/issueListPreferences";
  import { IssueGlyph } from "../issue/issuePresentation";
-@@ -41,6 +43,8 @@ import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
+@@ -41,6 +44,8 @@ import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
  import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
  import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
  import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
@@ -6469,7 +6504,7 @@ index 1dbc9b9fc6366629630f13742cf4ef9954692c81..e689927cbbb348d72bd79e63205c87b6
  import { observeResize } from "~/lib/observeResize";
  
  export const SidebarChromeHeader = memo(function SidebarChromeHeader({
-@@ -225,6 +229,47 @@ function SidebarUtilityItem({
+@@ -225,6 +230,47 @@ function SidebarUtilityItem({
    );
  }
  
@@ -6517,7 +6552,7 @@ index 1dbc9b9fc6366629630f13742cf4ef9954692c81..e689927cbbb348d72bd79e63205c87b6
  const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
    const navigate = useNavigate();
    const navigateToMainApp = useNavigateToMainApp();
-@@ -300,11 +345,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+@@ -300,11 +346,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
                onClick={handleIssuesClick}
              />
            ) : null}
@@ -6531,7 +6566,7 @@ index 1dbc9b9fc6366629630f13742cf4ef9954692c81..e689927cbbb348d72bd79e63205c87b6
          </>
        )}
        <SidebarThreadUndoNotice />
-@@ -322,3 +364,30 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
+@@ -322,3 +365,35 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
      </SidebarFooter>
    );
  });
@@ -6547,16 +6582,21 @@ index 1dbc9b9fc6366629630f13742cf4ef9954692c81..e689927cbbb348d72bd79e63205c87b6
 +        <TooltipTrigger
 +          render={
 +            <span
-+              className="inline-flex h-7 items-center gap-1 rounded-md border border-rose-500/35 bg-rose-500/12 px-1.5 font-mono text-[10.5px] font-semibold text-rose-400"
-+              aria-label={gt("{count} open confirmed Tester bugs", { count: openBugs })}
++              className="inline-flex h-7 items-center gap-1 rounded-md border border-destructive/35 bg-destructive/12 px-1.5 font-mono text-2xs font-semibold text-destructive-foreground"
++              aria-label={gt(
++                "{count, plural, one {# open bug} other {# open bugs}} found by Juryrigg Tester",
++                { count: openBugs },
++              )}
 +            >
-+              <FlaskConicalIcon className="size-3" />
++              <JuryriggIcon className="size-3" />
 +              <span>{openBugs}</span>
 +            </span>
 +          }
 +        />
 +        <TooltipPopup side="top">
-+          {gt("{count} open confirmed bug(s) in App Tester", { count: openBugs })}
++          {gt("{count, plural, one {# open bug} other {# open bugs}} found by Juryrigg Tester", {
++            count: openBugs,
++          })}
 +        </TooltipPopup>
 +      </Tooltip>
 +    </SidebarMenuItem>
