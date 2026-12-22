@@ -3,8 +3,8 @@
   "t3Version": "0.1.11",
   "baseCommit": "59651c1761f6c63e9b6056839067066968e6a406",
   "sourceRef": "working-tree",
-  "addedFileCount": 196,
-  "modifiedFileCount": 174,
+  "addedFileCount": 199,
+  "modifiedFileCount": 175,
   "excludedPaths": [
     "apps/web/src/components/omnitrix/.omni-shot-collapsed.png",
     "apps/web/src/components/omnitrix/.omni-shot-wheel-open.png"
@@ -74,9 +74,9 @@
     },
     {
       "file": "03-web.patch",
-      "sha256": "653c431fdf34df379c8fe7c3bb8ab65c57d175229f6977e49af21db60c18847c",
-      "bytes": 1458631,
-      "fileCount": 73,
+      "sha256": "55560a41c46b7ed04d5ee8167de59207dcb97b3bac4aca72e07109d976db44bb",
+      "bytes": 1461393,
+      "fileCount": 74,
       "files": [
         "apps/web/index.html",
         "apps/web/src/bootstrap.ts",
@@ -114,6 +114,7 @@
         "apps/web/src/components/settings/AddProviderInstanceDialog.tsx",
         "apps/web/src/components/settings/ProjectIconPickerDialog.tsx",
         "apps/web/src/components/settings/ProjectSettingsPanel.browser.test.tsx",
+        "apps/web/src/components/settings/ProjectSettingsPanel.tsx",
         "apps/web/src/components/settings/ProviderSettingsPanel.tsx",
         "apps/web/src/components/settings/SettingsPanels.tsx",
         "apps/web/src/components/settings/SettingsScopeSentence.tsx",
@@ -777,6 +778,11 @@
       "bytes": 8683
     },
     {
+      "path": "apps/web/src/components/settings/CheckoutFolderStatus.tsx",
+      "sha256": "ef935d456c81653cde4760b9c83bb59f36eeee4bc0bb2f3f3c945b0f6b727e95",
+      "bytes": 2663
+    },
+    {
       "path": "apps/web/src/components/settings/CustomUpdateSection.tsx",
       "sha256": "0b0e1264f084b00215397402585fd88cacf6a247addfb5972290d8e11ce52500",
       "bytes": 9249
@@ -800,6 +806,16 @@
       "path": "apps/web/src/components/settings/ProviderImportSection.tsx",
       "sha256": "061aaeabae84dae5a8d502e8fc124fe4b6d4ee6b712ce2cadc724c07068cc5e2",
       "bytes": 13777
+    },
+    {
+      "path": "apps/web/src/components/settings/checkoutFolderStatus.logic.test.ts",
+      "sha256": "825b5f1b2a70610a388699b79c105de773c55553bfb75fc6459382ffe72f4e9d",
+      "bytes": 840
+    },
+    {
+      "path": "apps/web/src/components/settings/checkoutFolderStatus.logic.ts",
+      "sha256": "f1f4abc33ff9ceccc9e46849e8053af7eaabe4de05a268e143cb90735c848081",
+      "bytes": 833
     },
     {
       "path": "apps/web/src/components/settings/omnitrix/OmnitrixFeatureCard.tsx",
