@@ -6,14 +6,20 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
-import { type FormEvent, useMemo, useState } from "react";
+import { T, useGT, useMessages } from "gt-react";
+import { type FormEvent, useState } from "react";
 
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useThreadActions } from "~/hooks/useThreadActions";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { readProject, useQuietThreadShells, useThreadShell } from "~/state/entities";
-import { environmentServerConfigsAtom } from "~/state/server";
+import { environmentServerConfigsAtom, serverEnvironment } from "~/state/server";
+import { shellEnvironment } from "~/state/shell";
+import { useAtomCommand } from "~/state/use-atom-command";
+import {
+  revealInFileExplorerLabelForKind,
+  revealInFileExplorerLabelForOs,
+} from "~/components/preview/fileExplorerLabel";
 import { Button } from "./ui/button";
 import {
   Dialog,
@@ -53,13 +59,16 @@ function TurnIntoProjectDialog({
   const shells = useQuietThreadShells();
   const { turnThreadIntoProject } = useThreadActions();
   const handleNewThread = useNewThreadHandler();
+  const openInEditor = useAtomCommand(shellEnvironment.openInEditor);
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(threadRef.environmentId));
+  const resolveMessage = useMessages();
   const [name, setName] = useState(() => defaultProjectName(thread?.title ?? ""));
   const [state, setState] = useState<
     | { readonly status: "idle" | "creating" }
     | { readonly status: "failed"; readonly message: string }
   >({ status: "idle" });
 
-  const movingChats = useMemo(() => {
+  const movingChats = (() => {
     if (thread === null) return [];
     const scratchRoot = appAtomRegistry
       .get(environmentServerConfigsAtom)
@@ -72,7 +81,7 @@ function TurnIntoProjectDialog({
         return project !== null && isScratchProject(project, scratchRoot);
       },
     });
-  }, [shells, thread, threadRef.environmentId]);
+  })();
 
   const trimmedName = name.trim();
   const creating = state.status === "creating";
@@ -84,11 +93,37 @@ function TurnIntoProjectDialog({
     const result = await turnThreadIntoProject(threadRef, trimmedName);
     if (result._tag === "Success") {
       const projectId = result.value.projectId;
+      const folder = thread?.worktreePath;
+      const revealLabel =
+        folder &&
+        serverConfig?.shellRevealInFileManager === true &&
+        serverConfig.availableEditors.includes("file-manager")
+          ? serverConfig.shellRevealInFileManagerKind === undefined
+            ? revealInFileExplorerLabelForOs(serverConfig.environment.platform.os, resolveMessage)
+            : revealInFileExplorerLabelForKind(
+                serverConfig.shellRevealInFileManagerKind,
+                resolveMessage,
+              )
+          : null;
       onClose();
       toastManager.add({
         type: "success",
         title: gt("Project created"),
-        description: trimmedName,
+        description: folder ?? trimmedName,
+        ...(folder && revealLabel
+          ? {
+              data: {
+                secondaryActionProps: {
+                  children: revealLabel,
+                  onClick: () =>
+                    void openInEditor({
+                      environmentId: threadRef.environmentId,
+                      input: { cwd: folder, editor: "file-manager", reveal: true },
+                    }),
+                },
+              },
+            }
+          : {}),
         actionProps: {
           children: gt("New chat in project"),
           onClick: () => void handleNewThread(scopeProjectRef(threadRef.environmentId, projectId)),
@@ -124,44 +159,46 @@ function TurnIntoProjectDialog({
               <T>Give it a name. This chat becomes the first chat in the new project.</T>
             </DialogDescription>
           </DialogHeader>
-          <DialogPanel className="space-y-3">
-            <Input
-              autoFocus
-              aria-label={gt("Project name")}
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              onFocus={(event) => event.currentTarget.select()}
-              disabled={creating}
-            />
-            <p className="text-muted-foreground text-xs">
-              <T>Keeps this chat&apos;s files where they are.</T>
-            </p>
-            {movingChats.length > 0 ? (
-              <div className="text-muted-foreground text-xs">
-                <p>
-                  {movingChats.length === 1
-                    ? gt("1 other chat in this folder moves with it:")
-                    : gt("{count} other chats in this folder move with it:", {
-                        count: movingChats.length,
-                      })}
-                </p>
-                <ul className="mt-1 list-disc space-y-0.5 pl-4">
-                  {movingChats.slice(0, 5).map((chat) => (
-                    <li key={chat.id} className="truncate">
-                      {chat.title}
-                    </li>
-                  ))}
-                  {movingChats.length > 5 ? (
-                    <li>{gt("and {count} more", { count: movingChats.length - 5 })}</li>
-                  ) : null}
-                </ul>
-              </div>
-            ) : null}
-            {state.status === "failed" ? (
-              <p role="alert" className="text-destructive text-xs">
-                {state.message}
+          <DialogPanel>
+            <div className="flex flex-col gap-3">
+              <Input
+                autoFocus
+                aria-label={gt("Project name")}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                onFocus={(event) => event.currentTarget.select()}
+                disabled={creating}
+              />
+              <p className="text-muted-foreground text-xs">
+                <T>Keeps this chat&apos;s files where they are.</T>
               </p>
-            ) : null}
+              {movingChats.length > 0 ? (
+                <div className="text-muted-foreground text-xs">
+                  <p>
+                    {movingChats.length === 1
+                      ? gt("1 other chat in this folder moves with it:")
+                      : gt("{count} other chats in this folder move with it:", {
+                          count: movingChats.length,
+                        })}
+                  </p>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                    {movingChats.slice(0, 5).map((chat) => (
+                      <li key={chat.id} className="truncate">
+                        {chat.title}
+                      </li>
+                    ))}
+                    {movingChats.length > 5 ? (
+                      <li>{gt("and {count} more", { count: movingChats.length - 5 })}</li>
+                    ) : null}
+                  </ul>
+                </div>
+              ) : null}
+              {state.status === "failed" ? (
+                <p role="alert" className="text-destructive text-xs">
+                  {state.message}
+                </p>
+              ) : null}
+            </div>
           </DialogPanel>
           <DialogFooter>
             <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={creating}>

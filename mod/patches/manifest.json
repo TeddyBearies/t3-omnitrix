@@ -3,8 +3,8 @@
   "t3Version": "0.1.11",
   "baseCommit": "59651c1761f6c63e9b6056839067066968e6a406",
   "sourceRef": "working-tree",
-  "addedFileCount": 202,
-  "modifiedFileCount": 176,
+  "addedFileCount": 203,
+  "modifiedFileCount": 177,
   "excludedPaths": [
     "apps/web/src/components/omnitrix/.omni-shot-collapsed.png",
     "apps/web/src/components/omnitrix/.omni-shot-wheel-open.png"
@@ -74,9 +74,9 @@
     },
     {
       "file": "03-web.patch",
-      "sha256": "bd453c18b63ced9561bb72a4827d0080d807d5dc5e59bfdfc90e036fdce1f183",
-      "bytes": 1462755,
-      "fileCount": 75,
+      "sha256": "7c0b97d254f3a8248d8c1a83b7f3be4a1827b9a606d79f124f2d66f743877839",
+      "bytes": 1464830,
+      "fileCount": 76,
       "files": [
         "apps/web/index.html",
         "apps/web/src/bootstrap.ts",
@@ -112,6 +112,7 @@
         "apps/web/src/components/chat/useComposerAttachmentIntake.browser.test.tsx",
         "apps/web/src/components/chat/useComposerAttachmentIntake.ts",
         "apps/web/src/components/onboarding/WelcomePage.tsx",
+        "apps/web/src/components/settings/AcpSessionManagementSection.tsx",
         "apps/web/src/components/settings/AddProviderInstanceDialog.tsx",
         "apps/web/src/components/settings/ProjectIconPickerDialog.tsx",
         "apps/web/src/components/settings/ProjectSettingsPanel.browser.test.tsx",
@@ -455,8 +456,8 @@
     },
     {
       "path": "apps/web/src/components/TurnIntoProjectDialog.tsx",
-      "sha256": "8947feff6bc0cbbd1c33e81a4a0f20e7a2cbb43e0fd996052c5d0aa735205d7a",
-      "bytes": 6377
+      "sha256": "6998e118f9d6e6a9a5d7f7e5e36d37d76b00d74fe621e979bc676e1bb5d7c8b6",
+      "bytes": 7937
     },
     {
       "path": "apps/web/src/components/artifactScope.test.ts",
@@ -597,6 +598,11 @@
       "path": "apps/web/src/components/import/ProviderImportToastCoordinator.tsx",
       "sha256": "22ebb393153003c470f4fb91eb1fee57c8ddd7eaa55c76e548a4006a812414a0",
       "bytes": 12383
+    },
+    {
+      "path": "apps/web/src/components/import/SidebarImportChatsButton.tsx",
+      "sha256": "9866e24381b146767403240ff8882ba3ab2b71f0a7602f21fa862dc285829507",
+      "bytes": 1462
     },
     {
       "path": "apps/web/src/components/import/useEnableImportSource.ts",
