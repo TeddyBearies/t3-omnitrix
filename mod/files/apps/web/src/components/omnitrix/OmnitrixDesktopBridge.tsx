@@ -1024,6 +1024,11 @@ export function OmnitrixDesktopBridge() {
         persistOverlayPatch({ notch: { chatHeight } });
         return;
       }
+      if (action.type === "set-notch-clip-view") {
+        const clipView = patchOmnitrixNotchPrefs({ clipView: action.view }).clipView;
+        persistOverlayPatch({ notch: { clipView } });
+        return;
+      }
       if (action.type === "settle-thread") {
         void settleThreadMutation({
           environmentId: action.environmentId as EnvironmentId,

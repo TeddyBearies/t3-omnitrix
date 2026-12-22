@@ -73,6 +73,10 @@ function mount(
     },
     attachClips,
     sendMessage,
+    updateClip: async (op: string, id: string) => {
+      actions.push({ type: "update-clip", op, id });
+      return true;
+    },
     requestState: () => undefined,
   };
   // The page script expects its own global scope; run it as one function body.
@@ -1045,6 +1049,85 @@ describe("notch overlay page", () => {
 
     h.$("#openScreenshotsBtn").click();
     expect(h.actions.at(-1)).toEqual({ type: "open-screenshots-folder" });
+  });
+
+  it("switches Clips between grid, list and compact layouts and saves the choice", () => {
+    const h = mount();
+    h.emit("config", { notchEnabled: true, notchShowClips: true, notchClipView: "grid" });
+    h.emit("clipboard", [
+      { id: "t1", kind: "text", source: "clipboard", text: "hello world", preview: "hello world", copiedAt: "2026-12-22T00:00:00.000Z" },
+      { id: "i1", kind: "image", source: "clipboard", preview: "Image 10×10", thumb: "data:image/jpeg;base64,AAAA", copiedAt: "2026-12-22T00:00:00.000Z" },
+    ]);
+    h.$("#notchBand").click();
+    h.$('.tab[data-tab="clips"]').click();
+    expect(h.$(".clip-list")?.classList.contains("view-grid")).toBe(true);
+    expect(h.$('[data-clip-view="grid"]')?.getAttribute("aria-checked")).toBe("true");
+    expect(h.$('.clip-row[data-clip="t1"] .clip-tile-media')?.textContent).toBe("hello world");
+    expect(h.$('.clip-row[data-clip="i1"] .clip-tile-media img')?.getAttribute("src")).toBe("data:image/jpeg;base64,AAAA");
+
+    h.$('[data-clip-view="compact"]').click();
+    expect(h.actions.at(-1)).toEqual({ type: "set-notch-clip-view", view: "compact" });
+    expect(h.$(".clip-list")?.classList.contains("view-compact")).toBe(true);
+    expect(h.$(".clip-row img")).toBeNull();
+
+    h.$('[data-clip-view="comfy"]').click();
+    expect(h.$(".clip-list")?.classList.contains("view-comfy")).toBe(true);
+    expect(h.$('.clip-row[data-clip="i1"] img')?.getAttribute("src")).toBe("data:image/jpeg;base64,AAAA");
+  });
+
+  it("drives Clips from the keyboard, selects with ⌘-click, and offers Undo after removing", async () => {
+    const h = mount();
+    h.emit("config", { notchEnabled: true, notchShowClips: true });
+    const at = "2026-12-22T00:00:00.000Z";
+    const text = (id: string, value: string) => ({
+      id,
+      kind: "text",
+      source: "clipboard",
+      text: value,
+      preview: value.replaceAll("\n", " "),
+      copiedAt: at,
+    });
+    h.emit("clipboard", [
+      text("t1", "one\ntwo\nthree"),
+      text("t2", "second"),
+      { id: "f1", kind: "file", source: "drop", name: "notes.md", preview: "notes.md" },
+    ]);
+    h.$("#notchBand").click();
+    h.$('.tab[data-tab="clips"]').click();
+    // Only kinds that exist get a chip, each with its count.
+    const chips = h.$$("[data-clip-filter]").filter((el) => !el.hidden);
+    expect(chips.map((el) => el.textContent)).toEqual(["All", "Text2", "Files1"]);
+    expect(h.$('.clip-row[data-clip="t1"] .clip-meta')?.textContent).toBe("3 lines");
+    expect(h.$(".clip-row input[type=checkbox]")).not.toBeNull();
+    expect(h.$(".clip-list")?.classList.contains("selecting")).toBe(false);
+
+    key("ArrowDown");
+    key("ArrowDown");
+    expect(h.$(".clip-row.kb-active")?.getAttribute("data-clip")).toBe("t2");
+    key("Enter");
+    expect(h.actions.at(-1)).toEqual({ type: "update-clip", op: "copy", id: "t2" });
+    key("p");
+    expect(h.actions.at(-1)).toEqual({ type: "pin-clip", id: "t2", pinned: true });
+    key("1", { metaKey: true });
+    expect(h.actions.at(-1)).toEqual({ type: "update-clip", op: "copy", id: "t1" });
+
+    key("Backspace");
+    expect(h.actions.at(-1)).toEqual({ type: "update-clip", op: "remove", id: "t1" });
+    await Promise.resolve();
+    h.$('[data-act="undo-clips"]').click();
+    expect(h.actions.at(-1)).toEqual({ type: "update-clip", op: "restore", id: "" });
+    expect(h.$('[data-act="undo-clips"]')).toBeNull();
+
+    h.$('.clip-row[data-clip="t2"] .clip-text').dispatchEvent(
+      new MouseEvent("click", { bubbles: true, metaKey: true }),
+    );
+    expect(h.$(".clip-list")?.classList.contains("selecting")).toBe(true);
+    expect(h.$(".clip-foot .clip-count")?.textContent).toBe("1 selected");
+    h.$('.clip-row[data-clip="f1"] .clip-text').click();
+    expect(h.$(".clip-foot .clip-count")?.textContent).toBe("2 selected");
+    key("Escape");
+    expect(h.$(".clip-list")?.classList.contains("selecting")).toBe(false);
+    expect(h.$('[data-act="select-clips"]')).not.toBeNull();
   });
 
   it("answers single-select and custom questions directly inside the notch without bouncing to T3", () => {
