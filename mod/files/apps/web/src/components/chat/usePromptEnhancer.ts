@@ -42,7 +42,7 @@ import {
 } from "../../promptEnhancerStore";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import type { TimelineEntry } from "../../session-logic";
-import { registerCommands } from "../../shortcuts/registry";
+import { registerCommands } from "../../shortcuts/dispatcher";
 import type { ShortcutMatchContext } from "../../keybindings";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts";
 import type { ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";

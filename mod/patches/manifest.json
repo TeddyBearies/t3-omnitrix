@@ -1063,8 +1063,8 @@
     },
     {
       "path": "apps/web/src/components/chat/usePromptEnhancer.ts",
-      "sha256": "03e21683b511bebdffd8fcf0bb7b375cbea6b405fcea9474a7700a288c9a1af5",
-      "bytes": 17471
+      "sha256": "7612f9b968391c2dbb91501b21b9e36cf081facdd81fcbfc53f545e4d276de46",
+      "bytes": 17473
     },
     {
       "path": "apps/web/src/components/import/ImportChatsPrompt.tsx",
