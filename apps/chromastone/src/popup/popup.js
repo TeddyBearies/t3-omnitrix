@@ -1,8 +1,7 @@
 import { loadSettings, saveSettings } from '../core/settings.js';
-import { gooPanel, ufo } from './art.js';
+import { goopArt, gooPanel } from './art.js';
 import { faviconNode, siteStack } from './favicon.js';
 import { icon } from './icons.js';
-import { markSvg } from './mark.js';
 import { createGoopMotion } from './motion.js';
 import { GROUP_HEX, tabModel } from './tab-model.js';
 
@@ -554,10 +553,10 @@ async function init() {
   // It is drawn twice, small for reviewing a plan and tall for a result; CSS shows the one that fits.
   const wrap = h('div', { class: 'goo-wrap' }, gooPanel('compact', 146), gooPanel('tall', 272));
   const beam = h('div', { class: 'beam' }, h('i', { class: 'ring' }), h('i', { class: 'ring' }), h('i', { class: 'ring' }));
-  const saucer = h('div', { class: 'ufo', onclick: () => motion.poke() }, ufo());
-  $('#goo').append(wrap, beam, saucer);
+  const mascot = h('div', { class: 'mascot', onclick: () => motion.poke() });
+  $('#goo').append(wrap, beam, mascot);
+  mascot.append(await goopArt());
   motion = createGoopMotion(hero);
-  $('#logo').append(markSvg(20));
   $('#btn-settings').append(icon('sliders'));
   motion.rise();
   motion.wake();

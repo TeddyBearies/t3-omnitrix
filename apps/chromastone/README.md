@@ -84,12 +84,17 @@ Name unnamed groups · Park stale tabs (collapse tabs untouched for 3/7/14 days)
 
 ## The look
 
-The top of the popup is one blob of Goop's slime, drawn in `src/popup/art.js` with no image files: a flame-shaped spike,
-lumpy flanks, a bead flung off on a thin neck, uneven finger drips, a lime edge on the lit side and shadow on the other.
-His saucer hovers over it, does the scanning, and draws the slime up like a magnet. Below it, the type and near-black surfaces match the T3 Omnitrix app.
+Two pieces of supplied artwork, used as they are, live in `src/art/`:
+
+- `chromastone.svg` is the logo (toolbar icons, header, the Omnitrix card). The popup's shell takes its armour violets,
+  crystal pink and cut corners from it.
+- `goop.svg` is Goop under his projector. He does the scanning.
+
+Goop's part stays green: under him is one blob of slime (drawn in `src/popup/art.js`) with a flame-shaped spike, lumpy
+flanks and uneven finger drips, then the group ticks and **Goop it**. Type follows the T3 Omnitrix app.
 
 - **It moves like slime.** It pours in when the popup opens, braces and springs back when you press **Goop it**, and catches
-  droplets in your group colours. The saucer's ports and beam take the colour of the group you point at.
+  droplets in your group colours. The projector's lights and beam take the colour of the group you point at.
 - **The run shows itself.** Afterwards the goo grows and holds one chip per group it made.
 - **The goo meter** shows every tab as a slice, in the colour Chrome will give its group. Hover a row and its slice lights up.
 - **Costs next to nothing to leave open.** No animation runs forever once your tabs are read, gestures stop after 20 seconds
@@ -97,7 +102,7 @@ His saucer hovers over it, does the scanning, and draws the slime up like a magn
 
 <img src="docs/preview.png" width="250" alt="Reviewing a plan" /> <img src="docs/done.png" width="250" alt="After reshaping" /> <img src="docs/preview-light.png" width="250" alt="Light mode" />
 
-<img src="docs/scanning.png" width="250" alt="The saucer scanning" /> <img src="docs/settings.png" width="250" alt="Settings" />
+<img src="docs/scanning.png" width="250" alt="Goop reading the tabs" /> <img src="docs/settings.png" width="250" alt="Settings" />
 
 Chrome tab-group titles are plain text, so they carry **no emoji by default**. If you like a glyph on collapsed groups, turn on
 **Settings → Emoji in group names**.
@@ -109,10 +114,10 @@ published to the Chrome Web Store) is planned in [docs/OMNITRIX-INTEGRATION-PLAN
 
 ```sh
 pnpm install       # from the repo root; only needed for tests and icon generation
-npm test           # 48 unit tests incl. a 200-session fuzz run and a 1,500-tab performance check
+npm test           # 50 unit tests incl. a 200-session fuzz run and a 1,500-tab performance check
 npm run e2e        # loads the real extension into an isolated Chromium and drives it (15 scenarios)
 E2E_SCHEME=light npm run e2e   # the same run with the OS in light mode (the popup follows it)
-npm run icons      # regenerate icons/ from the SVG in tools/make-icons.mjs
+npm run icons      # regenerate icons/ from src/art/chromastone.svg
 npm run pack       # dist/chromastone-<version>.zip, ready for the Chrome Web Store or an Omnitrix release
 node tools/demo-plan.mjs trip   # print what Goop would do for a sample session
 ```
@@ -123,7 +128,8 @@ src/background.js          service worker: scan / apply / undo, shortcut, auto-t
 src/core/plan.js           the planner (pure, no chrome.* calls)
 src/core/{analyze,taxonomy,topics,text,url}.js
 src/core/apply.js          the only code that changes tabs: snapshot, apply, undo
-src/popup/                 the goo and saucer (art.js), how they move (motion.js), goo meter data, site logos, header mark, icons
+src/popup/                 the goo and Goop (art.js), how they move (motion.js), goo meter data, site logos, icons
+src/art/                   chromastone.svg and goop.svg, the artwork as supplied
 test/                      unit tests, fixtures, and test/e2e
 ```
 

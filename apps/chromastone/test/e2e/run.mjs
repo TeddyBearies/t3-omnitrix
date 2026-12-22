@@ -53,6 +53,7 @@ const context = await chromium.launchPersistentContext(PROFILE, {
   headless: true,
   colorScheme: process.env.E2E_SCHEME === 'light' ? 'light' : 'dark', // the popup follows the OS theme
   viewport: { width: 1100, height: 700 },
+  deviceScaleFactor: Number(process.env.E2E_SCALE || 1), // 2 for the README's screenshots
   args: [
     `--disable-extensions-except=${ROOT}`,
     `--load-extension=${ROOT}`,
@@ -412,7 +413,8 @@ try {
     ]);
     await openPopup();
 
-    assert.ok(await popup.$('.hero .goo-art') && (await popup.$('.hero .ufo .ufo-art')), 'the goo and its saucer are on the hero');
+    assert.ok((await popup.$('.hero .goo-art')) && (await popup.$('.hero .mascot .goop-art #slime')), 'the goo and Goop are on the hero');
+    await popup.waitForFunction(() => document.querySelector('.brand .logo')?.naturalWidth > 0); // the logo file loads
     assert.equal(await popup.$eval('.brand .form', (e) => e.textContent), 'Goop');
     // The popup has to cost nothing to leave open: once it has read the tabs, no animation may run forever.
     const forever = () => popup.evaluate(() => document.getAnimations().filter((a) => a.effect.getComputedTiming().iterations === Infinity).map((a) => a.animationName));
@@ -521,7 +523,7 @@ try {
     assert.equal(await popup.$eval('#meter', (e) => e.hidden), true, 'no empty meter on an error');
     await popup.evaluate(() => sessionStorage.removeItem('forceScanError'));
 
-    // Reading: the saucer beams down while the tabs are read.
+    // Reading: the projector beams down while the tabs are read.
     await popup.evaluate(() => sessionStorage.setItem('slowScan', '1'));
     await popup.goto(POPUP, { waitUntil: 'domcontentloaded' });
     await popup.waitForSelector('.goop.scanning');

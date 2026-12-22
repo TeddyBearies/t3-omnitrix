@@ -1,6 +1,4 @@
-import { LIGHT_STEP } from './art.js';
-
-// How the goo and the saucer move. Nothing here loops: a gesture plays once and then nothing is drawn until the next
+// How the goo and Goop move. Nothing here loops: a gesture plays once and then nothing is drawn until the next
 // one, and after a while with nobody touching the popup they stop altogether. (The only loops are in popup.css, while
 // tabs load.) Big moves are transforms on whole layers, so the slime is never redrawn for them.
 
@@ -18,10 +16,10 @@ export function createGoopMotion(hero) {
   /** The goo has one drawing per layout; this is the one on screen. */
   const shown = (selector) => [...hero.querySelectorAll(selector)].find((el) => el.offsetParent !== null);
   const play = (el, frames, options) => (el && !still() ? el.animate(frames, options) : null);
-  /** What the saucer's magnet draws up, in the layout on screen. */
-  const magnet = () => shown('.goo-size')?.querySelector('.goo-pull');
   const goo = part('.goo-wrap');
-  const saucer = part('.ufo');
+  const mascot = part('.mascot');
+  /** His body, which his projector draws upwards. */
+  const slime = () => part('#slime');
   let sloshed = null; // the held "braced to swallow" pose
   let timer = 0;
   let awakeUntil = 0;
@@ -29,13 +27,15 @@ export function createGoopMotion(hero) {
   const gestures = {
     bob: () => {
       const timing = { duration: 1100, easing: 'ease-in-out' };
-      play(saucer, [{ transform: 'none' }, { transform: 'translateY(-5px) rotate(-5deg)' }, { transform: 'translateY(-2px) rotate(4deg)' }, { transform: 'none' }], timing);
-      // The slime is tied to it, on the same clock: it stretches as the saucer climbs and leans where the nozzle goes.
-      play(magnet(), [{ transform: 'none' }, { transform: 'scaleY(1.16) skewX(-4deg)' }, { transform: 'scaleY(1.06) skewX(3deg)' }, { transform: 'none' }], timing);
+      play(mascot, [{ transform: 'none' }, { transform: 'translateY(-4px) rotate(-3deg)' }, { transform: 'translateY(-2px) rotate(2.5deg)' }, { transform: 'none' }], timing);
+      // on the same clock, his slime stretches up towards the projector
+      play(slime(), [{ transform: 'none' }, { transform: 'scale(0.96, 1.07)' }, { transform: 'scale(1.02, 0.98)' }, { transform: 'none' }], timing);
     },
-    /** The ports travel round the saucer. */
+    /** The projector's three lights run left to right. */
     spin: (turns = 1) =>
-      play(part('.ufo-lights'), [{ strokeDashoffset: 0 }, { strokeDashoffset: -LIGHT_STEP * turns }], { duration: 600 * turns, easing: 'ease-in-out' }),
+      hero.querySelectorAll('#projector-lights path').forEach((light, i) =>
+        play(light, [{ opacity: 1 }, { opacity: 0.15 }, { opacity: 1 }], { duration: 420, delay: i * 120, iterations: turns }),
+      ),
     ripple: () => play(goo, scales([1, 1], [1.012, 0.975, -1.2], [0.995, 1.012, 0.8], [1, 1]), { duration: 800, easing: 'ease-in-out' }),
     drip: () =>
       play(
@@ -49,7 +49,7 @@ export function createGoopMotion(hero) {
       ),
   };
 
-  /** The saucer beams down and a line of light runs through the goo: "I have read this". */
+  /** The projector beams down and a line of light runs through the goo: "I have read this". */
   const scanOnce = () => {
     play(part('.beam'), [{ opacity: 0, transform: 'rotate(16deg)' }, { opacity: 0.9, offset: 0.25 }, { opacity: 0.9, offset: 0.75 }, { opacity: 0, transform: 'rotate(-16deg)' }], {
       duration: 800,
@@ -59,11 +59,6 @@ export function createGoopMotion(hero) {
     play(line, [{ transform: 'translateY(-36px)', opacity: 1 }, { transform: `translateY(${line?.parentNode.offsetHeight ?? 0}px)`, opacity: 1 }], { duration: 750, easing: 'ease-in' });
     hero.querySelectorAll('.ring').forEach((ring, i) =>
       play(ring, [{ transform: 'translateY(0) scale(0.2)', opacity: 0 }, { opacity: 1, offset: 0.25 }, { transform: 'translateY(96px) scale(1)', opacity: 0 }], { duration: 620, delay: i * 130, easing: 'ease-in' }),
-    );
-    play(
-      part('.ufo-orbit'),
-      [{ strokeDashoffset: 0, opacity: 0 }, { opacity: 1, offset: 0.2 }, { opacity: 1, offset: 0.75 }, { strokeDashoffset: -150, opacity: 0 }],
-      { duration: 900, easing: 'ease-in-out' },
     );
     gestures.spin(2);
   };
@@ -90,12 +85,12 @@ export function createGoopMotion(hero) {
     surge,
     scanOnce,
 
-    /** The entrance: the goo pours up and the saucer flies in over it. */
+    /** The entrance: the goo pours up and Goop flies in over it. */
     rise() {
       play(goo, scales([1.08, 0.36, -9], [0.96, 1.12, 3.5], [1.015, 0.96, -1.5], [1, 1]), { duration: 640, easing: 'ease-out' });
-      play(saucer, [{ transform: 'translate(150px, -8px) rotate(18deg)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 520, easing: 'cubic-bezier(0.2, 1.3, 0.4, 1)' });
-      // and as it arrives, the slime jumps up to meet it
-      play(magnet(), [{ transform: 'scaleY(0.15)' }, { transform: 'scaleY(1.3)', offset: 0.65 }, { transform: 'none' }], { duration: 460, delay: 400, easing: 'ease-out', fill: 'backwards' });
+      play(mascot, [{ transform: 'translate(150px, -8px) rotate(18deg)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 520, easing: 'cubic-bezier(0.2, 1.3, 0.4, 1)' });
+      // and as he arrives, his slime drops and settles
+      play(slime(), [{ transform: 'scale(0.9, 1.12)' }, { transform: 'scale(1.08, 0.9)', offset: 0.6 }, { transform: 'none' }], { duration: 460, delay: 400, easing: 'ease-out' });
     },
 
     /** Brace to swallow, and hold it until surge(). */
@@ -114,7 +109,7 @@ export function createGoopMotion(hero) {
       if (!timer) schedule();
     },
 
-    /** Light the saucer in the colour of the group being pointed at; null to stop. */
+    /** Light the projector in the colour of the group being pointed at; null to stop. */
     point(color) {
       hero.classList.toggle('peek', !!color);
       if (color) hero.style.setProperty('--tint', color);
