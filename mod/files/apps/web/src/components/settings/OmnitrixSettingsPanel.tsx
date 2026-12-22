@@ -6,7 +6,7 @@ import {
   PanelTopIcon,
   RotateCcwIcon,
 } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { Children, useMemo, useState, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { useProjects } from "../../state/entities";
@@ -211,7 +211,7 @@ function FeatureCard({
       headerExtra={headerExtra}
       control={control}
     >
-      {children ?? configurePromptEnhancer}
+      {Children.toArray(children).length > 0 ? children : configurePromptEnhancer}
     </OmnitrixFeatureCard>
   );
 }

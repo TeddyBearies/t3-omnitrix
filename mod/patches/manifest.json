@@ -216,8 +216,8 @@
     },
     {
       "file": "05-packages.patch",
-      "sha256": "baf743284e570a0583fdb2ce2f3725b44bc494f1c052ace4ee195d78e1695acf",
-      "bytes": 171064,
+      "sha256": "941dba163c4e419508ff71c16de5227ff9c76f8184cc5d9e41f8b718a33b28be",
+      "bytes": 171038,
       "fileCount": 52,
       "files": [
         ".gitignore",
@@ -463,8 +463,8 @@
     },
     {
       "path": "apps/server/src/mcp/ExternalMcpHttp.test.ts",
-      "sha256": "080de80428e3bddbc1ecefd2cd6015c0e6ee02d0e67a07dac4207c118099c192",
-      "bytes": 18470
+      "sha256": "aad57e608a3986ee5c636e0acd104fe2ddffe798668ebd20eb5d34544d563875",
+      "bytes": 18478
     },
     {
       "path": "apps/server/src/mcp/ExternalMcpHttp.ts",
@@ -473,8 +473,8 @@
     },
     {
       "path": "apps/server/src/mcp/ExternalMcpService.test.ts",
-      "sha256": "413d6de9479740777675aab21a85cf2d65f9ffb2b03c88d84b3b72380ac5409d",
-      "bytes": 14707
+      "sha256": "7e5a81300eabe01f1b313d0bb1f43b548a817670317b7c2239888783c7c891f7",
+      "bytes": 14715
     },
     {
       "path": "apps/server/src/mcp/ExternalMcpService.ts",
@@ -1378,8 +1378,8 @@
     },
     {
       "path": "apps/web/src/components/settings/OmnitrixSettingsPanel.tsx",
-      "sha256": "c0cdcc534114ec7703b13ffcd666739b0d1d2e07d577306281ef0cf04c8135f0",
-      "bytes": 30228
+      "sha256": "dbf334e8acb8bfd93c83c030fca8368c13816945d35e5667e35620db732690b8",
+      "bytes": 30277
     },
     {
       "path": "apps/web/src/components/settings/PromptEnhancerSettings.tsx",
@@ -2028,8 +2028,8 @@
     },
     {
       "path": "packages/shared/src/brainstormBoard.test.ts",
-      "sha256": "704e271a168a59acda304d8894176bb1827f774ceb1960e4e3876e6166bf91f4",
-      "bytes": 3881
+      "sha256": "8f26b3b87be1822e5a1ecc5a4f95f972a34e4a85ef60bf7cd8330f37c9030b9e",
+      "bytes": 3889
     },
     {
       "path": "packages/shared/src/brainstormBoard.ts",

@@ -2987,7 +2987,7 @@ index 37cedde2e9a183592c07b338e0b1d1f5057b9e0e..5fd682343d14f065e33e7c5c6f497325
      instanceId,
      displayName,
 diff --git a/packages/provider-opencode/src/server/v2/adapter.ts b/packages/provider-opencode/src/server/v2/adapter.ts
-index 9815a3caa96bf8ef5ac229dd87466d9ca4191a11..4d7c3f153e4eb736fa88fe9ca66d2fa2aa1cf536 100644
+index 9815a3caa96bf8ef5ac229dd87466d9ca4191a11..2b3a6e4ceeb9e255697282876e0f342931185172 100644
 --- a/packages/provider-opencode/src/server/v2/adapter.ts
 +++ b/packages/provider-opencode/src/server/v2/adapter.ts
 @@ -41,6 +41,7 @@ import {
@@ -3112,13 +3112,13 @@ index 9815a3caa96bf8ef5ac229dd87466d9ca4191a11..4d7c3f153e4eb736fa88fe9ca66d2fa2
 +          Effect.catch((cause) =>
 +            Effect.gen(function* () {
 +              const response = OpenCode2Server.httpFailureOf(cause)?.response;
-+              if (response?.status !== 500) return yield* Effect.fail(cause);
++              if (response?.status !== 500) return yield* cause;
 +              const body = yield* response.text.pipe(
 +                Effect.timeout("2 seconds"),
 +                Effect.orElseSucceed(() => ""),
 +              );
 +              if (!/\bDirectoryAccessDeniedError\b|\bAccess denied to directory:/u.test(body)) {
-+                return yield* Effect.fail(cause);
++                return yield* cause;
 +              }
 +              return yield* new ProviderSetupError({
 +                instanceId,
