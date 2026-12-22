@@ -601,7 +601,7 @@ index f6062475ac25b09d5adc5ff71b6bec1872b6f2ef..9d4b646d9f6be63ed6ad8dcb0ec9618e
        chip
      ) : (
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..6f2b686a381797910613066b128ef610b0efd700 100644
+index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..f7cca97e7825c4442601c49c6eb0731388f83679 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
 @@ -1,3 +1,5 @@
@@ -634,16 +634,15 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..6f2b686a381797910613066b128ef610
  import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
  import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
  import {
-@@ -312,6 +317,8 @@ import { useSideChat } from "./chat/useSideChat";
+@@ -312,6 +317,7 @@ import { useSideChat } from "./chat/useSideChat";
  import { useRemoteOpenState } from "~/remoteOpen";
  import { shouldShowOpenInPicker } from "./chat/OpenInPicker.logic";
  import { useOpenFavoriteEditorShortcut } from "./chat/OpenInPickerShortcut";
 +import { TesterHeaderButton } from "./tester/TesterHeaderButton";
-+import { useOmnitrixConfig } from "~/omnitrixConfig";
  import {
    PanelLayoutControls,
    type PanelLayoutControlsProps,
-@@ -2418,9 +2425,13 @@ export default function ChatView(props: ChatViewProps) {
+@@ -2418,9 +2424,13 @@ export default function ChatView(props: ChatViewProps) {
          branchPullRequest: activeThreadShell?.branchPullRequest ?? activeThread.branchPullRequest,
        })
      : null;
@@ -657,7 +656,7 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..6f2b686a381797910613066b128ef610
      addDiffSurfaceStable,
      addFilesSurfaceStable,
      addPullRequestSurfaceStable,
-@@ -3247,37 +3258,50 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3247,37 +3257,50 @@ export default function ChatView(props: ChatViewProps) {
      );
  
    const pendingSidebarFileDrops = useSidebarPendingFileDropStore((state) => state.pending);
@@ -722,11 +721,10 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..6f2b686a381797910613066b128ef610
    ]);
  
    const addDroppedFilesToComposer = useStableCallback(
-@@ -3366,11 +3390,21 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3366,11 +3389,20 @@ export default function ChatView(props: ChatViewProps) {
      onToggleThreadPanel: toggleThreadPanelStable,
      onToggleRightPanel: toggleRightPanelStable,
    } satisfies PanelLayoutControlsProps;
-+  const omnitrixConfig = useOmnitrixConfig();
 +  const testerEnabled = omnitrixConfig.modules.appTester.enabled;
    const panelToggleControls = (
 -    <PanelLayoutControls
@@ -748,7 +746,7 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..6f2b686a381797910613066b128ef610
    );
    const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
    const panelLayoutControls = (
-@@ -3438,12 +3472,32 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3438,12 +3470,32 @@ export default function ChatView(props: ChatViewProps) {
              ) : null}
              {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
              {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
@@ -781,7 +779,7 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..6f2b686a381797910613066b128ef610
                activeProject={activeProject ?? null}
                parentThreadLink={headerParentThreadLink}
                onOpenThread={onOpenRelatedThreadStable}
-@@ -3697,6 +3751,13 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3697,6 +3749,13 @@ export default function ChatView(props: ChatViewProps) {
                                  }
                                />
                              ) : null}
@@ -795,7 +793,7 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..6f2b686a381797910613066b128ef610
                              {!composerMounted ? null : (
                                <ChatComposer
                                  canOperateThread={canOperateThread}
-@@ -4108,6 +4169,10 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4108,6 +4167,10 @@ export default function ChatView(props: ChatViewProps) {
            onAddPullRequest={addPullRequestSurfaceStable}
            onAddPullRequests={addPullRequestsSurfaceStable}
            onAddDevice={addDeviceSurfaceStable}
@@ -806,7 +804,7 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..6f2b686a381797910613066b128ef610
            onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
            browserAvailable={canOperatePreview && browserAvailable}
            terminalAvailable={activeProject !== null && canOperateTerminal}
-@@ -4116,6 +4181,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4116,6 +4179,7 @@ export default function ChatView(props: ChatViewProps) {
            pullRequestAvailable={pullRequestSurfaceAvailable}
            pullRequestsAvailable={linkedItemsSurfaceAvailable}
            deviceAvailable={activeThreadRef !== null}
@@ -815,18 +813,10 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..6f2b686a381797910613066b128ef610
            sideChatDisabledReason={sideChatDisabledReason}
          >
 diff --git a/apps/web/src/components/CommandPalette.tsx b/apps/web/src/components/CommandPalette.tsx
-index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..cdc891f25b797b4807682f3c6ee00afc264b3c3e 100644
+index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..7e9a2682eb4ea99f80a6f6094bc97f023eb1ec7c 100644
 --- a/apps/web/src/components/CommandPalette.tsx
 +++ b/apps/web/src/components/CommandPalette.tsx
-@@ -1,6 +1,7 @@
- import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
- import { decodeMsg, msg, T, useGT, useMessages, Var } from "gt-react";
- import { m, type MessageResolver } from "../i18n/messages";
-+import { useOmnitrixConfig } from "~/omnitrixConfig";
- import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
- import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
- import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
-@@ -61,11 +62,13 @@ import {
+@@ -61,11 +61,13 @@ import {
  import { useLocation, useNavigate } from "@tanstack/react-router";
  import {
    ArrowLeftIcon,
@@ -840,7 +830,7 @@ index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..cdc891f25b797b4807682f3c6ee00afc
    FileSearchIcon,
    FolderGit2Icon,
    FolderIcon,
-@@ -84,6 +87,7 @@ import {
+@@ -84,6 +86,7 @@ import {
    TextSearchIcon,
    UserPlusIcon,
  } from "lucide-react";
@@ -848,7 +838,7 @@ index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..cdc891f25b797b4807682f3c6ee00afc
  import { openThreadFind } from "./chat/threadFindStore";
  import { dispatchPreviewAction } from "./preview/previewActionBus";
  import { previewBridge } from "./preview/previewBridge";
-@@ -98,7 +102,7 @@ import {
+@@ -98,7 +101,7 @@ import {
    type ReactNode,
  } from "react";
  import type { LegendListRef } from "@legendapp/list/react";
@@ -857,7 +847,7 @@ index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..cdc891f25b797b4807682f3c6ee00afc
  
  import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
  import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
-@@ -115,12 +119,14 @@ import {
+@@ -115,12 +118,14 @@ import {
    promptLinkRepositoryOf,
  } from "./promptLinks/copyPromptLink";
  import { useClientSettings } from "../hooks/useSettings";
@@ -872,7 +862,7 @@ index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..cdc891f25b797b4807682f3c6ee00afc
  import { useEnvironmentQuery } from "../state/query";
  import { serverEnvironment } from "../state/server";
  import { threadEnvironment } from "../state/threads";
-@@ -292,6 +298,7 @@ import { readIssueListPreferences } from "~/components/issue/issueListPreference
+@@ -292,6 +297,7 @@ import { readIssueListPreferences } from "~/components/issue/issueListPreference
  import { IssueGlyph } from "~/components/issue/issuePresentation";
  import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
  import { threadRecentUse } from "@t3tools/shared/paletteSearch";
@@ -880,7 +870,7 @@ index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..cdc891f25b797b4807682f3c6ee00afc
  
  const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
  const ADD_PROJECT_ENTRY_GROUP = "add-project";
-@@ -497,6 +504,7 @@ function OpenCommandPaletteDialog(props: {
+@@ -497,6 +503,7 @@ function OpenCommandPaletteDialog(props: {
      reportFailure: false,
    });
    const { environments } = useEnvironments();
@@ -888,15 +878,7 @@ index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..cdc891f25b797b4807682f3c6ee00afc
    const desktopLocalBootstraps = useDesktopLocalBootstraps();
    const primaryEnvironmentId = usePrimaryEnvironmentId();
    const availableSettingsSearchItems = useAvailableSettingsSearchItems();
-@@ -724,6 +732,7 @@ function OpenCommandPaletteDialog(props: {
-     : activeDraftThread
-       ? scopeThreadRef(activeDraftThread.environmentId, activeDraftThread.threadId)
-       : null;
-+  const omnitrixConfig = useOmnitrixConfig();
-   const activeThreadPreviewOpen = useRightPanelStore(
-     (state) => selectActiveRightPanel(state.byThreadKey, previewPanelThreadRef) === "preview",
-   );
-@@ -748,6 +757,26 @@ function OpenCommandPaletteDialog(props: {
+@@ -748,6 +755,26 @@ function OpenCommandPaletteDialog(props: {
    const canTriage =
      useAtomValue(serverEnvironment.prepareTriage.permissionAtom(triageEnvironmentId)) &&
      supportsTriage(triageEnvironmentId);
@@ -923,7 +905,7 @@ index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..cdc891f25b797b4807682f3c6ee00afc
    const currentProject = resolveCommandPaletteProject(
      projectByKey,
      currentProjectEnvironmentId,
-@@ -1405,6 +1434,33 @@ function OpenCommandPaletteDialog(props: {
+@@ -1405,6 +1432,33 @@ function OpenCommandPaletteDialog(props: {
      });
    }
  
@@ -957,7 +939,7 @@ index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..cdc891f25b797b4807682f3c6ee00afc
    if (activeThreadKey !== null && supportsThreadFind) {
      actionItems.push({
        kind: "action",
-@@ -1433,6 +1489,20 @@ function OpenCommandPaletteDialog(props: {
+@@ -1433,6 +1487,20 @@ function OpenCommandPaletteDialog(props: {
      });
    }
  
@@ -978,7 +960,7 @@ index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..cdc891f25b797b4807682f3c6ee00afc
    if (portForwardItem) actionItems.push(portForwardItem);
  
    const promptLinkTarget = paletteRouteTarget
-@@ -1548,6 +1618,33 @@ function OpenCommandPaletteDialog(props: {
+@@ -1548,6 +1616,33 @@ function OpenCommandPaletteDialog(props: {
      });
    }
  
@@ -6886,7 +6868,7 @@ index 9b8b388044f55d67c1bfd6d80c77f02f666975ce..3364207f0bafc1446d3df7b3b7a0f943
      return <DesktopUpdateDownloadingIcon percent={downloadPercent ?? null} />;
    }
 diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
-index 1dbc9b9fc6366629630f13742cf4ef9954692c81..0e7202f790aa94d37f2695566a69935a58db2b5c 100644
+index 1dbc9b9fc6366629630f13742cf4ef9954692c81..9f0918d0b6e7413fac743b8209591005e40fe8ec 100644
 --- a/apps/web/src/components/sidebar/SidebarChrome.tsx
 +++ b/apps/web/src/components/sidebar/SidebarChrome.tsx
 @@ -1,4 +1,11 @@
@@ -6911,20 +6893,19 @@ index 1dbc9b9fc6366629630f13742cf4ef9954692c81..0e7202f790aa94d37f2695566a69935a
  import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
  import { readIssueListPreferences } from "../issue/issueListPreferences";
  import { IssueGlyph } from "../issue/issuePresentation";
-@@ -41,6 +50,12 @@ import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
+@@ -41,6 +50,11 @@ import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
  import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
  import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
  import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 +import { useOmnitrixConfig } from "~/omnitrixConfig";
 +import { useTotalTesterOpenBugs } from "~/state/testerAtoms";
-+import { useOmnitrixConfig } from "~/omnitrixConfig";
 +import { openBrainstorm } from "~/components/brainstorm/brainstormPopupStore";
 +import { readProjects, readThreadShells } from "~/state/entities";
 +import { toastManager } from "../ui/toast";
  import { observeResize } from "~/lib/observeResize";
  
  export const SidebarChromeHeader = memo(function SidebarChromeHeader({
-@@ -225,6 +240,47 @@ function SidebarUtilityItem({
+@@ -225,6 +239,47 @@ function SidebarUtilityItem({
    );
  }
  
@@ -6972,7 +6953,7 @@ index 1dbc9b9fc6366629630f13742cf4ef9954692c81..0e7202f790aa94d37f2695566a69935a
  const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
    const navigate = useNavigate();
    const navigateToMainApp = useNavigateToMainApp();
-@@ -251,6 +307,25 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+@@ -251,6 +306,25 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
      closeMobileSidebar();
      void navigate({ to: "/issues", search: readIssueListPreferences() });
    };
@@ -6998,7 +6979,7 @@ index 1dbc9b9fc6366629630f13742cf4ef9954692c81..0e7202f790aa94d37f2695566a69935a
    const handleSettingsClick = () => {
      closeMobileSidebar();
      void navigate({ to: "/settings" });
-@@ -286,6 +361,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+@@ -286,6 +360,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
              label={gt("Settings")}
              onClick={handleSettingsClick}
            />
@@ -7012,7 +6993,7 @@ index 1dbc9b9fc6366629630f13742cf4ef9954692c81..0e7202f790aa94d37f2695566a69935a
            {pullRequestsSupported ? (
              <SidebarUtilityItem
                icon={<PullRequestGlyph.pullRequest />}
-@@ -300,11 +382,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+@@ -300,11 +381,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
                onClick={handleIssuesClick}
              />
            ) : null}
@@ -7026,7 +7007,7 @@ index 1dbc9b9fc6366629630f13742cf4ef9954692c81..0e7202f790aa94d37f2695566a69935a
          </>
        )}
        <SidebarThreadUndoNotice />
-@@ -322,3 +401,35 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
+@@ -322,3 +400,35 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
      </SidebarFooter>
    );
  });

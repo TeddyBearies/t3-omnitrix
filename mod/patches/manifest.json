@@ -91,8 +91,8 @@
     },
     {
       "file": "03-web.patch",
-      "sha256": "51f21849741421e265510e6868dba5f7f500d02860bb597f0935bb7abcbb68bf",
-      "bytes": 1662545,
+      "sha256": "221088d5e28aa8f9b6bb7778c4bdad5c4b05d04a4a1479d71781f7f1c3739596",
+      "bytes": 1661464,
       "fileCount": 95,
       "files": [
         "apps/web/index.html",
@@ -1273,8 +1273,8 @@
     },
     {
       "path": "apps/web/src/components/omnitrix/useOmnitrixActions.ts",
-      "sha256": "f123cb5aeb8b646649729edcdc97d77028f385c8de95721c08df30411b95ecba",
-      "bytes": 24782
+      "sha256": "3d04a12ec54721ffebe9c610b2c1ad83c7ff9331f6bbf8007a86b393cb268d59",
+      "bytes": 24726
     },
     {
       "path": "apps/web/src/components/omnitrix/useOmnitrixDialState.ts",

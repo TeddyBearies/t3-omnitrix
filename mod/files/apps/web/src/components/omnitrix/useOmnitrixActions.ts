@@ -40,7 +40,6 @@ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
 import { readOmnitrixConfig } from "~/omnitrixConfig";
-import { useRightPanelStore } from "~/rightPanelStore";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useLowestQuotaPercent } from "../usage/UsageHoverPreview";
 import { usageReserveEntries, usageReserveEnvironmentsAtom } from "../usage/usageReserveState";
