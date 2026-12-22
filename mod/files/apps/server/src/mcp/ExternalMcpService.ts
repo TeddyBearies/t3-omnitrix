@@ -56,7 +56,8 @@ const MAGICPATH_INSTRUCTIONS = `## MagicPath Brainstorm (connected via \`magicpa
 
 - Use the \`magicpath\` MCP tools when the user asks to ideate, mood board, sketch flows, draw wireframes, create UI screens, or turn designs into code.
 - Before generating or editing designs, call \`get_context\` (or read \`magicpath://guide\`) so you respect live canvas selection, active project state, and existing design tokens.
-- When the user mentions a selected frame or sketch on the Brainstorm canvas, inspect the active selection first rather than guessing.`;
+- When the user mentions a selected frame or sketch on the Brainstorm canvas, inspect the active selection first rather than guessing.
+- When building from a design, read the component's real source with the \`magicpath\` tools and start from that code, with its assets and animations. Never recreate a design from a screenshot or a description; if the source cannot be read, say so.`;
 
 export const EXTERNAL_MCP_DESCRIPTORS: Readonly<Record<ExternalMcpId, ExternalMcpDescriptor>> = {
   magicpath: {

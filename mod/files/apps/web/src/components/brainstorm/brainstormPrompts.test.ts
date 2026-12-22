@@ -5,6 +5,7 @@ import {
   base64ToUint8Array,
   BRAINSTORM_QUICK_PROMPTS,
   buildArtifactIdeationPrompt,
+  brainstormSnapshotFolder,
   buildBrainstormSnapshotFilename,
   bytesToDataUrl,
 } from "./brainstormPrompts";
@@ -43,6 +44,15 @@ describe("brainstormPrompts", () => {
     expect(buildBrainstormSnapshotFilename("https://www.magicpath.ai/", fixedDate)).toBe(
       "artifacts/brainstorm-www-magicpath-ai-20261220-090503.png",
     );
+  });
+
+  it("keeps each scope's snapshots in its own folder", () => {
+    const fixedDate = new Date(2026, 11, 20, 9, 5, 3);
+    expect(brainstormSnapshotFolder("project")).toBe("artifacts/brainstorm/project");
+    expect(brainstormSnapshotFolder("Chat 1A2B/../x")).toBe("artifacts/brainstorm/chat-1a2b-x");
+    expect(
+      buildBrainstormSnapshotFilename("https://www.magicpath.ai/projects/checkout_v2", fixedDate, "chat-1a2b3c4d"),
+    ).toBe("artifacts/brainstorm/chat-1a2b3c4d/checkout-v2-20261220-090503.png");
   });
 
   it("round-trips bytes between base64 and data URL", () => {

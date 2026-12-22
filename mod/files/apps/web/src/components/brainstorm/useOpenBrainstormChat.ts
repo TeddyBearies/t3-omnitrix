@@ -53,5 +53,9 @@ export function useOpenBrainstormChat(environmentId: EnvironmentId, projectId: P
     });
   };
 
-  return { openChat, openProjectChat };
+  /** A new chat with the message ready but not sent, so any model can be picked first. */
+  const draftChat = async (prompt: string) =>
+    (await startThread(scopeProjectRef(environmentId, projectId), { prompt })) !== null;
+
+  return { openChat, openProjectChat, draftChat };
 }

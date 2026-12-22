@@ -40,8 +40,34 @@ export const BOARD_MOVES: ReadonlyArray<BoardMove> = [
   },
 ];
 
-export const BUILD_PROMPT =
-  "The plan is approved. Go ahead and build it now, starting with the first step. Tell me when each step is done.";
+const DESIGN_RULE =
+  "Draw it on the open MagicPath board with the MagicPath tools, then say in a line or two what you did. If MagicPath is not available to you, say so and describe it instead.";
+
+/** Shortcuts while MagicPath is the surface on screen. */
+export const DESIGN_MOVES: ReadonlyArray<BoardMove> = [
+  {
+    id: "screens",
+    label: msg("Draw screens"),
+    prompt: `Sketch the main screens for what we are working on as frames on my open MagicPath board, using this project's visual style. If I have a sketch or a note selected there, work from it. ${DESIGN_RULE}`,
+  },
+  {
+    id: "directions",
+    label: msg("3 directions"),
+    prompt: `Create three clearly different visual directions side by side on my open MagicPath board, then list the trade-offs in a few lines. ${DESIGN_RULE}`,
+  },
+  {
+    id: "flow",
+    label: msg("Map the flow"),
+    prompt: `Lay out the user flow as connected screens on my open MagicPath board, starting from what my notes (brainstorm_context) and this project's specs say. ${DESIGN_RULE}`,
+  },
+  {
+    id: "plan",
+    label: msg("Make a plan"),
+    plan: true,
+    prompt:
+      "Look at the MagicPath board I have open and my notes (brainstorm_context), favouring what I starred, and write a short plan for what to build: what to do first, what each step needs, and what could go wrong. Name each MagicPath component a step is built from. Do not change any files yet.",
+  },
+];
 
 const about = (items: ReadonlyArray<BrainstormItem>) =>
   items.length === 0
@@ -51,6 +77,14 @@ const about = (items: ReadonlyArray<BrainstormItem>) =>
 /** What the user typed, plus a note of what is selected, so "these" means something. */
 export function askPrompt(text: string, selected: ReadonlyArray<BrainstormItem>): string {
   return `${text.trim()}${about(selected)}\n\nThe board is open beside this chat. ${BOARD_RULE}`;
+}
+
+/**
+ * What the user typed while MagicPath is on screen. It goes as written: the turn's board note
+ * already tells the model MagicPath is the main board, so the message stays the user's words.
+ */
+export function askDesignPrompt(text: string): string {
+  return text.trim();
 }
 
 export function expandPrompt(item: BrainstormItem): string {
@@ -77,3 +111,9 @@ export const SELECTION_MOVES: ReadonlyArray<BoardMove> = [
     prompt: "Write a short plan to build the selected items. Do not change any files yet.",
   },
 ];
+
+/** A quick action with whatever was typed alongside it, so those words are not lost. */
+export function withNote(move: BoardMove, text: string): BoardMove {
+  const note = text.trim();
+  return note === "" ? move : { ...move, prompt: `${note}\n\n${move.prompt}` };
+}

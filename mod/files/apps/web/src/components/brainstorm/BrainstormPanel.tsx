@@ -9,6 +9,7 @@ import type {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
+import { T, Var } from "gt-react";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -22,11 +23,13 @@ import {
   Loader2Icon,
   Maximize2Icon,
   MessageSquarePlusIcon,
+  MoreHorizontalIcon,
   Minimize2Icon,
   MonitorIcon,
   PlusIcon,
   RotateCwIcon,
   Settings2Icon,
+  StickyNoteIcon,
   XIcon,
   ZapIcon,
 } from "lucide-react";
@@ -66,7 +69,7 @@ import type { Project } from "~/types";
 import { toastManager } from "../ui/toast";
 import { BrainstormArtifactsTray } from "./BrainstormArtifactsTray";
 import { BRAINSTORM_BOARD_PRESETS, type BrainstormBoardPreset } from "./brainstormBoards";
-import { readScope } from "./brainstormScopes";
+import { parseScopeKey, readScope } from "./brainstormScopes";
 import { BrainstormScopeBar } from "./BrainstormScopeBar";
 import { useBrainstormScope } from "./useBrainstormScope";
 import {
@@ -74,6 +77,7 @@ import {
   base64ToUint8Array,
   BRAINSTORM_QUICK_PROMPTS,
   buildArtifactIdeationPrompt,
+  brainstormSnapshotFolder,
   buildBrainstormSnapshotFilename,
   bytesToDataUrl,
 } from "./brainstormPrompts";
@@ -97,6 +101,11 @@ function BoardKindIcon({
 
 interface BrainstormPanelProps {
   readonly threadRef?: ScopedThreadRef | null;
+  /**
+   * The chat this board talks to: drafts, snapshots and "send to Brainstorm" go there. It is
+   * `threadRef` unless given, so the pop-up can name its own chat without moving the scope.
+   */
+  readonly chatRef?: ScopedThreadRef | null;
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly visible: boolean;
@@ -104,17 +113,27 @@ interface BrainstormPanelProps {
   readonly standalone?: boolean;
   /** Where the page sits above the rest of the app. */
   readonly zIndex?: number;
+  /** Lets the tray put an artifact or clip on the notes board too. */
+  readonly onAddArtifactToNotes?: ((project: Project, item: ArtifactItem) => void) | undefined;
+  readonly onAddClipToNotes?: ((clip: DesktopOmnitrixClip) => void) | undefined;
+  /** Lets a snapshot of the page go straight onto the notes board. */
+  readonly onSnapshotToNotes?: ((base64: string) => Promise<void> | void) | undefined;
 }
 
 export function BrainstormPanel({
   threadRef = null,
+  chatRef: chatRefProp,
   environmentId,
   projectId,
   visible,
   standalone = false,
   zIndex,
+  onAddArtifactToNotes,
+  onAddClipToNotes,
+  onSnapshotToNotes,
 }: BrainstormPanelProps) {
   const projectRef = scopeProjectRef(environmentId, projectId);
+  const chatRef = chatRefProp === undefined ? threadRef : chatRefProp;
   const scope = useBrainstormScope({ environmentId, projectId, threadRef });
   // The board store is keyed by whichever level is on screen.
   const projectKey = scope.scopeKey;
@@ -136,6 +155,10 @@ export function BrainstormPanel({
     [boardsByProjectKey, projectKey, urlByProjectKey],
   );
   const activeBoard = resolveActiveBoard(projectBoards);
+  const shownChatId = parseScopeKey(projectKey).threadId;
+  // In the pop-up the board you are on decides, even while it borrows the project's page.
+  const filesChatId = standalone ? (threadRef?.threadId ?? null) : shownChatId;
+  const snapshotScope = filesChatId === null ? "project" : `chat-${filesChatId.slice(0, 8)}`;
   const activeProvider = BRAINSTORM_BOARD_PROVIDERS[activeBoard.kind];
   const runtimeTabId = brainstormRuntimeTabId(projectKey, activeBoard.id);
 
@@ -146,7 +169,7 @@ export function BrainstormPanel({
       selectThreadRightPanelState(state.byThreadKey, threadRef).maximized === true,
   );
   const project = useProject(projectRef);
-  const threadShell = useThreadShell(threadRef);
+  const threadShell = useThreadShell(chatRef);
   const threadIsRunning = threadRuntimeIsActive(threadShell?.runtime ?? null);
   const preparedConnection = usePreparedConnection(environmentId);
   const httpBaseUrl =
@@ -167,7 +190,7 @@ export function BrainstormPanel({
 
   const [mcpSnapshot, setMcpSnapshot] = useState<ExternalMcpStatusSnapshot | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
-  const [captureBusy, setCaptureBusy] = useState<"artifacts" | "chat" | null>(null);
+  const [captureBusy, setCaptureBusy] = useState<"artifacts" | "chat" | "notes" | null>(null);
   const [trayBusyKey, setTrayBusyKey] = useState<string | null>(null);
   const [editingUrl, setEditingUrl] = useState(false);
   const [urlDraft, setUrlDraft] = useState(activeBoard.url);
@@ -240,7 +263,7 @@ export function BrainstormPanel({
   }, [mcpSnapshot?.state, refreshMcpStatus, threadIsRunning, visible]);
 
   const activeThreadActivity =
-    mcpSnapshot?.activeThreads.find((entry) => entry.threadId === threadRef?.threadId) ?? null;
+    mcpSnapshot?.activeThreads.find((entry) => entry.threadId === chatRef?.threadId) ?? null;
   const inFlightCount = activeThreadActivity?.inFlightCount ?? 0;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- triggers a single finite 350ms flash when a new MagicPath MCP tool call starts
@@ -255,15 +278,16 @@ export function BrainstormPanel({
 
   const insertPromptIntoChat = useCallback(
     (addition: string, toastTitle?: string) => {
-      if (!threadRef) return;
-      const existing = readComposerDraftPrompt(threadRef) ?? "";
+      if (!chatRef) return;
+      const existing = readComposerDraftPrompt(chatRef) ?? "";
       const next = appendBrainstormPrompt(existing, addition);
-      useComposerDraftStore.getState().setPrompt(threadRef, next);
+      useComposerDraftStore.getState().setPrompt(chatRef, next);
+      useBrainstormStore.getState().markStep("bring");
       if (toastTitle) {
         toastManager.add({ type: "success", title: toastTitle });
       }
     },
-    [threadRef],
+    [chatRef],
   );
 
   const dropWorkspaceImageToCanvas = useCallback(
@@ -306,6 +330,7 @@ export function BrainstormPanel({
         const pngBlob = await readMediaPng(url);
         const dataUrl = bytesToDataUrl(new Uint8Array(await pngBlob.arrayBuffer()), "image/png");
         await previewBridge.pasteImageToTab({ tabId: runtimeTabId, dataUrl });
+        useBrainstormStore.getState().markStep("bring");
         toastManager.add({
           type: "success",
           title: `Dropped ${name} onto ${activeBoard.title}`,
@@ -341,6 +366,7 @@ export function BrainstormPanel({
         if (imageFile) {
           const dataUrl = bytesToDataUrl(new Uint8Array(imageFile.data), imageFile.mimeType);
           await previewBridge.pasteImageToTab({ tabId: runtimeTabId, dataUrl });
+          useBrainstormStore.getState().markStep("bring");
           toastManager.add({
             type: "success",
             title: `Dropped ${label ?? imageFile.name} onto ${activeBoard.title}`,
@@ -348,7 +374,7 @@ export function BrainstormPanel({
           return;
         }
         const text = contents.texts.filter(Boolean).join("\n\n").trim();
-        if (text && threadRef) {
+        if (text && chatRef) {
           insertPromptIntoChat(text, "Added clip text to chat draft");
           return;
         }
@@ -366,18 +392,18 @@ export function BrainstormPanel({
         setTrayBusyKey(null);
       }
     },
-    [activeBoard.title, insertPromptIntoChat, runtimeTabId, threadRef],
+    [activeBoard.title, insertPromptIntoChat, runtimeTabId, chatRef],
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- executes pending Send-to-Brainstorm actions once the target board webview is attached and ready
   useEffect(() => {
-    if (!visible || !threadRef || !pendingAction) return;
+    if (!visible || !chatRef || !pendingAction) return;
     const needsLiveWebview =
       isElectron &&
       ((pendingAction.kind === "drop-artifact" && pendingAction.isImage) ||
         pendingAction.kind === "drop-clip");
     if (needsLiveWebview && runtimeState?.ready !== true) return;
-    const action = consumePendingAction(threadRef);
+    const action = consumePendingAction(chatRef);
     if (!action) return;
     if (action.kind === "drop-artifact") {
       if (action.isImage && isElectron) {
@@ -408,7 +434,7 @@ export function BrainstormPanel({
     pendingAction,
     runtimeState?.ready,
     setTrayOpen,
-    threadRef,
+    chatRef,
     visible,
   ]);
 
@@ -498,7 +524,7 @@ export function BrainstormPanel({
     try {
       const artifact = await previewBridge.captureScreenshot(runtimeTabId);
       const base64 = await previewBridge.readArtifactBase64(artifact.path);
-      const relativePath = buildBrainstormSnapshotFilename(activeUrl);
+      const relativePath = buildBrainstormSnapshotFilename(activeUrl, new Date(), snapshotScope);
       const saved = await writeFileCmd({
         environmentId: project.environmentId,
         input: {
@@ -514,6 +540,7 @@ export function BrainstormPanel({
         throw failure instanceof Error ? failure : new Error("Could not write snapshot artifact.");
       }
       setTrayRefreshNonce((n) => n + 1);
+      useBrainstormStore.getState().markStep("keep");
       toastManager.add({
         type: "success",
         title: "Saved Brainstorm snapshot",
@@ -534,8 +561,25 @@ export function BrainstormPanel({
     }
   };
 
+  const handleSnapshotToNotes = async () => {
+    if (!isElectron || !previewBridge || !onSnapshotToNotes) return;
+    setCaptureBusy("notes");
+    try {
+      const artifact = await previewBridge.captureScreenshot(runtimeTabId);
+      await onSnapshotToNotes(await previewBridge.readArtifactBase64(artifact.path));
+    } catch (err) {
+      toastManager.add({
+        type: "error",
+        title: "Could not add the snapshot to the notes",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setCaptureBusy(null);
+    }
+  };
+
   const handleSnapToChat = async () => {
-    if (!threadRef || !isElectron || !previewBridge) return;
+    if (!chatRef || !isElectron || !previewBridge) return;
     setCaptureBusy("chat");
     try {
       const artifact = await previewBridge.captureScreenshot(runtimeTabId);
@@ -544,9 +588,10 @@ export function BrainstormPanel({
       const filename = buildBrainstormSnapshotFilename(activeUrl).replace(/^artifacts\//, "");
       const file = new File([Uint8Array.from(bytes)], filename, { type: "image/png" });
       useSidebarPendingFileDropStore.getState().queuePendingFileDrop({
-        threadRef,
+        threadRef: chatRef,
         files: [file],
       });
+      useBrainstormStore.getState().markStep("keep");
       toastManager.add({
         type: "success",
         title: "Attached Brainstorm snapshot to chat",
@@ -584,7 +629,7 @@ export function BrainstormPanel({
   };
 
   const handleClipToChat = (clip: DesktopOmnitrixClip) => {
-    if (!threadRef) return;
+    if (!chatRef) return;
     if (clip.text && clip.text.trim().length > 0) {
       insertPromptIntoChat(clip.text, "Added clip text to chat draft");
       return;
@@ -597,7 +642,7 @@ export function BrainstormPanel({
       );
       if (files.length > 0) {
         useSidebarPendingFileDropStore.getState().queuePendingFileDrop({
-          threadRef,
+          threadRef: chatRef,
           files,
         });
         toastManager.add({ type: "success", title: "Attached clip to chat" });
@@ -675,8 +720,6 @@ export function BrainstormPanel({
           <BoardKindIcon kind={activeBoard.kind} className="size-3.5" />
         </span>
 
-        {!hasMultipleBoards ? addBoardMenu : null}
-
         {isElectron ? (
           <div className="flex shrink-0 items-center gap-0.5">
             <Button
@@ -731,7 +774,7 @@ export function BrainstormPanel({
           />
         </form>
 
-        {isMagicPathBoard ? (
+        {isMagicPathBoard && !standalone ? (
           connected ? (
             <Link
               to="/settings/omnitrix"
@@ -785,7 +828,7 @@ export function BrainstormPanel({
         )}
 
         <div className="flex shrink-0 items-center gap-0.5">
-          {threadRef ? (
+          {chatRef && !standalone ? (
             <Menu>
               <MenuTrigger
                 render={
@@ -816,60 +859,51 @@ export function BrainstormPanel({
           ) : null}
 
           {isElectron ? (
-            <>
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                disabled={captureBusy !== null || project === null}
-                onClick={() => void handleSnapshotToArtifacts()}
-                title="Snapshot canvas to project Artifacts"
-                aria-label="Snapshot canvas to project Artifacts"
+            <Menu>
+              <MenuTrigger
+                render={<Button size="xs" variant="ghost" disabled={captureBusy !== null} />}
               >
-                {captureBusy === "artifacts" ? (
-                  <Loader2Icon className="size-3.5 animate-spin" />
-                ) : (
+                {captureBusy === null ? (
                   <CameraIcon className="size-3.5" />
+                ) : (
+                  <Loader2Icon className="size-3.5 animate-spin" />
                 )}
-              </Button>
-              {threadRef ? (
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  disabled={captureBusy !== null}
-                  onClick={() => void handleSnapToChat()}
-                  title="Attach canvas snapshot to chat"
-                  aria-label="Attach canvas snapshot to chat"
+                <T>Snapshot</T>
+              </MenuTrigger>
+              <MenuPopup align="end">
+                <MenuItem
+                  disabled={project === null}
+                  onClick={() => void handleSnapshotToArtifacts()}
                 >
-                  {captureBusy === "chat" ? (
-                    <Loader2Icon className="size-3.5 animate-spin" />
-                  ) : (
-                    <MessageSquarePlusIcon className="size-3.5" />
-                  )}
-                </Button>
-              ) : null}
-            </>
+                  <CameraIcon />
+                  <T>Save to the project's artifacts</T>
+                </MenuItem>
+                {onSnapshotToNotes ? (
+                  <MenuItem onClick={() => void handleSnapshotToNotes()}>
+                    <StickyNoteIcon />
+                    <T>Add to the notes</T>
+                  </MenuItem>
+                ) : null}
+                {chatRef ? (
+                  <MenuItem onClick={() => void handleSnapToChat()}>
+                    <MessageSquarePlusIcon />
+                    <T>Attach to the chat</T>
+                  </MenuItem>
+                ) : null}
+              </MenuPopup>
+            </Menu>
           ) : null}
 
           <Button
-            size="icon-xs"
+            size="xs"
             variant={trayOpen ? "secondary" : "ghost"}
             onClick={() => setTrayOpen(!trayOpen)}
-            title={trayOpen ? "Hide Artifacts & Clips tray" : "Open Artifacts & Clips tray"}
-            aria-label={trayOpen ? "Hide Artifacts & Clips tray" : "Open Artifacts & Clips tray"}
             aria-pressed={trayOpen}
           >
             <LayersIcon className="size-3.5" />
+            <T>Files</T>
           </Button>
 
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            onClick={() => void ensureLocalApi().shell.openExternal(activeUrl)}
-            title="Open in external browser"
-            aria-label="Open in external browser"
-          >
-            <ExternalLinkIcon className="size-3.5" />
-          </Button>
           {threadRef && !standalone ? (
             <Button
               size="icon-xs"
@@ -885,15 +919,32 @@ export function BrainstormPanel({
               )}
             </Button>
           ) : null}
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            render={<Link to="/settings/omnitrix" hash="omnitrix-brainstorm" />}
-            title="Brainstorm settings"
-            aria-label="Brainstorm settings"
-          >
-            <Settings2Icon className="size-3.5" />
-          </Button>
+          <Menu>
+            <MenuTrigger render={<Button size="xs" variant="ghost" />}>
+              <MoreHorizontalIcon className="size-3.5" />
+              <T>More</T>
+            </MenuTrigger>
+            <MenuPopup align="end">
+              {!hasMultipleBoards
+                ? BRAINSTORM_BOARD_PRESETS.map((preset) => (
+                    <MenuItem key={preset.id} onClick={() => handleAddBoardPreset(preset)}>
+                      <BoardKindIcon kind={preset.kind} />
+                      <T>
+                        Add a <Var>{preset.title}</Var> board
+                      </T>
+                    </MenuItem>
+                  ))
+                : null}
+              <MenuItem onClick={() => void ensureLocalApi().shell.openExternal(activeUrl)}>
+                <ExternalLinkIcon />
+                <T>Open in your browser</T>
+              </MenuItem>
+              <MenuItem render={<Link to="/settings/omnitrix" hash="omnitrix-brainstorm" />}>
+                <Settings2Icon />
+                <T>Brainstorm settings</T>
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
         </div>
       </div>
 
@@ -965,7 +1016,7 @@ export function BrainstormPanel({
         </div>
       ) : null}
 
-      {isMagicPathBoard && !connected && !bannerDismissed ? (
+      {isMagicPathBoard && !connected && !bannerDismissed && !standalone ? (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-500/8 px-3 py-1.5 text-[11px]">
           <span className="min-w-48 flex-1 text-foreground">
             Sign in to MagicPath once and your AI can draw designs here while you watch.
@@ -1032,9 +1083,14 @@ export function BrainstormPanel({
             refreshNonce={trayRefreshNonce}
             onClose={() => setTrayOpen(false)}
             onDropArtifact={handleDropArtifact}
-            onIdeateArtifact={threadRef ? handleIdeateArtifact : undefined}
+            onIdeateArtifact={chatRef ? handleIdeateArtifact : undefined}
             onDropClip={handleDropClip}
-            onClipToChat={threadRef ? handleClipToChat : undefined}
+            onClipToChat={chatRef ? handleClipToChat : undefined}
+            onAddArtifactToNotes={onAddArtifactToNotes}
+            onAddClipToNotes={onAddClipToNotes}
+            boardFolder={brainstormSnapshotFolder(snapshotScope)}
+            chatRef={chatRef}
+            scopeLabel={snapshotScope === "project" ? "This board" : "This chat"}
           />
         ) : null}
       </div>

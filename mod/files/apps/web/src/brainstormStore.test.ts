@@ -154,4 +154,20 @@ describe("brainstormStore", () => {
     store.setTrayOpen(false);
     store.setTrayTab("artifacts");
   });
+
+  it("ticks tips once, in any order, and remembers the surface", () => {
+    const store = useBrainstormStore.getState();
+    const before = store.stepsDone.length;
+    store.markStep("note");
+    store.markStep("signin");
+    store.markStep("note");
+    const done = useBrainstormStore.getState().stepsDone;
+    expect(done.filter((id) => id === "note")).toHaveLength(1);
+    expect(done).toContain("signin");
+    expect(done.length).toBeLessThanOrEqual(before + 2);
+    expect(useBrainstormStore.getState().surface).toBe("board");
+    useBrainstormStore.getState().setSurface("notes");
+    expect(useBrainstormStore.getState().surface).toBe("notes");
+    useBrainstormStore.getState().setSurface("board");
+  });
 });
