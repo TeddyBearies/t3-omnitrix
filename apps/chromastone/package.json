@@ -1,0 +1,16 @@
+{
+  "name": "chromastone-extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Chromastone: an Omnitrix for your browser. Dev tooling only; the extension itself has no build step.",
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "icons": "node tools/make-icons.mjs",
+    "e2e": "node test/e2e/run.mjs",
+    "pack": "node tools/pack.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.57.0"
+  }
+}

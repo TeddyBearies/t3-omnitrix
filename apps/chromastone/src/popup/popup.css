@@ -1,0 +1,263 @@
+/*
+ * Chromastone popup. One pour of Goop's slime across the top, then quiet app surfaces in the same type and near-black as
+ * the T3 Omnitrix app, so the green is the only loud thing. Dark is the default; light follows the OS.
+ * Nothing loops except while tabs load (see motion.js for why).
+ */
+:root {
+  --bg: #080c09;
+  --surface: #101612;
+  --raised: #171f19;
+  --line: rgb(225 255 215 / 8%);
+  --input: rgb(225 255 215 / 22%);
+  --text: #edf4ea;
+  --dim: #8d9c90;
+  --goo: #84e326;
+  --goo-ink: #06210a; /* text on goo */
+  --goo-text: #a6ee45; /* goo-coloured text on the page */
+  --danger: #ff8a7a;
+  --danger-soft: rgb(255 120 100 / 10%);
+  color-scheme: dark;
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, 'Inter Variable', 'Segoe UI', system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f5f8f3;
+    --surface: #fff;
+    --raised: #eef4ea;
+    --line: #e0e8db;
+    --input: #bfcdb9;
+    --text: #131c14;
+    --dim: #5a6a5d;
+    --goo-text: #27740f;
+    --danger: #c4382a;
+    --danger-soft: rgb(220 60 40 / 8%);
+    color-scheme: light;
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  width: 380px;
+  max-height: 600px; /* Chrome's popup cap: everything must fit without scrolling the page */
+  overflow: hidden;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+button { font: inherit; color: inherit; cursor: pointer; }
+h2, h3, p { margin: 0; }
+:focus-visible { outline: 2px solid var(--goo); outline-offset: 2px; }
+
+#app { display: flex; flex-direction: column; max-height: 600px; padding: 0 14px 14px; }
+.ico { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ---------------------------------------------------------------- header */
+.top { display: flex; flex: none; align-items: center; justify-content: space-between; height: 46px; }
+.brand { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; letter-spacing: -0.005em; }
+.logo { display: block; width: 20px; height: 20px; margin-right: 1px; }
+.logo .mk { display: block; --mk-main: #6fd522; --mk-bright: #d6ff8a; --mk-deep: #2c8a18; --mk-arc-a: #e0e8e3; --mk-arc-b: #8e9a94; --mk-arc-c: #c3cec8; }
+.logo .mk .mk-seam { stroke: var(--mk-bright); }
+@media (prefers-color-scheme: light) { .logo .mk { --mk-arc-a: #a9b5af; --mk-arc-b: #5f6b65; --mk-arc-c: #8b9791; } }
+.brand .sep { color: var(--dim); font-weight: 400; opacity: 0.55; }
+.brand .form { color: var(--goo-text); }
+.top-actions { display: flex; align-items: center; gap: 8px; }
+#scope:empty { display: none; }
+.icon-btn { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border: 0; border-radius: 8px; background: transparent; color: var(--dim); }
+.icon-btn:hover, .icon-btn[aria-pressed='true'] { color: var(--text); background: var(--raised); }
+
+.seg-toggle { display: flex; flex: none; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.seg-toggle button { border: 0; border-radius: 6px; padding: 2px 9px; background: transparent; color: var(--dim); font-size: 11.5px; font-weight: 500; white-space: nowrap; }
+.seg-toggle button:hover { color: var(--text); }
+.seg-toggle button[aria-pressed='true'] { background: var(--raised); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / 25%); }
+
+/* ------------------------------------------------------------------ hero */
+/* Edge to edge, with the drips hanging over the list, so the goo belongs to the page instead of sitting on it. */
+.hero { position: relative; z-index: 1; flex: none; height: 214px; margin: 0 -14px; overflow-x: clip; pointer-events: none; }
+#app.stage .hero { height: 368px; margin-bottom: 6px; }
+.goo { position: absolute; inset: 0; }
+
+.goo-wrap { position: absolute; left: 0; top: 44px; width: 380px; transform-origin: 50% 100%; transition: filter 0.3s; }
+#app.stage .goo-wrap { top: 60px; }
+.goo-size { position: relative; }
+.goo-size.tall, #app.stage .goo-size.compact { display: none; }
+#app.stage .goo-size.tall { display: block; }
+.goo-art { display: block; overflow: visible; }
+.goo-pull { position: absolute; overflow: visible; transform-origin: 47px 54px; } /* stretches from the blob's surface */
+.goo-field { stroke: var(--goo-text); } /* the field lines sit on the page, not on the goo */
+.scan-clip { position: absolute; top: 0; left: 0; width: 100%; overflow: hidden; }
+.scanline { display: block; width: 100%; height: 34px; opacity: 0; background: linear-gradient(transparent, rgb(243 255 214 / 80%), transparent); }
+.goo-drop { position: absolute; width: 12px; height: 15px; opacity: 0; border-radius: 50% 50% 50% 50% / 62% 62% 40% 40%; background: #a6ee2b; box-shadow: 0 0 0 1.5px #0f4d10; }
+
+.ufo { position: absolute; left: 235px; top: 2px; width: 84px; pointer-events: auto; cursor: pointer; transform-origin: 50% 60%; }
+#app.stage .ufo { left: 222px; top: 1px; width: 112px; }
+.ufo svg { display: block; width: 100%; height: auto; overflow: visible; }
+.ufo-orbit { opacity: 0; }
+.beam {
+  position: absolute; left: 200px; top: 58px; width: 150px; height: 108px; opacity: 0; transform-origin: 50% 0;
+  clip-path: polygon(44% 0, 56% 0, 100% 100%, 0 100%); transition: opacity 0.2s;
+  background: linear-gradient(color-mix(in srgb, var(--tint, #eaff8a) 85%, transparent), transparent);
+}
+#app.stage .beam { top: 74px; height: 188px; }
+.ring { position: absolute; left: 25px; top: 4px; width: 100px; height: 14px; border: 2px solid #fbffe6; border-radius: 50%; opacity: 0; }
+
+.hero-copy { position: absolute; left: 34px; right: 30px; top: 106px; display: flex; flex-direction: column; gap: 7px; color: var(--goo-ink); pointer-events: auto; }
+#app.stage .hero-copy { top: 140px; height: 182px; justify-content: center; align-items: center; gap: 12px; text-align: center; }
+.hero :focus-visible { outline-color: var(--goo-ink); }
+.say { line-height: 1.1; white-space: nowrap; }
+.say b { font-size: 25px; font-weight: 700; letter-spacing: -0.028em; font-variant-numeric: tabular-nums; }
+.say span { font-size: 14px; font-weight: 600; letter-spacing: -0.005em; opacity: 0.78; }
+#app.stage .say { white-space: normal; }
+#app.stage .say b { display: block; font-size: 40px; line-height: 1; }
+#app.stage .say span { display: block; margin-top: 7px; }
+
+/* The goo meter: every tab as a slice of one tube, in the colour Chrome will give its group. */
+.meter[hidden] { display: none; }
+.meter { display: flex; gap: 2px; height: 9px; padding: 2px; border-radius: 999px; background: rgb(4 30 8 / 62%); }
+.meter .seg { flex: 0 1 0; min-width: 4px; border-radius: 999px; cursor: pointer; background: var(--c); transition: flex-grow 0.55s cubic-bezier(0.2, 0.9, 0.2, 1), opacity 0.2s, transform 0.2s; }
+.meter .seg.k-rest { opacity: 0.45; }
+.meter .seg.off { opacity: 0.22; cursor: default; }
+.meter.has-hl .seg { opacity: 0.25; }
+.meter.has-hl .seg.hl { opacity: 1; transform: scaleY(1.7); }
+
+.legend { list-style: none; margin: 0; padding: 0; display: flex; gap: 0 10px; font-size: 11.5px; font-weight: 500; }
+.legend:empty { display: none; }
+.legend li { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.legend b { font-weight: 700; font-variant-numeric: tabular-nums; }
+.legend .sw { width: 7px; height: 7px; border-radius: 50%; }
+.sw.closing { background: #a3190f; }
+.sw.pinned { background: #eef4f0; }
+.sw.rest { background: rgb(4 30 8 / 50%); }
+#app.stage .meter, #app.stage .legend { display: none; }
+
+/* what the run made */
+.made { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 7px; }
+.made:empty { display: none; }
+.made li { display: flex; align-items: center; gap: 7px; height: 27px; padding: 0 5px 0 11px; border-radius: 8px; background: var(--c); box-shadow: 0 0 0 2px #0f4d10; color: #10200c; font-size: 12px; font-weight: 600; animation: pop 0.45s cubic-bezier(0.3, 1.8, 0.5, 1) backwards; }
+.made b { display: grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 6px; background: rgb(255 255 255 / 68%); font-size: 11px; font-weight: 700; }
+.made li.more { padding: 0 11px; background: #d9ff9c; }
+@keyframes pop { from { transform: scale(0); } }
+
+/* ------------------------------------------------- what the goo is up to */
+.goop.excited .beam { opacity: 0.7; }
+.goop.peek .beam { opacity: 0.5; }
+.goop.peek .ufo-lights { stroke: var(--tint); }
+.goop.stuck .goo-wrap { filter: saturate(0.25) brightness(0.9); }
+.goop.stuck .ufo-art { transform: rotate(16deg); }
+.goop.stuck .goo-pull { transform: scaleY(0.4); } /* the magnet has let go */
+
+/* loading is the one moment that loops: the lights run, the spinner turns and the beam sweeps */
+.goop.scanning .ufo-lights { animation: run 0.6s linear infinite; }
+.goop.scanning .goo-pull { animation: tug 0.7s ease-in-out infinite alternate; }
+.goop.scanning .ufo-orbit { opacity: 1; animation: orbit 0.8s linear infinite; }
+.goop.scanning .beam { opacity: 0.9; animation: sweep 0.7s ease-in-out infinite alternate; }
+@keyframes run { to { stroke-dashoffset: -36; } } /* LIGHT_STEP in art.js */
+@keyframes tug { to { transform: scaleY(1.14); } }
+@keyframes orbit { to { stroke-dashoffset: -100; } }
+@keyframes sweep { from { transform: rotate(16deg); } to { transform: rotate(-16deg); } }
+
+.droplet { position: fixed; left: -7px; top: -7px; width: 14px; height: 14px; border-radius: 50%; pointer-events: none; z-index: 10; box-shadow: 0 0 0 1.5px #0f4d10; }
+
+/* settings is a full page: the goo steps aside */
+#app.in-page .hero { display: none; }
+
+/* ----------------------------------------------------------------- panel */
+#panel { display: flex; flex: 1 1 auto; flex-direction: column; gap: 10px; min-height: 0; }
+#panel > * { flex: none; }
+.surface { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: hidden; }
+#panel > .surface { display: flex; flex: 0 1 auto; flex-direction: column; min-height: 0; }
+
+.list { list-style: none; margin: 0; padding: 0; display: flex; flex: 1 1 auto; flex-direction: column; min-height: 46px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--input) transparent; }
+.group { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto auto; align-items: center; flex: none; gap: 0 10px; padding: 9px 8px 9px 12px; transition: background 0.15s; }
+.group + .group, .list + .fixes, .pill + .pill { border-top: 1px solid var(--line); }
+.group:hover, .group.hl { background: var(--raised); }
+.group .meta, .group .favs, .group .count { transition: opacity 0.2s; }
+.group.off .meta, .group.off .favs, .group.off .count { opacity: 0.4; }
+.group .meta { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; gap: 3px; }
+
+/* Chrome's own tab-group chip: the group colour with its title on it. */
+.chip-name { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; height: 22px; padding: 0 8px; border-radius: 6px; background: var(--c, #bdc1c6); color: #10200c; }
+.chip-name:focus-within { outline: 2px solid var(--goo); outline-offset: 1px; }
+.chip-name .emoji { font-size: 12px; line-height: 1; }
+.group input.name { min-width: 0; max-width: 100%; padding: 0; border: 0; outline: none; background: transparent; color: inherit; font: inherit; font-size: 12px; font-weight: 600; user-select: text; }
+.group input.name:disabled { opacity: 1; -webkit-text-fill-color: currentColor; }
+.group .why { max-width: 100%; overflow: hidden; color: var(--dim); font-size: 11.5px; white-space: nowrap; text-overflow: ellipsis; }
+.group .count { display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 38px; color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+.expand { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--dim); }
+.expand .ico { width: 14px; height: 14px; }
+.expand:hover { color: var(--text); background: var(--line); }
+.group .tabs { grid-column: 2 / -1; display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 8px 0 1px; padding: 0; list-style: none; }
+.group .tabs li { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--dim); font-size: 12px; }
+.group .tabs span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+/* Real site logos. Light discs so dark logos read; white logos flip their disc dark. */
+.favs { display: flex; align-items: center; padding-left: 5px; }
+.fav-tile { display: grid; place-items: center; width: 22px; height: 22px; margin-left: -5px; border-radius: 50%; background: #f4f7f1; box-shadow: 0 0 0 2px var(--surface); }
+.fav-tile.dark { background: #27322a; box-shadow: 0 0 0 2px var(--surface), inset 0 0 0 1px rgb(255 255 255 / 18%); }
+.group:hover .fav-tile, .group.hl .fav-tile { box-shadow: 0 0 0 2px var(--raised); }
+.fav-img { width: 13px; height: 13px; border-radius: 3px; object-fit: contain; }
+.fav-img.letter { display: grid; place-items: center; width: auto; height: auto; color: #2f4a26; font-size: 10px; font-weight: 700; }
+.fav-more { display: grid; place-items: center; min-width: 22px; height: 22px; margin-left: -5px; padding: 0 4px; border-radius: 999px; background: var(--raised); box-shadow: 0 0 0 2px var(--surface); color: var(--dim); font-size: 10px; font-weight: 600; }
+.fav { width: 14px; height: 14px; flex: none; border-radius: 4px; object-fit: cover; }
+.fav.letter { display: grid; place-items: center; background: var(--raised); color: var(--dim); font-size: 9px; font-weight: 700; }
+
+.check { appearance: none; display: grid; place-items: center; flex: none; width: 16px; height: 16px; margin: 0; border: 1.5px solid var(--input); border-radius: 5px; background: transparent; cursor: pointer; }
+.check:hover { border-color: var(--goo); }
+.check:checked { border-color: var(--goo); background: var(--goo); }
+.check:checked::after { content: ''; width: 8px; height: 4px; border: solid var(--goo-ink); border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
+
+.fixes { display: flex; flex: none; flex-direction: column; }
+.pill { display: flex; align-items: center; gap: 10px; padding: 9px 12px; color: var(--dim); font-size: 12.5px; cursor: pointer; transition: background 0.15s; }
+.pill.on { color: var(--text); }
+.pill:hover { background: var(--raised); }
+
+/* --------------------------------------------------------------- actions */
+.actions { display: flex; gap: 8px; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 38px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font-size: 13px; font-weight: 600; transition: background 0.15s, transform 0.12s; }
+.btn:hover { background: var(--raised); }
+.btn:active { transform: scale(0.98); }
+.btn.square { width: 38px; padding: 0; }
+.btn.primary { flex: 1; border: 0; background: var(--goo); color: var(--goo-ink); box-shadow: inset 0 1px 0 rgb(255 255 255 / 45%), 0 8px 22px -12px var(--goo); font-weight: 700; }
+.btn.primary::after { content: '↵'; margin-left: 4px; padding: 0 6px; border-radius: 5px; background: rgb(6 33 10 / 13%); font-size: 11px; line-height: 18px; }
+.btn.primary:hover { background: #95ee3a; }
+.btn.primary:disabled { opacity: 0.4; box-shadow: none; cursor: default; }
+
+/* ------------------------------------------------------- results, notices */
+.notice { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.notice > .ico { width: 18px; height: 18px; }
+.notice .txt { flex: 1; min-width: 0; }
+.notice .txt b { display: block; font-weight: 600; }
+.notice .txt span { color: var(--dim); font-size: 12px; }
+.notice.err { border-color: transparent; background: var(--danger-soft); }
+.notice.err > .ico { color: var(--danger); }
+button.link-btn:not(.btn) { padding: 4px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--goo-text); font-size: 12px; font-weight: 600; }
+/* on the stage the goo already says it, so only the two ways on are shown */
+.notice.result { flex-direction: column; gap: 10px; padding: 0; border: 0; background: transparent; text-align: center; }
+.notice.result .txt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.result-actions { display: flex; justify-content: center; gap: 8px; }
+.result-actions .btn { min-width: 108px; height: 36px; }
+
+.skeleton { height: 40px; border-radius: 12px; background: linear-gradient(90deg, var(--surface) 25%, var(--raised) 50%, var(--surface) 75%) 0 0 / 200% 100%; animation: shimmer 1.2s linear infinite; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+
+/* -------------------------------------------------------------- settings */
+#panel > .settings-page { display: flex; flex: 1 1 auto; flex-direction: column; gap: 8px; min-height: 0; }
+.page-head { display: flex; flex: none; align-items: center; gap: 4px; margin-left: -6px; }
+.page-head h2 { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+.page-scroll { display: flex; flex: 1 1 auto; flex-direction: column; gap: 14px; min-height: 0; margin-right: -8px; padding-right: 8px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--input) transparent; }
+.page-scroll section { flex: none; }
+.page-scroll h3 { margin: 0 0 6px 2px; color: var(--dim); font-size: 11.5px; font-weight: 600; }
+.setting { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 9px 12px; }
+.setting + .setting { border-top: 1px solid var(--line); }
+.setting .t { font-size: 12.5px; font-weight: 500; }
+.setting .d { margin-top: 1px; color: var(--dim); font-size: 11.5px; line-height: 1.35; }
+.switch { appearance: none; position: relative; flex: none; width: 32px; height: 19px; margin: 0; border-radius: 999px; background: var(--input); cursor: pointer; transition: background 0.2s; }
+.switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 15px; height: 15px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 30%); transition: transform 0.25s cubic-bezier(0.3, 1.4, 0.5, 1); }
+.switch:checked { background: var(--goo); }
+.switch:checked::after { transform: translateX(13px); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
