@@ -8,7 +8,7 @@
     "omnitrix-repack": "./dist/omnitrix-repack.mjs"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && esbuild src/cli.ts --bundle --platform=node --format=esm --target=node20 --external:original-fs --banner:js=\"#!/usr/bin/env node\nimport { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);\" --outfile=dist/omnitrix-repack.mjs",
+    "build": "tsc -p tsconfig.json && node build.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run"
   },
@@ -17,6 +17,7 @@
     "@t3-omnitrix/config": "workspace:*"
   },
   "devDependencies": {
-    "@types/node": "^22.13.0"
+    "@types/node": "^22.13.0",
+    "esbuild": "^0.25.0"
   }
 }
