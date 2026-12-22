@@ -12,7 +12,7 @@ interface Harness {
   captured: DesktopOmnitrixCaptureItem[];
   windowGeometry: Array<[boolean, number?, number?]>;
   emit: (
-    event: "state" | "config" | "clipboard" | "peek" | "meta" | "externalDrag",
+    event: "state" | "config" | "clipboard" | "peek" | "meta" | "externalDrag" | "screenshotAccess",
     payload?: unknown,
   ) => void;
   $: <T extends HTMLElement = HTMLElement>(selector: string) => T;
@@ -57,6 +57,7 @@ function mount(
     onSummonDial: on("summon"),
     onClipboard: on("clipboard"),
     onExternalDrag: on("externalDrag"),
+    onScreenshotAccess: on("screenshotAccess"),
     setDialOpen: () => undefined,
     setMouseInteractive: () => undefined,
     moveDialWindow: () => undefined,
@@ -1128,6 +1129,45 @@ describe("notch overlay page", () => {
     key("Escape");
     expect(h.$(".clip-list")?.classList.contains("selecting")).toBe(false);
     expect(h.$('[data-act="select-clips"]')).not.toBeNull();
+  });
+
+  it("announces a new screenshot, but not ones restored from the last session", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-22T12:00:00.000Z"));
+    try {
+      const h = mount();
+      h.emit("config", { notchEnabled: true, notchShowClips: true });
+      const shot = (id: string, copiedAt: string) => ({
+        id,
+        kind: "image",
+        source: "screenshot",
+        preview: id,
+        copiedAt,
+      });
+      const old = shot("old", "2026-12-21T12:00:00.000Z");
+      h.emit("clipboard", [old]);
+      expect(h.$("#dropNotice").textContent).toBe("Save to Clips");
+      h.emit("clipboard", [shot("new", "2026-12-22T11:59:59.000Z"), old]);
+      expect(h.$("#dropNotice").textContent).toBe("Screenshot saved to Clips");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("explains when macOS blocks the screenshot folder and offers both fixes", () => {
+    const h = mount();
+    h.emit("config", { notchEnabled: true, notchShowClips: true });
+    h.$("#notchBand").click();
+    h.$('.tab[data-tab="clips"]').click();
+    expect(h.$(".clip-alert")).toBeNull();
+    h.emit("screenshotAccess", { blocked: true, folder: "Desktop" });
+    expect(h.$(".clip-alert")?.textContent).toContain("your Desktop folder");
+    h.$('[data-act="screenshot-allow"]').click();
+    expect(h.actions.at(-1)).toEqual({ type: "fix-screenshot-access", fix: "allow" });
+    h.$('[data-act="screenshot-redirect"]').click();
+    expect(h.actions.at(-1)).toEqual({ type: "fix-screenshot-access", fix: "redirect" });
+    h.emit("screenshotAccess", { blocked: false, folder: "Desktop" });
+    expect(h.$(".clip-alert")).toBeNull();
   });
 
   it("answers single-select and custom questions directly inside the notch without bouncing to T3", () => {

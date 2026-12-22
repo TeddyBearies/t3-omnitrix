@@ -37,43 +37,118 @@ export function uniqueScreenshotPath(dir: string, filename: string): string {
   return candidate;
 }
 
-/** Reads macOS's configured screencapture folder (`defaults read com.apple.screencapture location`), defaulting to ~/Desktop. */
-export function resolveMacScreenshotSourceDir(homeDir = os.homedir()): string {
-  const fallback = path.join(homeDir, "Desktop");
-  if (process.platform !== "darwin") return fallback;
+const run = (command: string, args: string[]): string | null => {
   try {
-    const raw = childProcess
-      .execFileSync("/usr/bin/defaults", ["read", "com.apple.screencapture", "location"], {
+    return childProcess
+      .execFileSync(command, args, {
         encoding: "utf8",
         timeout: 1500,
         stdio: ["ignore", "pipe", "ignore"],
+        windowsHide: true,
       })
       .trim();
-    if (!raw) return fallback;
-    const expanded = raw.startsWith("~/")
-      ? path.join(homeDir, raw.slice(2))
-      : raw === "~"
-        ? homeDir
-        : raw;
-    return fs.existsSync(expanded) ? path.resolve(expanded) : fallback;
   } catch {
-    return fallback;
+    return null;
   }
+};
+
+const readMacSetting = (key: string) =>
+  run("/usr/bin/defaults", ["read", "com.apple.screencapture", key]);
+
+/** Where the system puts new screenshots: the folders to watch, and whether they skip disk. */
+export interface ScreenshotSource {
+  readonly dirs: ReadonlyArray<string>;
+  /** True when screenshots only go to the clipboard, so no file ever appears. */
+  readonly toClipboard: boolean;
+}
+
+/** macOS: whatever folder is picked in ⌘⇧5 › Options, or ~/Desktop when none is. */
+export function resolveMacScreenshotSource(
+  homeDir = os.homedir(),
+  readSetting: (key: string) => string | null = readMacSetting,
+): ScreenshotSource {
+  const raw = readSetting("location-screenshot") || readSetting("location");
+  const expanded = !raw
+    ? ""
+    : raw === "~"
+      ? homeDir
+      : raw.startsWith("~/")
+        ? path.join(homeDir, raw.slice(2))
+        : raw;
+  const dir =
+    expanded && fs.existsSync(expanded) ? path.resolve(expanded) : path.join(homeDir, "Desktop");
+  const target = readSetting("target-screenshot") || readSetting("target");
+  return { dirs: [dir], toClipboard: target === "clipboard" };
+}
+
+// The Windows "Screenshots" known folder, which follows the user if they move it.
+const WINDOWS_SCREENSHOTS_ID = "{B7BEDE81-DF94-4682-A7D8-57A52620B86F}";
+
+const readWindowsScreenshotsFolder = (): string | null => {
+  const output = run("reg", [
+    "query",
+    "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders",
+    "/v",
+    WINDOWS_SCREENSHOTS_ID,
+  ]);
+  return /REG_(?:EXPAND_)?SZ\s+(.+)$/m.exec(output ?? "")?.[1]?.trim() ?? null;
+};
+
+/** Windows: the (possibly moved or OneDrive-synced) Screenshots folders used by Win+PrtScn and Snipping Tool. */
+export function resolveWindowsScreenshotSource(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  configured: string | null = readWindowsScreenshotsFolder(),
+): ScreenshotSource {
+  const home = env.USERPROFILE || os.homedir();
+  const expanded = configured?.replace(/%([^%]+)%/g, (whole, name: string) =>
+    name === "USERPROFILE" ? home : (env[name] ?? whole),
+  );
+  const dirs = [
+    expanded,
+    path.join(home, "Pictures", "Screenshots"),
+    env.OneDrive ? path.join(env.OneDrive, "Pictures", "Screenshots") : undefined,
+  ].filter((dir): dir is string => Boolean(dir));
+  return { dirs: [...new Set(dirs.map((dir) => path.resolve(dir)))], toClipboard: false };
+}
+
+/** macOS tags every screenshot file, so renamed and non-English screenshot names still count. */
+const hasMacScreenshotTag = (file: string) =>
+  run("/usr/bin/xattr", ["-p", "com.apple.metadata:kMDItemIsScreenCapture", file]) !== null;
+
+/** Whether Omnitrix can read the folder macOS saves screenshots to (Desktop, by default). */
+export interface ScreenshotAccess {
+  readonly blocked: boolean;
+  /** The folder's name, e.g. "Desktop", for the message shown in Clips. */
+  readonly folder: string;
+  /** The system sends screenshots to the clipboard only. */
+  readonly toClipboard: boolean;
 }
 
 export interface ScreenshotWatcherController {
   readonly screenshotsDir: string;
+  /** Looks at the screenshot folder again now, e.g. after the user changed a setting. */
+  readonly recheck: () => void;
   readonly dispose: () => void;
 }
 
+// How often the destination setting and its folder are checked again.
+const RECHECK_MS = 10_000;
+
+const isPermissionError = (error: unknown) => {
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === "EPERM" || code === "EACCES";
+};
+
 /**
- * Ensures the dedicated Omnitrix screenshots folder exists, loads recent screenshots from it,
- * and watches both macOS's screencapture directory and the screenshots folder so every new
- * screenshot is copied into `screenshotsDir` and surfaced immediately in Clips with a preview.
+ * Mirrors new screenshots from the system's folder into `screenshotsDir` and reports each one.
+ * A folder macOS will not let us read is reported through `onAccess`, not silently skipped.
  */
 export function startScreenshotWatcher(input: {
   readonly screenshotsDir: string;
   readonly onScreenshot: (filePath: string) => void;
+  readonly onAccess?: (access: ScreenshotAccess) => void;
+  /** Where the system saves screenshots; defaults to its own setting (macOS and Windows). */
+  readonly source?: () => ScreenshotSource;
 }): ScreenshotWatcherController {
   const screenshotsDir = path.resolve(input.screenshotsDir);
   try {
@@ -87,7 +162,22 @@ export function startScreenshotWatcher(input: {
   const pendingTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const seenFiles = new Set<string>();
   const startedAtMs = Date.now();
+  let access: ScreenshotAccess = { blocked: false, folder: "", toClipboard: false };
+  const sources = new Map<string, fs.FSWatcher>();
 
+  const setAccess = (next: ScreenshotAccess) => {
+    if (
+      access.blocked === next.blocked &&
+      access.folder === next.folder &&
+      access.toClipboard === next.toClipboard
+    )
+      return;
+    access = next;
+    input.onAccess?.(access);
+  };
+
+  // Clips are saved across restarts, so earlier screenshots are not loaded again here: that would
+  // bring back ones the user removed.
   const ingestDirect = (filePath: string) => {
     if (disposed) return;
     const key = path.resolve(filePath);
@@ -102,26 +192,41 @@ export function startScreenshotWatcher(input: {
     }
   };
 
+  const isScreenshot = (file: string) =>
+    process.platform === "win32"
+      ? isScreenshotFolderImage(path.basename(file))
+      : isMacScreenshotFilename(path.basename(file)) ||
+        (process.platform === "darwin" &&
+          isScreenshotFolderImage(path.basename(file)) &&
+          hasMacScreenshotTag(file));
+
+  /** Copies a new screenshot from a system folder into Omnitrix's own. */
   const ingestFromSystemCapture = (sourcePath: string) => {
     if (disposed) return;
     const key = path.resolve(sourcePath);
-    if (seenFiles.has(key)) return;
+    if (seenFiles.has(key) || !isScreenshotFolderImage(path.basename(key))) return;
     try {
       const stat = fs.statSync(key);
       if (!stat.isFile() || stat.size === 0) return;
-      // Ignore pre-existing screenshots on the Desktop; only mirror screenshots taken after startup.
-      if (Math.max(stat.mtimeMs, stat.birthtimeMs || 0) < startedAtMs - 2000) {
+      // Ignore pictures that were there before; only mirror screenshots taken after startup.
+      if (
+        Math.max(stat.mtimeMs, stat.birthtimeMs || 0) < startedAtMs - 2000 ||
+        !isScreenshot(key)
+      ) {
         seenFiles.add(key);
         return;
       }
-      seenFiles.add(key);
       fs.mkdirSync(screenshotsDir, { recursive: true });
       const dest = uniqueScreenshotPath(screenshotsDir, path.basename(key));
       fs.copyFileSync(key, dest);
+      seenFiles.add(key);
       seenFiles.add(path.resolve(dest));
       input.onScreenshot(dest);
-    } catch {
-      // ignore race/permission errors
+    } catch (error) {
+      // Not marked as seen: once access is granted, the next scan picks it up.
+      if (isPermissionError(error)) {
+        setAccess({ ...access, blocked: true, folder: path.basename(path.dirname(key)) });
+      }
     }
   };
 
@@ -134,30 +239,6 @@ export function startScreenshotWatcher(input: {
     }, 300);
     pendingTimers.set(key, timer);
   };
-
-  // Seed up to the 6 newest existing screenshots from Omnitrix's screenshots folder on startup.
-  try {
-    const existing = fs
-      .readdirSync(screenshotsDir)
-      .filter((name) => isScreenshotFolderImage(name))
-      .map((name) => {
-        const full = path.join(screenshotsDir, name);
-        try {
-          const stat = fs.statSync(full);
-          return stat.isFile() && stat.size > 0 ? { full, mtimeMs: stat.mtimeMs } : null;
-        } catch {
-          return null;
-        }
-      })
-      .filter((entry): entry is { full: string; mtimeMs: number } => entry !== null)
-      .toSorted((a, b) => a.mtimeMs - b.mtimeMs)
-      .slice(-6);
-    for (const entry of existing) {
-      ingestDirect(entry.full);
-    }
-  } catch {
-    // ignore initial scan failure
-  }
 
   // Watch the dedicated Omnitrix screenshots folder.
   try {
@@ -172,28 +253,63 @@ export function startScreenshotWatcher(input: {
     // ignore watcher failure
   }
 
-  // Watch macOS's system screenshot folder (e.g. ~/Desktop) when distinct from screenshotsDir.
-  if (process.platform === "darwin") {
-    const sourceDir = resolveMacScreenshotSourceDir();
-    if (path.resolve(sourceDir) !== screenshotsDir && fs.existsSync(sourceDir)) {
+  // Watch wherever the system saves screenshots. The setting is read again on every check, so a
+  // new destination is followed without restarting. Reading the folder is also what makes macOS
+  // ask for permission, and tells us when it was refused.
+  const sourceOf =
+    input.source ??
+    (process.platform === "darwin"
+      ? resolveMacScreenshotSource
+      : process.platform === "win32"
+        ? resolveWindowsScreenshotSource
+        : null);
+  const watchSources = () => {
+    if (disposed || !sourceOf) return;
+    const { dirs, toClipboard } = sourceOf();
+    const wanted = dirs.map((dir) => path.resolve(dir)).filter((dir) => dir !== screenshotsDir);
+    for (const [dir, watcher] of sources) {
+      if (wanted.includes(dir)) continue;
+      watcher.close();
+      sources.delete(dir);
+    }
+    let blockedFolder = "";
+    for (const dir of wanted) {
+      let names: string[];
       try {
-        const sysWatcher = fs.watch(sourceDir, (_event, filename) => {
-          if (disposed || typeof filename !== "string" || !isMacScreenshotFilename(filename)) return;
-          const full = path.join(sourceDir, filename);
+        names = fs.readdirSync(dir);
+      } catch (error) {
+        if (isPermissionError(error)) blockedFolder = path.basename(dir);
+        continue;
+      }
+      // Also catches what the watcher missed: a just-changed destination, a folder that was
+      // blocked, or a synced or network drive that does not report changes.
+      for (const name of names) ingestFromSystemCapture(path.join(dir, name));
+      if (sources.has(dir)) continue;
+      try {
+        const watcher = fs.watch(dir, (_event, filename) => {
+          if (disposed || typeof filename !== "string") return;
+          const full = path.join(dir, filename);
           schedule(`sys:${full}`, () => ingestFromSystemCapture(full));
         });
-        sysWatcher.on("error", () => {});
-        watchers.push(sysWatcher);
+        watcher.on("error", () => {});
+        sources.set(dir, watcher);
       } catch {
-        // ignore if Desktop isn't watchable
+        // the next check scans it anyway
       }
     }
-  }
+    setAccess({ blocked: Boolean(blockedFolder), folder: blockedFolder, toClipboard });
+  };
+  watchSources();
+  const recheckTimer = sourceOf ? setInterval(watchSources, RECHECK_MS) : null;
 
   return {
     screenshotsDir,
+    recheck: watchSources,
     dispose: () => {
       disposed = true;
+      if (recheckTimer) clearInterval(recheckTimer);
+      for (const watcher of sources.values()) watcher.close();
+      sources.clear();
       for (const timer of pendingTimers.values()) clearTimeout(timer);
       pendingTimers.clear();
       for (const watcher of watchers) {

@@ -338,7 +338,7 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..0ad583d49777546bb9ede24aba5c78a1
  
  import { SnapShotSource } from "./chatAttachment.ts";
  import { EnvironmentId, PortSchema, TrimmedNonEmptyString } from "./baseSchemas.ts";
-@@ -1222,6 +1223,526 @@ export interface DesktopBridge {
+@@ -1222,6 +1223,528 @@ export interface DesktopBridge {
      onRequest: (listener: (request: DesktopAppActivationRequest) => void) => () => void;
    };
    preview: DesktopPreviewBridge;
@@ -814,6 +814,8 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..0ad583d49777546bb9ede24aba5c78a1
 +  | { readonly type: "open-new-thread-page" }
 +  | { readonly type: "open-artifacts" }
 +  | { readonly type: "open-screenshots-folder" }
++  /** Clips could not read the screenshot folder: ask macOS again, or save screenshots to Omnitrix. */
++  | { readonly type: "fix-screenshot-access"; readonly fix: "allow" | "redirect" }
 +  | { readonly type: "disable-watch" }
 +  | { readonly type: "open-external-url"; readonly url: string }
 +  /** Reveals a file a chat reply links to in Finder (never opens or runs it). */

@@ -11,6 +11,10 @@ interface OmnitrixOverlayApi {
   onCloseDial: (listener: () => void) => () => void;
   onClipboard: (listener: (clips: unknown) => void) => () => void;
   onExternalDrag: (listener: (payload: { active: boolean }) => void) => () => void;
+  /** Whether macOS lets Omnitrix read the folder screenshots are saved to. */
+  onScreenshotAccess: (
+    listener: (access: { blocked: boolean; folder: string; toClipboard: boolean }) => void,
+  ) => () => void;
   /** Closed dial is a small interactive window (so it can take file drops); open uses the full canvas. */
   setDialOpen: (open: boolean) => void;
   setMouseInteractive: (interactive: boolean, focusable?: boolean) => void;
@@ -82,6 +86,14 @@ const api: OmnitrixOverlayApi = {
       listener(payload);
     ipcRenderer.on("omnitrix-overlay:external-drag", wrapped);
     return () => ipcRenderer.removeListener("omnitrix-overlay:external-drag", wrapped);
+  },
+  onScreenshotAccess: (listener) => {
+    const wrapped = (
+      _event: Electron.IpcRendererEvent,
+      access: { blocked: boolean; folder: string; toClipboard: boolean },
+    ) => listener(access);
+    ipcRenderer.on("omnitrix-overlay:screenshot-access", wrapped);
+    return () => ipcRenderer.removeListener("omnitrix-overlay:screenshot-access", wrapped);
   },
   setDialOpen: (open) => {
     ipcRenderer.send("omnitrix-overlay:set-dial-open", { open });

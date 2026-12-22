@@ -865,7 +865,7 @@ ${NOTCH_LOGIC_SOURCE}
     });
   }
   const CLIP_LIMIT = 20;
-  const CLIP_RETENTION = "Clips stay until you quit Omnitrix, pinned ones too. Screenshots are also saved in your Screenshots folder.";
+  const CLIP_RETENTION = "Clips are saved on this Mac and stay after you quit or update. Passwords from password managers are never kept. Screenshots are also saved in your Screenshots folder.";
   // Chips only for kinds you have, each with its count. One kind alone needs no chips at all.
   function syncClipFilters() {
     if (!clipFilters) return;
@@ -895,6 +895,22 @@ ${NOTCH_LOGIC_SOURCE}
   function visibleClips() {
     return filterClips(clips, clipQuery, clipFilter);
   }
+  // macOS can stop Omnitrix reading the folder screenshots go to (it forgets the permission
+  // after updates). Say so, with the two ways out, instead of screenshots silently not arriving.
+  let screenshotAccess = { blocked: false, folder: "", toClipboard: false };
+  function screenshotAlert() {
+    if (!screenshotAccess.blocked) {
+      // Clipboard-only screenshots never become files, so they need clipboard collection.
+      if (!screenshotAccess.toClipboard || clipboardOn) return "";
+      return '<div class="clip-alert" role="status"><span class="clip-alert-ico">' + ico("image", 14) + '</span>'
+        + '<span class="clip-alert-text"><b>Your screenshots go to the clipboard</b>Collect copied items so they show up here.</span>'
+        + '<span class="clip-alert-actions"><button type="button" data-act="clip-on">Collect copied items</button></span></div>';
+    }
+    return '<div class="clip-alert" role="status"><span class="clip-alert-ico">' + ico("image", 14) + '</span>'
+      + '<span class="clip-alert-text"><b>New screenshots can’t reach Clips</b>macOS isn’t letting Omnitrix read your ' + escapeHtml(screenshotAccess.folder || "screenshots") + ' folder.</span>'
+      + '<span class="clip-alert-actions"><button type="button" data-act="screenshot-allow">Allow access…</button>'
+      + '<button type="button" data-act="screenshot-redirect" title="New screenshots are saved in Omnitrix’s Screenshots folder instead. Change it back with ⌘⇧5 › Options.">Save them to Omnitrix</button></span></div>';
+  }
   function clipUndoBar() {
     return clipUndo
       ? '<div class="clip-undo" role="status"><span>' + escapeHtml(clipUndo) + '</span><button type="button" data-act="undo-clips">Undo</button></div>'
@@ -910,7 +926,7 @@ ${NOTCH_LOGIC_SOURCE}
     const notice = clipNotice ? '<div class="thread-section-label" role="status">' + escapeHtml(clipNotice) + '</div>' : "";
     if (clips.length === 0) {
       clipSelecting = false;
-      setHtml(tabBody, notice + clipUndoBar() + '<div class="empty">Drop a file, link, or selected text onto the notch or watch to save it.'
+      setHtml(tabBody, notice + screenshotAlert() + clipUndoBar() + '<div class="empty">Drop a file, link, or selected text onto the notch or watch to save it.'
         + (clipboardOn ? '' : '<br/><button type="button" data-act="clip-on">Also collect copied items</button>')
         + '<span class="empty-note">' + escapeHtml(CLIP_RETENTION) + '</span></div>');
       return;
@@ -922,7 +938,7 @@ ${NOTCH_LOGIC_SOURCE}
         : clipFilter === "screenshots"
           ? 'No screenshots captured yet. Take a screenshot or drop one in your Screenshots folder.<br/><button type="button" data-act="open-screenshots-folder">Open Screenshots folder</button>'
           : 'No clips in this filter.';
-      setHtml(tabBody, notice + clipUndoBar() + '<div class="empty">' + emptyMsg + '</div>');
+      setHtml(tabBody, notice + screenshotAlert() + clipUndoBar() + '<div class="empty">' + emptyMsg + '</div>');
       return;
     }
     if (clipCursor && !list.some((c) => c.id === clipCursor)) clipCursor = null;
@@ -946,7 +962,7 @@ ${NOTCH_LOGIC_SOURCE}
         + (grid ? '</span>' : '')
         + '<span class="clip-actions">'
         + '<button type="button" class="icon-btn" title="Attach to… (⌘↩)" aria-label="Attach clip" data-act="send-clip" data-clip="' + id + '">' + ico("corner-down-left", 13) + '</button>'
-        + '<button type="button" class="icon-btn pin-btn' + (c.pinned ? " on" : "") + '" title="' + (c.pinned ? "Unpin (P)" : "Pin for this session (P)") + '" aria-label="' + (c.pinned ? "Unpin" : "Pin") + '" data-act="pin-clip" data-clip="' + id + '">' + ico(c.pinned ? "pin-off" : "pin", 13) + '</button>'
+        + '<button type="button" class="icon-btn pin-btn' + (c.pinned ? " on" : "") + '" title="' + (c.pinned ? "Unpin (P)" : "Pin: keep on top, never cleared (P)") + '" aria-label="' + (c.pinned ? "Unpin" : "Pin") + '" data-act="pin-clip" data-clip="' + id + '">' + ico(c.pinned ? "pin-off" : "pin", 13) + '</button>'
         + '<button type="button" class="icon-btn" title="Remove (⌫)" aria-label="Remove clip" data-act="remove-clip" data-clip="' + id + '">' + ico("x", 13) + '</button>'
         + '</span>'
         + '</div>';
@@ -962,7 +978,7 @@ ${NOTCH_LOGIC_SOURCE}
         + '<span class="clip-count' + (nearFull ? " near-full" : "") + '" title="' + escapeHtml(CLIP_RETENTION + " Older clips make room for new ones after " + CLIP_LIMIT + ".") + '">'
         + clips.length + ' / ' + CLIP_LIMIT + '</span>'
         + '<button type="button" data-act="clear-clips">' + (clips.some((c) => c.pinned) ? "Clear unpinned" : "Clear history") + '</button></div>';
-    setHtml(tabBody, notice + clipUndoBar()
+    setHtml(tabBody, notice + screenshotAlert() + clipUndoBar()
       + '<div class="clip-list view-' + clipView + (selecting ? " selecting" : "") + '">' + rows + '</div>' + foot);
     const active = clipCursor ? tabBody.querySelector(".clip-row.kb-active") : null;
     if (active && active.scrollIntoView) active.scrollIntoView({ block: "nearest" });
@@ -1223,6 +1239,9 @@ ${NOTCH_LOGIC_SOURCE}
     }
     if (act === "remove-clip" && clipId) return removeClip(clipId);
     if (act === "undo-clips") return undoClipRemoval();
+    if (act === "screenshot-allow" || act === "screenshot-redirect") {
+      return bridge.dispatchAction({ type: "fix-screenshot-access", fix: act === "screenshot-allow" ? "allow" : "redirect" });
+    }
     if (act === "select-clips") {
       clipSelecting = true;
       return renderClipsTab();
@@ -3004,8 +3023,21 @@ ${NOTCH_LOGIC_SOURCE}
       applyAdaptiveSize();
     }
   });
+  if (bridge.onScreenshotAccess) {
+    bridge.onScreenshotAccess((access) => {
+      screenshotAccess = { blocked: Boolean(access && access.blocked), folder: String((access && access.folder) || ""), toClipboard: Boolean(access && access.toClipboard) };
+      if (activeTab === "clips" && !chat && !attachOpen && !dragSnapshot) renderClipsTab();
+    });
+  }
   bridge.onClipboard((next) => {
+    const had = new Set(clips.map((c) => c.id));
     clips = Array.isArray(next) ? next : [];
+    // Say that a screenshot arrived, so you don't have to open Clips to check. Ones restored from
+    // the last session are older than this and stay quiet.
+    if (cfg.notchShowClips !== false && !dragSnapshot
+      && clips.some((c) => c.source === "screenshot" && !had.has(c.id) && Date.now() - Date.parse(c.copiedAt) < 10000)) {
+      showCaptureNotice("Screenshot saved to Clips");
+    }
     if (copiedId && !clips.some((c) => c.id === copiedId)) copiedId = null;
     for (const id of selectedClips) if (!clips.some((clip) => clip.id === id)) selectedClips.delete(id);
     if (!selectedClips.size) clipTargets = false;

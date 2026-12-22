@@ -31,7 +31,7 @@ import {
 import { buildNotchOverlayHtml } from "./overlayHtml.ts";
 import { createClipboardHistory } from "./clipboardHistory.ts";
 import { createNotchDragWatcher } from "./notchDragWatcher.ts";
-import { startScreenshotWatcher } from "./screenshotWatcher.ts";
+import { startScreenshotWatcher, type ScreenshotAccess } from "./screenshotWatcher.ts";
 import { omnitrixPaths } from "@t3tools/shared/omnitrixPaths";
 import {
   chooseNotchDisplay,
@@ -793,19 +793,33 @@ export function startOmnitrixOverlayManager(input: {
     jetrayLinkPath: resolveJetrayLinkPath(),
   });
 
-  const clipboardHistory = createClipboardHistory((clips) => {
-    for (const win of [notchWindow, dialWindow]) {
-      if (win && !win.isDestroyed()) win.webContents.send("omnitrix-overlay:clipboard", clips);
-    }
-    // The in-app floating watch shows the same list.
-    forwardActionToMain({ type: "clipboard-history", clips });
-  });
+  const clipboardHistory = createClipboardHistory(
+    (clips) => {
+      for (const win of [notchWindow, dialWindow]) {
+        if (win && !win.isDestroyed()) win.webContents.send("omnitrix-overlay:clipboard", clips);
+      }
+      // The in-app floating watch shows the same list.
+      forwardActionToMain({ type: "clipboard-history", clips });
+    },
+    // Saved next to the screenshots folder, so Clips survive quitting and updates.
+    { storeDir: path.join(path.dirname(input.stateDir), "clips") },
+  );
 
+  // Whether macOS lets us read the folder screenshots are saved to; Clips explains it when not.
+  let screenshotAccess: ScreenshotAccess = { blocked: false, folder: "", toClipboard: false };
   const screenshotsDir = path.join(path.dirname(input.stateDir), "screenshots");
   const screenshotWatcher = startScreenshotWatcher({
     screenshotsDir,
     onScreenshot: (filePath) => {
       clipboardHistory.captureScreenshot(filePath);
+    },
+    onAccess: (access) => {
+      screenshotAccess = access;
+      for (const win of [notchWindow, dialWindow]) {
+        if (win && !win.isDestroyed()) {
+          win.webContents.send("omnitrix-overlay:screenshot-access", access);
+        }
+      }
     },
   });
 
@@ -1131,6 +1145,28 @@ export function startOmnitrixOverlayManager(input: {
       clipboardHistory.pin(action.id, Boolean(action.pinned));
       return;
     }
+    if (action.type === "fix-screenshot-access") {
+      // Both fixes are macOS settings.
+      if (process.platform !== "darwin") return;
+      if (action.fix === "allow") {
+        // Reading the folder again lets macOS ask; the pane is where a refusal is undone.
+        screenshotWatcher.recheck();
+        void Electron.shell.openExternal(
+          "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
+        );
+        return;
+      }
+      // Save new screenshots straight into Omnitrix's own folder, which needs no permission.
+      childProcess.execFile(
+        "/usr/bin/defaults",
+        ["write", "com.apple.screencapture", "location", screenshotWatcher.screenshotsDir],
+        () => {
+          childProcess.execFile("/usr/bin/killall", ["SystemUIServer"], () => undefined);
+          screenshotWatcher.recheck();
+        },
+      );
+      return;
+    }
     if (action.type === "open-screenshots-folder") {
       try {
         fs.mkdirSync(screenshotWatcher.screenshotsDir, { recursive: true });
@@ -1189,6 +1225,7 @@ export function startOmnitrixOverlayManager(input: {
     event.sender.send("omnitrix-overlay:config", config);
     event.sender.send("omnitrix-overlay:state", latestState);
     event.sender.send("omnitrix-overlay:clipboard", clipboardHistory.list());
+    event.sender.send("omnitrix-overlay:screenshot-access", screenshotAccess);
     if (
       dialWindow &&
       event.sender === dialWindow.webContents &&
@@ -1637,7 +1674,8 @@ export function startOmnitrixOverlayManager(input: {
       Electron.ipcMain.removeListener("omnitrix-overlay:set-notch-open", onSetNotchOpen);
       Electron.ipcMain.removeListener("omnitrix-overlay:move-dial", onMoveDial);
       Electron.ipcMain.removeListener("omnitrix-overlay:set-dial-open", onSetDialOpen);
-      clipboardHistory.setEnabled(false);
+      // Not setEnabled(false): that drops clipboard clips, and they should be there next launch.
+      void clipboardHistory.stop();
       notchDragWatcher.dispose();
       screenshotWatcher.dispose();
       Electron.ipcMain.removeListener("omnitrix-overlay:snap-dial-edge", onSnapDialEdge);
