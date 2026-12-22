@@ -31,8 +31,7 @@ import {
 import { buildNotchOverlayHtml } from "./overlayHtml.ts";
 import { createClipboardHistory } from "./clipboardHistory.ts";
 import { createNotchDragWatcher } from "./notchDragWatcher.ts";
-import { startScreenshotWatcher } from "./screenshotWatcher.ts";
-import { registerChromastoneIpc } from "./chromastoneIpc.ts";
+import { startScreenshotWatcher, type ScreenshotAccess } from "./screenshotWatcher.ts";
 import { omnitrixPaths } from "@t3tools/shared/omnitrixPaths";
 import {
   chooseNotchDisplay,
@@ -65,12 +64,6 @@ const resolveJetrayLinkPath = () =>
     t3Home: process.env.T3CODE_HOME,
     joinPath: path.join,
   }).jetrayLinkPath;
-const resolveUpdatePaths = () =>
-  omnitrixPaths({
-    homeDir: os.homedir(),
-    t3Home: process.env.T3CODE_HOME,
-    joinPath: path.join,
-  });
 const NOTCH_DRAWER_HOTKEY = "Alt+Shift+Space";
 /** No global dial hotkey unless the user picks one (Alt+Shift+O typed "Ø" and collided with other apps). */
 const DEFAULT_DIAL_HOTKEY = "";
@@ -800,19 +793,33 @@ export function startOmnitrixOverlayManager(input: {
     jetrayLinkPath: resolveJetrayLinkPath(),
   });
 
-  const clipboardHistory = createClipboardHistory((clips) => {
-    for (const win of [notchWindow, dialWindow]) {
-      if (win && !win.isDestroyed()) win.webContents.send("omnitrix-overlay:clipboard", clips);
-    }
-    // The in-app floating watch shows the same list.
-    forwardActionToMain({ type: "clipboard-history", clips });
-  });
+  const clipboardHistory = createClipboardHistory(
+    (clips) => {
+      for (const win of [notchWindow, dialWindow]) {
+        if (win && !win.isDestroyed()) win.webContents.send("omnitrix-overlay:clipboard", clips);
+      }
+      // The in-app floating watch shows the same list.
+      forwardActionToMain({ type: "clipboard-history", clips });
+    },
+    // Saved next to the screenshots folder, so Clips survive quitting and updates.
+    { storeDir: path.join(path.dirname(input.stateDir), "clips") },
+  );
 
+  // Whether macOS lets us read the folder screenshots are saved to; Clips explains it when not.
+  let screenshotAccess: ScreenshotAccess = { blocked: false, folder: "", toClipboard: false };
   const screenshotsDir = path.join(path.dirname(input.stateDir), "screenshots");
   const screenshotWatcher = startScreenshotWatcher({
     screenshotsDir,
     onScreenshot: (filePath) => {
       clipboardHistory.captureScreenshot(filePath);
+    },
+    onAccess: (access) => {
+      screenshotAccess = access;
+      for (const win of [notchWindow, dialWindow]) {
+        if (win && !win.isDestroyed()) {
+          win.webContents.send("omnitrix-overlay:screenshot-access", access);
+        }
+      }
     },
   });
 
@@ -1138,6 +1145,28 @@ export function startOmnitrixOverlayManager(input: {
       clipboardHistory.pin(action.id, Boolean(action.pinned));
       return;
     }
+    if (action.type === "fix-screenshot-access") {
+      // Both fixes are macOS settings.
+      if (process.platform !== "darwin") return;
+      if (action.fix === "allow") {
+        // Reading the folder again lets macOS ask; the pane is where a refusal is undone.
+        screenshotWatcher.recheck();
+        void Electron.shell.openExternal(
+          "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
+        );
+        return;
+      }
+      // Save new screenshots straight into Omnitrix's own folder, which needs no permission.
+      childProcess.execFile(
+        "/usr/bin/defaults",
+        ["write", "com.apple.screencapture", "location", screenshotWatcher.screenshotsDir],
+        () => {
+          childProcess.execFile("/usr/bin/killall", ["SystemUIServer"], () => undefined);
+          screenshotWatcher.recheck();
+        },
+      );
+      return;
+    }
     if (action.type === "open-screenshots-folder") {
       try {
         fs.mkdirSync(screenshotWatcher.screenshotsDir, { recursive: true });
@@ -1196,6 +1225,7 @@ export function startOmnitrixOverlayManager(input: {
     event.sender.send("omnitrix-overlay:config", config);
     event.sender.send("omnitrix-overlay:state", latestState);
     event.sender.send("omnitrix-overlay:clipboard", clipboardHistory.list());
+    event.sender.send("omnitrix-overlay:screenshot-access", screenshotAccess);
     if (
       dialWindow &&
       event.sender === dialWindow.webContents &&
@@ -1223,7 +1253,6 @@ export function startOmnitrixOverlayManager(input: {
     const owner = Electron.BrowserWindow.fromWebContents(event.sender);
     return Boolean(owner && !owner.isDestroyed() && !isOverlayWindow(owner));
   };
-  registerChromastoneIpc(isTrustedMainSender);
   Electron.ipcMain.removeHandler("omnitrix:test-jetray-link");
   Electron.ipcMain.removeHandler("omnitrix:choose-open-design-app");
   Electron.ipcMain.handle("omnitrix:choose-open-design-app", async (event) => {
@@ -1238,19 +1267,6 @@ export function startOmnitrixOverlayManager(input: {
     });
     return result.canceled ? null : (result.filePaths[0] ?? null);
   });
-  Electron.ipcMain.removeHandler("omnitrix:open-update-log");
-  // The renderer never names a path: main resolves the updater's own log, or the folder holding it.
-  Electron.ipcMain.handle("omnitrix:open-update-log", async (event) => {
-    if (!isTrustedMainSender(event)) return false;
-    const { updateLogPath, repackerDir } = resolveUpdatePaths();
-    if (fs.existsSync(updateLogPath)) {
-      return (await Electron.shell.openPath(updateLogPath)) === "";
-    }
-    if (fs.existsSync(repackerDir)) {
-      return (await Electron.shell.openPath(repackerDir)) === "";
-    }
-    return false;
-  });
   Electron.ipcMain.handle("omnitrix:test-jetray-link", async (event) => {
     if (!isTrustedMainSender(event) || !protocolRegistered) return false;
     await Electron.shell.openExternal("t3omnitrix://hub");
@@ -1259,10 +1275,6 @@ export function startOmnitrixOverlayManager(input: {
 
   Electron.ipcMain.removeHandler("omnitrix:clips");
   const clipAttachments = new Map<string, (ok: boolean) => void>();
-  const promptEnhancements = new Map<
-    string,
-    (result: { ok: boolean; text?: string; model?: string; error?: string }) => void
-  >();
   let nextClipAttachmentId = 0;
   const onClipAttached = (event: Electron.IpcMainEvent, requestId: string, ok: boolean) => {
     if (
@@ -1272,24 +1284,7 @@ export function startOmnitrixOverlayManager(input: {
       return;
     clipAttachments.get(requestId)?.(ok === true);
   };
-  const onPromptEnhanced = (
-    event: Electron.IpcMainEvent,
-    requestId: string,
-    result: { ok: boolean; text?: string; model?: string; error?: string },
-  ) => {
-    if (
-      findMainWindow()?.webContents !== event.sender ||
-      event.senderFrame !== event.sender.mainFrame
-    )
-      return;
-    promptEnhancements.get(requestId)?.(
-      result && typeof result === "object"
-        ? result
-        : { ok: false, error: "Could not enhance prompt." },
-    );
-  };
   Electron.ipcMain.on("omnitrix:clip-attached", onClipAttached);
-  Electron.ipcMain.on("omnitrix:prompt-enhanced", onPromptEnhanced);
   Electron.ipcMain.handle("omnitrix:clips", async (event, action: string, value?: unknown) => {
     const win = Electron.BrowserWindow.fromWebContents(event.sender);
     if (
@@ -1376,37 +1371,6 @@ export function startOmnitrixOverlayManager(input: {
         });
         forwardActionToMain({ ...request, clipIds, requestId });
       });
-    }
-    if (action === "enhance" && value && typeof value === "object" && findMainWindow()) {
-      const request = value as Extract<DesktopOmnitrixAction, { type: "enhance-prompt" }>;
-      if (
-        win !== notchWindow ||
-        typeof request.environmentId !== "string" ||
-        typeof request.prompt !== "string" ||
-        request.prompt.length === 0 ||
-        request.prompt.length > 32_000
-      ) {
-        return { ok: false, error: "Invalid prompt enhancement request." };
-      }
-      const requestId = String(++nextClipAttachmentId);
-      return new Promise<{ ok: boolean; text?: string; model?: string; error?: string }>(
-        (resolve) => {
-          const timer = setTimeout(
-            () =>
-              promptEnhancements.get(requestId)?.({
-                ok: false,
-                error: "Enhancement timed out.",
-              }),
-            45_000,
-          );
-          promptEnhancements.set(requestId, (result) => {
-            clearTimeout(timer);
-            promptEnhancements.delete(requestId);
-            resolve(result);
-          });
-          forwardActionToMain({ ...request, type: "enhance-prompt", requestId });
-        },
-      );
     }
     // Brings back what the last remove or "Clear history" took, for the Undo toast.
     if (action === "restore") return clipboardHistory.restore();
@@ -1710,7 +1674,8 @@ export function startOmnitrixOverlayManager(input: {
       Electron.ipcMain.removeListener("omnitrix-overlay:set-notch-open", onSetNotchOpen);
       Electron.ipcMain.removeListener("omnitrix-overlay:move-dial", onMoveDial);
       Electron.ipcMain.removeListener("omnitrix-overlay:set-dial-open", onSetDialOpen);
-      clipboardHistory.setEnabled(false);
+      // Not setEnabled(false): that drops clipboard clips, and they should be there next launch.
+      void clipboardHistory.stop();
       notchDragWatcher.dispose();
       screenshotWatcher.dispose();
       Electron.ipcMain.removeListener("omnitrix-overlay:snap-dial-edge", onSnapDialEdge);
@@ -1722,12 +1687,8 @@ export function startOmnitrixOverlayManager(input: {
       Electron.ipcMain.removeHandler("omnitrix:clips");
       Electron.ipcMain.removeHandler("omnitrix:test-jetray-link");
       Electron.ipcMain.removeHandler("omnitrix:choose-open-design-app");
-      Electron.ipcMain.removeHandler("omnitrix:open-update-log");
       Electron.ipcMain.removeListener("omnitrix:clip-attached", onClipAttached);
-      Electron.ipcMain.removeListener("omnitrix:prompt-enhanced", onPromptEnhanced);
       for (const finish of clipAttachments.values()) finish(false);
-      for (const finish of promptEnhancements.values())
-        finish({ ok: false, error: "Overlay closed." });
       Electron.ipcMain.removeListener("omnitrix-overlay:request-state", onRequestState);
       Electron.ipcMain.removeHandler(OMNITRIX_SYNC_CONFIG_CHANNEL);
       Electron.ipcMain.removeHandler(OMNITRIX_SYNC_STATE_CHANNEL);

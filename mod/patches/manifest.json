@@ -3,7 +3,7 @@
   "t3Version": "0.1.11",
   "baseCommit": "59651c1761f6c63e9b6056839067066968e6a406",
   "sourceRef": "working-tree",
-  "addedFileCount": 196,
+  "addedFileCount": 191,
   "modifiedFileCount": 168,
   "excludedPaths": [
     "apps/web/src/components/omnitrix/.omni-shot-collapsed.png",
@@ -12,8 +12,8 @@
   "patches": [
     {
       "file": "01-desktop.patch",
-      "sha256": "6fc6656179708139f31bac45e5f2e39080f49c6c9700d5bf01260796e45c1789",
-      "bytes": 22673,
+      "sha256": "9b4c38ef2bd5dd7ab997557d0d022b97099e69ab93118e435f320e0b626603eb",
+      "bytes": 22336,
       "fileCount": 12,
       "files": [
         "apps/desktop/src/app/DesktopApp.ts",
@@ -73,8 +73,8 @@
     },
     {
       "file": "03-web.patch",
-      "sha256": "383fb90457dd653a313c337728e3439af3e6205b1704cf31d460b6e11a4aa679",
-      "bytes": 1446129,
+      "sha256": "170eb2deaf9e51c6c4283abbb6a513c2d579c37289c4a203ecadc44388356663",
+      "bytes": 1444503,
       "fileCount": 68,
       "files": [
         "apps/web/index.html",
@@ -171,8 +171,8 @@
     },
     {
       "file": "05-packages.patch",
-      "sha256": "1d3e9586675dd702f971950b3c8c44e0c48e20ce971deab0911a4bd1bcc9dba9",
-      "bytes": 118391,
+      "sha256": "b70fca2ff64d3b3f3a556e4e01edbe523244c393ed15bc056df86c167700d3b6",
+      "bytes": 118022,
       "fileCount": 41,
       "files": [
         ".gitignore",
@@ -232,43 +232,28 @@
     },
     {
       "path": "apps/desktop/src/omnitrix-overlay-preload.ts",
-      "sha256": "77a112f195abae31e71325f3dbb55d63e9fde056b8e3cd8b13c3925aff79552f",
-      "bytes": 6223
+      "sha256": "a2e6dc91a14433a79c69ba606b96240004711fed385567d5b9b083393c300a19",
+      "bytes": 6803
     },
     {
       "path": "apps/desktop/src/omnitrix/OmnitrixOverlayManager.ts",
-      "sha256": "0d34050adc8827657c4df873a10b9cee0edb80939eb3ed3059f5e304f06b9ea5",
-      "bytes": 64178
+      "sha256": "181afd9c3a340b2093983100634e2e0dca93dc3f27fb28a61e127f835030116d",
+      "bytes": 66110
     },
     {
-      "path": "apps/desktop/src/omnitrix/chromastoneBundle.generated.ts",
-      "sha256": "3d9a1a94916cacec9245b530d50a0bae8229f3741b53630a4d542174f40fbf84",
-      "bytes": 128424
-    },
-    {
-      "path": "apps/desktop/src/omnitrix/chromastoneInstaller.test.ts",
-      "sha256": "4cf9ffba9f6fc405bbe21a2b3ae82c481be805494620074ce34babfd14d5a16e",
-      "bytes": 1993
-    },
-    {
-      "path": "apps/desktop/src/omnitrix/chromastoneInstaller.ts",
-      "sha256": "812dd0c640cbbeabf290a74c95405f42ef369923866c3c58a824c4c42b0be802",
-      "bytes": 2157
-    },
-    {
-      "path": "apps/desktop/src/omnitrix/chromastoneIpc.ts",
-      "sha256": "c66804b4dce20b8c15b63f520846906fab5c641154be3bad5e34526d29e56fdc",
-      "bytes": 2256
+      "path": "apps/desktop/src/omnitrix/clipStore.ts",
+      "sha256": "6bab84ed891fc3da56c9b891a17642bf25dc102603d1154b225f6921d623a119",
+      "bytes": 5536
     },
     {
       "path": "apps/desktop/src/omnitrix/clipboardHistory.test.ts",
-      "sha256": "e8c7c8653b728006761a18f3390f832a4d806e5862503714fc9dd952bca64b79",
-      "bytes": 3291
+      "sha256": "96002ecf89b740beec476d9a336ce443517430ed91adc30272837ffcfccef199",
+      "bytes": 9539
     },
     {
       "path": "apps/desktop/src/omnitrix/clipboardHistory.ts",
-      "sha256": "fa0dc62c1c6898bf0955b19f368ca548c5449d1c1bc4b95cf306e54c2f4b24a4",
-      "bytes": 12841
+      "sha256": "00b3fceb2afdfe22b6d881d793274245ee69fc33b96b609737d505c209b070c8",
+      "bytes": 20085
     },
     {
       "path": "apps/desktop/src/omnitrix/dialGeometry.test.ts",
@@ -307,8 +292,8 @@
     },
     {
       "path": "apps/desktop/src/omnitrix/notchIcons.ts",
-      "sha256": "52ede8bd9abbdfa98189c9737eeee7edbad5407fea6bb47aa4e4799dac520031",
-      "bytes": 6357
+      "sha256": "b61c0c2239caa799b20a71cc691c43cb3ac45af846ddebfdefe6c56afe6aa140",
+      "bytes": 6899
     },
     {
       "path": "apps/desktop/src/omnitrix/notchLogic.test.ts",
@@ -322,18 +307,18 @@
     },
     {
       "path": "apps/desktop/src/omnitrix/notchOverlay.dom.test.ts",
-      "sha256": "6288e5c379bf7a0127331bfe394be48bb3d8a7e7fff341bcafcc525ab6ffd17e",
-      "bytes": 51330
+      "sha256": "7ebc5fa33c18141e751f6a5fc9ce151fbbf97fda96659bc9b1ec8f4f1e75b1ce",
+      "bytes": 57194
     },
     {
       "path": "apps/desktop/src/omnitrix/notchScript.ts",
-      "sha256": "bb72592ee14b8c09ef8c9239cd311d81fd1428c6f805a343b1a0be10e7a41e2e",
-      "bytes": 130099
+      "sha256": "3b70aa7bb10839cb7bc57f2c83043c810d462038d66c1e332bf0cb0b24618a58",
+      "bytes": 143921
     },
     {
       "path": "apps/desktop/src/omnitrix/notchStyles.ts",
-      "sha256": "7aa08be40ca22fc6dcf4fa5db8b6f857531ab84c49b35697b6fc71e2bb97cc68",
-      "bytes": 58351
+      "sha256": "3384c260cd73b3bff99004ffe473414c4076dec7bcee78480f1c7324249d489e",
+      "bytes": 64916
     },
     {
       "path": "apps/desktop/src/omnitrix/omnitrixOverlaySmoke.e2e.mjs",
@@ -342,18 +327,18 @@
     },
     {
       "path": "apps/desktop/src/omnitrix/overlayHtml.ts",
-      "sha256": "49d8d5284d5464034775c3c3a952cddd0251f4947f42c2aab39a255a6b96d714",
-      "bytes": 11604
+      "sha256": "8d8f023cb07d134648ade2b6ce17212ab93500e377eff812f358916f26caaa11",
+      "bytes": 12335
     },
     {
       "path": "apps/desktop/src/omnitrix/screenshotWatcher.test.ts",
-      "sha256": "4392c28fd57b97ffcd9233429243f71081ebfc08720ff7fcc2afdf3519d0eb97",
-      "bytes": 1690
+      "sha256": "f61b3fcd1796c6b5ad51d99a84ab2965573c133558b5202a3f937af66338f04a",
+      "bytes": 5120
     },
     {
       "path": "apps/desktop/src/omnitrix/screenshotWatcher.ts",
-      "sha256": "912e7a14efc2a0c65e5bfabfc9e7d1fcdd6a830ee39f9bc3ceec733874cd2aa6",
-      "bytes": 7176
+      "sha256": "21b40e566c4339cda7bc1ac3c1ec0b38e269bd58a0bca40a60b3f12e77bbe2db",
+      "bytes": 11953
     },
     {
       "path": "apps/mobile/src/features/usage/UsageReserveControls.tsx",
@@ -602,8 +587,8 @@
     },
     {
       "path": "apps/web/src/components/omnitrix/OmnitrixDesktopBridge.tsx",
-      "sha256": "1ff3546b502a2b2db56d354d2bbcbc281729decf222a0b407da069b82a6dcd26",
-      "bytes": 56543
+      "sha256": "b5486a7907366b8a229a810659c48571713de8e72a4bfbfe59ffdd555fbe88e6",
+      "bytes": 56758
     },
     {
       "path": "apps/web/src/components/omnitrix/OmnitrixDesktopDialRoot.tsx",
@@ -662,13 +647,13 @@
     },
     {
       "path": "apps/web/src/components/omnitrix/notchPreferences.test.ts",
-      "sha256": "2d81c94fb3a56709d31bcf969060ac6b1fe8f17cdf1d280350fb7b39752c0328",
-      "bytes": 1930
+      "sha256": "fc098a686a2a1f939cff8e16484ce234232b8fc3294ac446d646987c658f21a8",
+      "bytes": 2127
     },
     {
       "path": "apps/web/src/components/omnitrix/notchPreferences.ts",
-      "sha256": "d92cdf1bec52ab460dc04f134cbeb132df6b1b3bae4e483a028343e1cdb3df69",
-      "bytes": 5545
+      "sha256": "038762afa0d65f0ce7c3e72ceac8818ca79da9e2fc72aef325ccedec6b652218",
+      "bytes": 5899
     },
     {
       "path": "apps/web/src/components/omnitrix/notchSendAttachments.ts",
@@ -782,13 +767,13 @@
     },
     {
       "path": "apps/web/src/components/settings/OmnitrixSettingsPanel.browser.test.tsx",
-      "sha256": "d47e7f84f5ef8eabc769378436b1531cc2911ec39e5d6a97d1a731ace8efb0d9",
-      "bytes": 11949
+      "sha256": "3f14dee1d6be9efc5d5d1ef7c4c7d79171e398b43f3941eb2750c176aa1b7fde",
+      "bytes": 9925
     },
     {
       "path": "apps/web/src/components/settings/OmnitrixSettingsPanel.tsx",
-      "sha256": "eb7aedc115b066e4ccc1b692e148da9ac2d6ba2a47d7c0d2192a9316a16adbc9",
-      "bytes": 29612
+      "sha256": "3d78f5d89ca736c56bbbcc9fb1bd815a8096b2f0b2a3b315ccfbb9b2555c8858",
+      "bytes": 29345
     },
     {
       "path": "apps/web/src/components/settings/PromptEnhancerSettings.tsx",
@@ -801,14 +786,9 @@
       "bytes": 13777
     },
     {
-      "path": "apps/web/src/components/settings/omnitrix/OmnitrixChromastoneSection.tsx",
-      "sha256": "fd12a2db9818a6e0c186c87d4c21615eb79666d00aabb95c8870d658d12d723c",
-      "bytes": 8535
-    },
-    {
       "path": "apps/web/src/components/settings/omnitrix/OmnitrixFeatureCard.tsx",
-      "sha256": "8c4c8da07d33b52fd7e28f68f0e228de1f6195549f34a450b46d16a3bdff8023",
-      "bytes": 16443
+      "sha256": "7fbbe5b6a9169062bedcb31cb1162217f31522cd692399e5c437c742d262d4b0",
+      "bytes": 15641
     },
     {
       "path": "apps/web/src/components/settings/omnitrix/OmnitrixJetraySection.tsx",
@@ -837,8 +817,8 @@
     },
     {
       "path": "apps/web/src/components/settings/omnitrix/OmnitrixWalkthrough.tsx",
-      "sha256": "8ef811793f4ce98fac8bff364db9a6160691adc83dea6b3bae271efa3970bdb1",
-      "bytes": 20182
+      "sha256": "bc3d79eca0afb6b2427440bab50bd3374e9d5baa72131ba37ae860ba2fef1a47",
+      "bytes": 20177
     },
     {
       "path": "apps/web/src/components/settings/omnitrix/OmnitrixWheelPlaylistSection.tsx",
@@ -846,19 +826,14 @@
       "bytes": 27405
     },
     {
-      "path": "apps/web/src/components/settings/omnitrix/chromastone.svg",
-      "sha256": "35335039553bdf6ab6701fc1e4dcb0aadbfcd967694c9809c7e0cf640bbe4914",
-      "bytes": 2534
-    },
-    {
       "path": "apps/web/src/components/settings/omnitrix/omnitrixFeatures.test.ts",
-      "sha256": "1decab65bc51222bfa5ed5f7d894e35464cce61fe486ee90d55f65e359999af3",
-      "bytes": 10387
+      "sha256": "80282557195fc7ea26d6ebc76e60e346ce0e0feef452218000bbe0c7cffff418",
+      "bytes": 10372
     },
     {
       "path": "apps/web/src/components/settings/omnitrix/omnitrixFeatures.ts",
-      "sha256": "3e407b4806ea734e1a78279871fefa33913eae1e3a0ded6e621173679df439dc",
-      "bytes": 39895
+      "sha256": "f5dfd252f732c41e3209c77847f9bce54c257dbe212706e18543289d6e0123d5",
+      "bytes": 39338
     },
     {
       "path": "apps/web/src/components/settings/omnitrix/omnitrixWalkthroughStore.test.ts",

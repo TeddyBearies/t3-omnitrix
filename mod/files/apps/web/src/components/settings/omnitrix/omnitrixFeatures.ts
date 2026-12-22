@@ -390,7 +390,7 @@ export const OMNITRIX_FEATURES: ReadonlyArray<OmnitrixFeature> = [
         section: "Capture",
         label: "Save drops to Clips",
         description:
-          "Keep files, links, and selected text dropped on either watch for this session.",
+          "Keep files, links, and selected text dropped on either watch. Clips stay after quitting.",
         keywords: ["drop", "capture", "files", "clipboard"],
         binding: dialBinding("dialFileDrop"),
         visible: (context) => context.desktop,

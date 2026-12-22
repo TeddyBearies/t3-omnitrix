@@ -613,7 +613,7 @@ function TrySetupStep({
           </div>
           <p className="mt-2 text-xs text-muted-foreground" role="status">
             {feedback ||
-              "To try Clips, drag a file onto the watch or notch. It stays available until you quit Omnitrix."}
+              "To try Clips, drag a file onto the watch or notch. It stays in Clips until you remove it."}
           </p>
         </div>
       ) : (

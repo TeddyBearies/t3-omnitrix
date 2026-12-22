@@ -973,6 +973,19 @@ export function buildNotchStyles(input: {
     background: rgba(16, 185, 129, 0.22); color: #ECFDF5; font: inherit; font-size: 10.5px; font-weight: 650;
   }
   .clip-undo button:hover { background: rgba(16, 185, 129, 0.36); }
+  .clip-alert {
+    display: grid; grid-template-columns: auto 1fr; gap: 4px 9px; align-items: start; flex-shrink: 0;
+    padding: 8px 10px; border-radius: 10px; font-size: 10.5px; line-height: 1.4;
+    background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.32); color: #FDE68A;
+  }
+  .clip-alert-ico { padding-top: 1px; color: #FCD34D; }
+  .clip-alert-text b { display: block; color: #FEF3C7; font-weight: 650; }
+  .clip-alert-actions { grid-column: 2; display: flex; gap: 6px; margin-top: 2px; }
+  .clip-alert-actions button {
+    border: none; border-radius: 6px; padding: 3px 8px; cursor: pointer; font: inherit; font-weight: 650;
+    background: rgba(245, 158, 11, 0.2); color: #FEF3C7;
+  }
+  .clip-alert-actions button:hover { background: rgba(245, 158, 11, 0.34); }
   .empty-note { display: block; margin-top: 8px; font-size: 10px; opacity: 0.75; }
   /* Layout toggle: grid (big previews) · list (small previews) · compact (icons only). */
   .clip-views {

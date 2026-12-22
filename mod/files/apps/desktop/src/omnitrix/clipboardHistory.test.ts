@@ -194,3 +194,52 @@ it("records files copied in Finder as file clips instead of their names", async 
     systemClipboard.items = [];
   }
 });
+
+it("saves clips to disk and brings them back, pins and files included", async () => {
+  const dir = NodeFS.mkdtempSync(
+    NodePath.join(NodeFS.realpathSync(NodeOS.tmpdir()), "clip-store-"),
+  );
+  try {
+    const first = createClipboardHistory(() => undefined, { storeDir: dir });
+    const file = { name: "notes.md", mimeType: "text/markdown", data: new Uint8Array([65, 66]) };
+    const [fileId] = first.capture([{ kind: "file", file }]).ids;
+    const [textId] = first.capture([{ kind: "text", text: "keep me" }]).ids;
+    first.pin(fileId!, true);
+    await first.stop();
+    expect(NodeFS.statSync(dir).mode & 0o777).toBe(0o700);
+
+    const second = createClipboardHistory(() => undefined, { storeDir: dir });
+    expect(second.list()).toEqual(first.list());
+    expect(await second.readClips([fileId!, textId!])).toEqual({
+      files: [file],
+      texts: ["keep me"],
+    });
+    const [next] = second.capture([{ kind: "text", text: "new" }]).ids;
+    expect([fileId, textId]).not.toContain(next);
+
+    // Removing a file clip deletes its saved bytes too.
+    second.remove(fileId!);
+    await second.stop();
+    const blobs = NodeFS.readdirSync(dir).filter((name) => /^[a-f0-9]{64}$/.test(name));
+    expect(blobs).toEqual([]);
+    expect(
+      createClipboardHistory(() => undefined, { storeDir: dir })
+        .list()
+        .map((c) => c.text),
+    ).toEqual(["new", "keep me"]);
+  } finally {
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("starts empty when the saved clips file is damaged", () => {
+  const dir = NodeFS.mkdtempSync(
+    NodePath.join(NodeFS.realpathSync(NodeOS.tmpdir()), "clip-store-"),
+  );
+  try {
+    NodeFS.writeFileSync(NodePath.join(dir, "clips.json"), "{not json");
+    expect(createClipboardHistory(() => undefined, { storeDir: dir }).list()).toEqual([]);
+  } finally {
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }
+});

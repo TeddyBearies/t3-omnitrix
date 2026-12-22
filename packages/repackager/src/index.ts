@@ -3,6 +3,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { withSigningIdentity } from "./signing.js";
 
 export interface FeatureCheckSpec {
   id: string;
@@ -791,7 +792,6 @@ export function repackMacAppFromDists(params: {
       const dstWatcher = path.join(resourcesDir, "omnitrix-drag-watcher");
       fs.copyFileSync(srcWatcher, dstWatcher);
       fs.chmodSync(dstWatcher, 0o755);
-      runExec("codesign", ["--force", "--sign", "-", dstWatcher], { check: true });
     }
   }
 
@@ -808,7 +808,14 @@ export function repackMacAppFromDists(params: {
 
   // A quarantine flag copied from a browser-downloaded T3 Code makes Gatekeeper reject the re-signed copy.
   runExec("xattr", ["-cr", targetAppPath], { check: false });
-  runExec("codesign", ["--force", "--deep", "--sign", "-", targetAppPath], { check: true });
+  // Signed with this Mac's own certificate, so granted folder permissions survive updates.
+  withSigningIdentity((identity) => {
+    const watcher = path.join(resourcesDir, "omnitrix-drag-watcher");
+    if (fs.existsSync(watcher)) {
+      runExec("codesign", ["--force", ...identity, watcher], { check: true });
+    }
+    runExec("codesign", ["--force", "--deep", ...identity, targetAppPath], { check: true });
+  });
   return { appPath: targetAppPath, asarIntegrity };
 }
 

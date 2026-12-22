@@ -328,7 +328,7 @@ index c005fdd03900df4ef6ee9537ef7f4419209d5b12..24690f7a13905de6c8c52d0b691ca44d
  export * from "./review.ts";
  export * from "./mcpApps.ts";
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index 77a523c03608f6de2b0b87afbcb5230e53eec38e..fe1abb1eaa850651a46cb9ade3c8bad1565c239e 100644
+index 77a523c03608f6de2b0b87afbcb5230e53eec38e..0ad583d49777546bb9ede24aba5c78a1799bc8f4 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
 @@ -1,5 +1,6 @@
@@ -338,7 +338,7 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..fe1abb1eaa850651a46cb9ade3c8bad1
  
  import { SnapShotSource } from "./chatAttachment.ts";
  import { EnvironmentId, PortSchema, TrimmedNonEmptyString } from "./baseSchemas.ts";
-@@ -1222,6 +1223,539 @@ export interface DesktopBridge {
+@@ -1222,6 +1223,528 @@ export interface DesktopBridge {
      onRequest: (listener: (request: DesktopAppActivationRequest) => void) => () => void;
    };
    preview: DesktopPreviewBridge;
@@ -400,6 +400,8 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..fe1abb1eaa850651a46cb9ade3c8bad1
 +  readonly notchOverviewRecent?: boolean;
 +  /** Height in px of the notch chat's reading area, set by dragging its resize grip. */
 +  readonly notchChatHeight?: number;
++  /** Clips tab layout: big previews, small previews, or icons only. */
++  readonly notchClipView?: "grid" | "comfy" | "compact";
 +  readonly dialFileDrop?: boolean;
 +}
 +
@@ -806,11 +808,14 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..fe1abb1eaa850651a46cb9ade3c8bad1
 +  | { readonly type: "mark-thread-seen"; readonly environmentId: string; readonly threadId: string }
 +  | { readonly type: "pin-notch-thread"; readonly key: string; readonly pinned: boolean }
 +  | { readonly type: "set-notch-chat-height"; readonly height: number }
++  | { readonly type: "set-notch-clip-view"; readonly view: "grid" | "comfy" | "compact" }
 +  | { readonly type: "open-settings" }
 +  | { readonly type: "open-model-settings" }
 +  | { readonly type: "open-new-thread-page" }
 +  | { readonly type: "open-artifacts" }
 +  | { readonly type: "open-screenshots-folder" }
++  /** Clips could not read the screenshot folder: ask macOS again, or save screenshots to Omnitrix. */
++  | { readonly type: "fix-screenshot-access"; readonly fix: "allow" | "redirect" }
 +  | { readonly type: "disable-watch" }
 +  | { readonly type: "open-external-url"; readonly url: string }
 +  /** Reveals a file a chat reply links to in Finder (never opens or runs it). */
@@ -828,26 +833,7 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..fe1abb1eaa850651a46cb9ade3c8bad1
 +    }
 +  | { readonly type: "toggle-notch"; readonly enabled: boolean };
 +
-+export interface DesktopOmnitrixChromastoneStatus {
-+  readonly folder: string;
-+  readonly installed: boolean;
-+  readonly updateAvailable: boolean;
-+  readonly version: string;
-+  readonly chromeInstalled: boolean;
-+}
-+
-+export type DesktopOmnitrixChromastoneResult =
-+  | { readonly ok: true; readonly status: DesktopOmnitrixChromastoneStatus }
-+  | { readonly ok: false; readonly error: string };
-+
 +export interface DesktopOmnitrixBridge {
-+  chromastone?: {
-+    status: () => Promise<DesktopOmnitrixChromastoneResult>;
-+    install: () => Promise<DesktopOmnitrixChromastoneResult>;
-+    reveal: () => Promise<DesktopOmnitrixChromastoneResult>;
-+    /** Opens Chrome on its extensions page, or on the page where shortcuts are changed. */
-+    openChrome: (page: "extensions" | "shortcuts") => Promise<DesktopOmnitrixChromastoneResult>;
-+  };
 +  syncConfig: (config: DesktopOmnitrixOverlayConfig) => Promise<DesktopOmnitrixOverlayStatus>;
 +  syncState: (state: DesktopOmnitrixOverlayState) => Promise<void>;
 +  toggleQuickChat: (
@@ -869,7 +855,10 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..fe1abb1eaa850651a46cb9ade3c8bad1
 +  ) => Promise<DesktopOmnitrixCaptureResult>;
 +  readClips?: (ids: ReadonlyArray<string>) => Promise<DesktopOmnitrixClipContents>;
 +  listClips?: () => Promise<ReadonlyArray<DesktopOmnitrixClip>>;
-+  updateClip?: (action: "copy" | "remove" | "pin" | "unpin", id: string) => Promise<boolean>;
++  updateClip?: (
++    action: "copy" | "remove" | "pin" | "unpin" | "restore",
++    id: string,
++  ) => Promise<boolean>;
 +  attachClips?: (
 +    action: Extract<DesktopOmnitrixAction, { type: "attach-clips" }>,
 +  ) => Promise<boolean>;
