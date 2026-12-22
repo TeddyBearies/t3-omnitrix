@@ -14,7 +14,7 @@
 <br />
 <br />
 
-<b><a href="#stay-in-the-loop">Surfaces</a> · <a href="#install">Install</a> · <a href="#pick-a-setup">Setups</a> · <a href="#everything-inside">Features</a> · <a href="#jetray-for-raycast">Raycast</a> · <a href="#build-from-source">Build from source</a></b>
+<b><a href="#stay-in-the-loop">Surfaces</a> · <a href="#install">Install</a> · <a href="#pick-a-setup">Setups</a> · <a href="#everything-inside">Features</a> · <a href="#jetray-for-raycast">Raycast</a> · <a href="#chromastone-for-chrome">Chromastone</a> · <a href="#build-from-source">Build from source</a></b>
 
 <br />
 
@@ -99,6 +99,8 @@ Presets are a starting point. Every feature keeps its own switch in **Settings �
 | Model picker | ✅ | ✅ | — |
 | Pooled usage | — | ✅ | — |
 | Open Design | — | ✅ | — |
+| Brainstorm | — | ✅ | — |
+| Juryrigg (App Tester) | — | ✅ | — |
 
 <sub>¹ On a Mac without a notch, **Everything** leaves the notch and Quick Chat off.</sub>
 
@@ -120,10 +122,11 @@ Presets are a starting point. Every feature keeps its own switch in **Settings �
 | :--- | :--- |
 | Check threads, approvals, pull requests, and usage without switching apps | Open the **Notch** drawer. **Quick Chat** lets you reply or start a thread from there. |
 | Bring up controls from another app | Enable **System-wide shortcuts** under **Settings → Omnitrix → Hotkeys**. |
-| Keep files, links, and text handy | Drop them on the watch or notch to save them to **Clips**. Clipboard history is opt-in. |
-| Find a project or inspect its output | Switch projects from the **Projects rail** and open files with Quick Look in the **Artifacts browser**. |
-| Inspect a preview or iterate on a design | Pick elements and export SVG or PNG in **Preview Studio**. Use **Open Design** for live design previews in chat. |
-| Tune an agent run | Refine its prompt, check model credit tiers, or follow streaming reasoning and media in chat. |
+| Keep files, links, and text handy | Drop them on the watch or notch to save them to **Clips** — with undo, select mode, keyboard navigation, Finder files, and Grid/Comfy/Compact views. Clipboard history is opt-in. |
+| Find a project, import history, or inspect output | Switch projects from the **Projects rail**, locate missing folders, turn any chat into a named project, import existing agent chats, and open files with Quick Look in the **Artifacts browser**. |
+| Sketch ideas or iterate on a design | Open **Brainstorm** for a free-form pop-up board (notes, drawings, images, links, and shared MagicPath MCP/OAuth). Pick elements in **Preview Studio** or use **Open Design** for live design previews. |
+| Test your app beside chat | Open **Juryrigg (App Tester)** to run AI vision and Playwright sweeps, watch live, take control, and send bug fixes back to chat. |
+| Tune an agent run | Upgrade prompts with **Prompt Enhancer v2** (inline review, token locking, workspace grounding, background persistence), check model credit tiers, or follow streaming reasoning and media in chat. |
 | Manage quota | See limits across accounts of the same provider and set usage reserves for later. |
 
 </details>
@@ -165,11 +168,30 @@ pnpm dev:jetray
 
 </details>
 
+## Chromastone for Chrome
+
+Groups, names, and cleans up your Chrome tabs with **Goop**, its one-click tab fixer — running locally inside Chrome so your tab titles and URLs never leave your Mac. [Extension source](./apps/chromastone/)
+
+Install it directly from **Settings → Omnitrix → Connections → Chromastone for Chrome** using the built-in four-step walkthrough (installs the bundled extension folder and opens Chrome so you can load it in one drag).
+
+<details>
+<summary><b>What Goop does in Chrome</b></summary>
+
+<br />
+
+| Action | What it does |
+| :--- | :--- |
+| **Smart Tab Grouping** | Analyzes open tabs by topic, domain, and project context, then organizes them into clean, color-coded Chrome tab groups |
+| **Cleanup & Deduplication** | Spots duplicate or stale tabs and lets you review the plan before applying |
+| **Local-Only Privacy** | Everything runs inside Chrome with zero external servers or telemetry |
+
+</details>
+
 ## Update or uninstall
 
 ### Update
 
-Open **Settings → Omnitrix → Updates and about**, or update from outside the app. On Apple Silicon, replace the existing app with the latest [DMG](https://github.com/TeddyBearies/t3-omnitrix/releases/latest). On Intel Mac or Windows, rerun the installer for your platform, or update directly:
+Click the **Omnitrix update pill** in the sidebar or open **Settings → Omnitrix → Updates and about** to check for updates, stage builds, or roll back to the previous version. You can also update from outside the app: on Apple Silicon, replace the existing app with the latest [DMG](https://github.com/TeddyBearies/t3-omnitrix/releases/latest); on Intel Mac or Windows, rerun the installer for your platform or update directly:
 
 ```bash
 # Intel Mac
@@ -203,8 +225,10 @@ node "$HOME\.t3\omnitrix-repacker\omnitrix-repack.mjs" uninstall
 | :--- | :--- |
 | [`packages/omnitrix-config/`](./packages/omnitrix-config/) | Shared module catalog, presets, and config helpers |
 | [`packages/t3-core/`](./packages/t3-core/) | Shared T3 HTTP and WebSocket RPC client |
-| [`packages/repackager/`](./packages/repackager/) | Cross-platform installer, updater, and repackager CLI |
+| [`packages/repackager/`](./packages/repackager/) | Cross-platform installer, updater, rollback, and repackager CLI |
 | [`apps/jetray-raycast/`](./apps/jetray-raycast/) | Optional Jetray Raycast extension |
+| [`apps/chromastone/`](./apps/chromastone/) | Optional Chromastone Chrome extension (with Goop tab fixer) |
+| [`mod/`](./mod/) | Clean Omnitrix mod layer (`files/` + scoped `patches/`) applied onto upstream T3 Code |
 
 ```mermaid
 flowchart LR
@@ -212,16 +236,21 @@ flowchart LR
     core["t3-core<br/>HTTP and WebSocket RPC client"]
     repack["repackager<br/>install, update and repack CLI"]
     jetray["jetray-raycast<br/>Raycast extension"]
+    chroma["chromastone<br/>Chrome tab extension"]
+    mod["mod/<br/>files + upstream patches"]
     config --> core
     config --> repack
     config --> jetray
     core --> jetray
+    chroma -. bundled .-> mod
+    mod --> repack
 ```
 
-Build, type-check, and run the test suite (the same checks as the [CI workflow](./.github/workflows/ci-verify.yml)):
+Build, type-check, verify the mod layer, and run the test suite (the same checks as the [CI workflow](./.github/workflows/ci-verify.yml)):
 
 ```bash
 pnpm install
+pnpm mod:verify
 pnpm build
 pnpm typecheck
 pnpm test
@@ -243,6 +272,6 @@ node packages/repackager/dist/omnitrix-repack.mjs build-repack --repo /path/to/t
 
 <img src="./assets/omnitrix-logo.svg" width="48" alt="T3 Omnitrix" />
 
-<sub><b>T3 Omnitrix</b> · <a href="https://github.com/TeddyBearies/t3-omnitrix/releases">Releases</a> · <a href="https://github.com/TeddyBearies/t3-omnitrix/issues">Issues</a> · <a href="./apps/jetray-raycast/">Jetray</a></sub>
+<sub><b>T3 Omnitrix</b> · <a href="https://github.com/TeddyBearies/t3-omnitrix/releases">Releases</a> · <a href="https://github.com/TeddyBearies/t3-omnitrix/issues">Issues</a> · <a href="./apps/jetray-raycast/">Jetray</a> · <a href="./apps/chromastone/">Chromastone</a></sub>
 
 </div>
