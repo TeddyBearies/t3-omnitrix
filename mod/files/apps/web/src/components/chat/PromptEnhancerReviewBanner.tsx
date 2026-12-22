@@ -8,7 +8,6 @@ import {
   DiffIcon,
   Loader2Icon,
   RotateCcwIcon,
-  SparklesIcon,
   SquareIcon,
   Wand2Icon,
   XIcon,
@@ -19,6 +18,7 @@ import type { EnhancePromptRefinement } from "../../enhancePromptSettings";
 import type { PromptEnhancerThreadEntry } from "../../promptEnhancerStore";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ComposerBanner } from "./ComposerBanner";
 
 interface PromptEnhancerReviewBannerProps {
@@ -40,11 +40,11 @@ const REFINEMENT_CHIPS: ReadonlyArray<{
   readonly label: string;
 }> = [
   { id: "shorter", label: "Shorter" },
-  { id: "more-specific", label: "More specific" },
-  { id: "technical", label: "Technical" },
-  { id: "design", label: "Design" },
-  { id: "low-polish", label: "Low polish" },
+  { id: "more-specific", label: "More detail" },
 ];
+
+const CHIP_CLASS =
+  "rounded-md border border-border/60 bg-background/50 px-2 py-0.5 text-left text-2xs text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/8 hover:text-foreground";
 
 export function PromptEnhancerReviewBanner({
   entry,
@@ -61,16 +61,14 @@ export function PromptEnhancerReviewBanner({
 }: PromptEnhancerReviewBannerProps) {
   const gt = useGT();
   const [showDiff, setShowDiff] = useState(false);
+  const [addedKeys, setAddedKeys] = useState<ReadonlySet<string>>(new Set());
 
   const currentVersion =
-    entry?.status === "conflict"
-      ? entry.pendingConflict
-      : entry?.history[entry.historyIndex];
+    entry?.status === "conflict" ? entry.pendingConflict : entry?.history[entry.historyIndex];
 
   const diffSegments = useMemo(() => {
     if (!showDiff || !entry || !currentVersion) return [];
-    const baseText =
-      entry.status === "conflict" ? entry.requestBasePrompt : entry.originalPrompt;
+    const baseText = entry.status === "conflict" ? entry.requestBasePrompt : entry.originalPrompt;
     return computeWordDiff(baseText, currentVersion.text);
   }, [showDiff, entry, currentVersion]);
 
@@ -84,28 +82,16 @@ export function PromptEnhancerReviewBanner({
           data-prompt-enhancer-banner="running"
           aria-live="polite"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-1">
-            <div className="flex min-w-0 items-center gap-2">
-              <Loader2Icon className="size-3.5 shrink-0 animate-spin text-primary" />
-              <span className="truncate font-medium text-foreground">
-                {entry.selection
-                  ? gt("Enhancing selection…")
-                  : gt("Enhancing prompt…")}
-              </span>
-              {entry.contextBadges.length > 0 ? (
-                <span className="hidden items-center gap-1 rounded-md bg-muted/70 px-1.5 py-0.5 text-[10px] text-muted-foreground sm:inline-flex">
-                  {entry.contextBadges.join(" · ")}
-                </span>
-              ) : null}
-              <span className="hidden text-[11px] text-muted-foreground md:inline">
-                {gt("Keeps running if you switch chats")}
-              </span>
-            </div>
+          <div className="flex items-center gap-2 px-2 py-1">
+            <Loader2Icon className="size-3.5 shrink-0 animate-spin text-primary" />
+            <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+              {entry.selection ? gt("Enhancing selection…") : gt("Enhancing prompt…")}
+            </span>
             <Button
               type="button"
               size="xs"
               variant="ghost"
-              className="h-6 gap-1 px-2 text-destructive hover:bg-destructive/10 hover:text-destructive"
+              className="shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
               onClick={onCancel}
             >
               <SquareIcon className="size-2.5 fill-current" />
@@ -121,31 +107,31 @@ export function PromptEnhancerReviewBanner({
     return (
       <ComposerBanner.Attachment>
         <ComposerBanner.Root variant="error" data-prompt-enhancer-banner="error">
-          <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-1">
-            <div className="flex min-w-0 items-center gap-2 text-destructive">
+          <div className="flex flex-wrap items-center justify-end gap-2 px-2 py-1">
+            <div className="flex min-w-48 flex-1 items-center gap-2 text-destructive">
               <AlertTriangleIcon className="size-3.5 shrink-0" />
-              <span className="truncate font-medium">
+              <span className="line-clamp-3 font-medium">
                 {entry.errorMessage ?? gt("Could not enhance prompt.")}
               </span>
             </div>
             <div className="flex items-center gap-1">
-              <Button type="button" size="xs" variant="ghost" className="h-6 px-2" onClick={onRetry}>
+              <Button type="button" size="xs" variant="ghost" onClick={onRetry}>
                 {gt("Retry")}
               </Button>
               <Button
                 type="button"
                 size="xs"
                 variant="ghost"
-                className="h-6 px-2"
+
                 onClick={onOpenSettings}
               >
                 {gt("Settings")}
               </Button>
               <Button
                 type="button"
-                size="xs"
+                size="icon-xs"
                 variant="ghost"
-                className="size-6 p-0"
+
                 aria-label={gt("Dismiss error")}
                 onClick={onAccept}
               >
@@ -167,10 +153,10 @@ export function PromptEnhancerReviewBanner({
               <div className="flex min-w-0 items-center gap-2">
                 <AlertTriangleIcon className="size-3.5 shrink-0 text-warning" />
                 <span className="truncate font-medium text-foreground">
-                  {gt("Draft changed while enhancing")}
+                  {gt("You edited the draft")}
                 </span>
                 {entry.pendingConflict.model ? (
-                  <span className="truncate text-[11px] text-muted-foreground">
+                  <span className="truncate text-2xs text-muted-foreground">
                     {entry.pendingConflict.providerLabel
                       ? `${entry.pendingConflict.providerLabel} · ${entry.pendingConflict.model}`
                       : entry.pendingConflict.model}
@@ -182,7 +168,6 @@ export function PromptEnhancerReviewBanner({
                   type="button"
                   size="xs"
                   variant={showDiff ? "secondary" : "ghost"}
-                  className="h-6 gap-1 px-2"
                   onClick={() => setShowDiff((v) => !v)}
                 >
                   <DiffIcon className="size-3" />
@@ -192,20 +177,19 @@ export function PromptEnhancerReviewBanner({
                   type="button"
                   size="xs"
                   variant="secondary"
-                  className="h-6 gap-1 px-2"
                   onClick={() => {
                     setShowDiff(false);
                     onApplyConflict();
                   }}
                 >
                   <CheckIcon className="size-3" />
-                  {gt("Apply enhanced")}
+                  {gt("Use enhanced")}
                 </Button>
                 <Button
                   type="button"
                   size="xs"
                   variant="ghost"
-                  className="h-6 px-2"
+
                   onClick={() => {
                     setShowDiff(false);
                     onDismissConflict();
@@ -217,15 +201,13 @@ export function PromptEnhancerReviewBanner({
             </div>
 
             {showDiff ? (
-              <div className="max-h-36 overflow-y-auto rounded-lg border border-border/60 bg-background/70 p-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap">
+              <div className="max-h-36 overflow-y-auto rounded-lg border border-border/60 bg-background/70 p-2 font-mono text-2xs leading-relaxed whitespace-pre-wrap">
                 {diffSegments.map((seg, idx) => (
                   <span
                     key={idx}
                     className={cn(
-                      seg.kind === "added" &&
-                        "rounded-xs bg-emerald-500/18 text-emerald-700 dark:text-emerald-300",
-                      seg.kind === "removed" &&
-                        "rounded-xs bg-rose-500/18 text-rose-700 line-through dark:text-rose-300",
+                      seg.kind === "added" && "rounded-xs bg-board-green/18",
+                      seg.kind === "removed" && "rounded-xs bg-board-pink/18 line-through",
                     )}
                   >
                     {seg.text}
@@ -244,8 +226,20 @@ export function PromptEnhancerReviewBanner({
   const canStepBack = entry.historyIndex > 0;
   const canStepForward = entry.historyIndex < versionCount - 1;
   const warnings = currentVersion?.warnings ?? [];
-  const skippedReasons = currentVersion?.skippedReasons ?? [];
-  const clarifications = currentVersion?.clarifications ?? [];
+  const clarifications = (currentVersion?.clarifications ?? []).filter(
+    (item) => !addedKeys.has(`${currentVersion?.appliedAt}:${item}`),
+  );
+  const details = [
+    currentVersion?.providerLabel,
+    currentVersion?.model,
+    currentVersion?.presetName,
+    ...entry.contextBadges,
+    ...(currentVersion?.skippedReasons?.length
+      ? [gt("Skipped: {reasons}", { reasons: currentVersion.skippedReasons.join("; ") })]
+      : []),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <ComposerBanner.Attachment>
@@ -260,111 +254,93 @@ export function PromptEnhancerReviewBanner({
         }}
       >
         <div className="flex flex-col gap-1.5 px-2 py-1">
-          {/* Primary bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-              <Wand2Icon className="size-3.5 shrink-0 text-primary" />
-              <span className="font-medium text-foreground">
+          <div className="flex items-center gap-1.5">
+            <Wand2Icon className="size-3.5 shrink-0 text-primary" />
+            <Tooltip>
+              <TooltipTrigger
+                render={<span className="min-w-0 flex-1 truncate font-medium text-foreground" />}
+              >
                 {entry.selection ? gt("Selection enhanced") : gt("Prompt enhanced")}
+              </TooltipTrigger>
+              <TooltipPopup side="top">{details}</TooltipPopup>
+            </Tooltip>
+            {versionCount > 2 ? (
+              <span className="inline-flex shrink-0 items-center gap-0.5 text-3xs text-muted-foreground">
+                <button
+                  type="button"
+                  disabled={!canStepBack}
+                  aria-label={gt("Previous enhanced version")}
+                  className="hover:text-foreground disabled:opacity-35"
+                  onClick={() => onStepHistory(-1)}
+                >
+                  <ChevronLeftIcon className="size-3" />
+                </button>
+                <span>
+                  {entry.historyIndex}/{versionCount - 1}
+                </span>
+                <button
+                  type="button"
+                  disabled={!canStepForward}
+                  aria-label={gt("Next enhanced version")}
+                  className="hover:text-foreground disabled:opacity-35"
+                  onClick={() => onStepHistory(1)}
+                >
+                  <ChevronRightIcon className="size-3" />
+                </button>
               </span>
-              {currentVersion?.model ? (
-                <span className="truncate text-[11px] text-muted-foreground">
-                  {currentVersion.providerLabel
-                    ? `${currentVersion.providerLabel} · ${currentVersion.model}`
-                    : currentVersion.model}
-                </span>
-              ) : null}
-              {currentVersion?.presetName ? (
-                <span className="rounded-md bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-                  {currentVersion.presetName}
-                </span>
-              ) : null}
-              {versionCount > 2 ? (
-                <span className="inline-flex items-center gap-0.5 rounded-md border border-border/60 bg-background/50 px-1 py-0.5 text-[10px] text-muted-foreground">
-                  <button
-                    type="button"
-                    disabled={!canStepBack}
-                    aria-label={gt("Previous enhanced version")}
-                    className="disabled:opacity-35 hover:text-foreground"
-                    onClick={() => onStepHistory(-1)}
-                  >
-                    <ChevronLeftIcon className="size-3" />
-                  </button>
-                  <span>
-                    v{entry.historyIndex}/{versionCount - 1}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={!canStepForward}
-                    aria-label={gt("Next enhanced version")}
-                    className="disabled:opacity-35 hover:text-foreground"
-                    onClick={() => onStepHistory(1)}
-                  >
-                    <ChevronRightIcon className="size-3" />
-                  </button>
-                </span>
-              ) : null}
-              {entry.contextBadges.length > 0 ? (
-                <span className="hidden rounded-md bg-muted/65 px-1.5 py-0.5 text-[10px] text-muted-foreground sm:inline">
-                  {entry.contextBadges.join(" · ")}
-                </span>
-              ) : null}
-            </div>
-
-            <div className="flex items-center gap-1">
-              <Button
-                type="button"
-                size="xs"
-                variant={showDiff ? "secondary" : "ghost"}
-                className="h-6 gap-1 px-2"
-                onClick={() => setShowDiff((v) => !v)}
-              >
-                <DiffIcon className="size-3" />
-                {gt("Diff")}
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                className="h-6 gap-1 px-2"
-                onClick={() => {
-                  setShowDiff(false);
-                  onRevert();
-                }}
-              >
-                <RotateCcwIcon className="size-3" />
-                {gt("Revert")}
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                variant="secondary"
-                className="h-6 gap-1 px-2"
-                onClick={() => {
-                  setShowDiff(false);
-                  onAccept();
-                }}
-              >
-                <CheckIcon className="size-3" />
-                {gt("Keep")}
-              </Button>
-            </div>
+            ) : null}
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              onClick={() => {
+                setShowDiff(false);
+                onRevert();
+              }}
+            >
+              <RotateCcwIcon className="size-3" />
+              {gt("Undo")}
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant="secondary"
+              onClick={() => {
+                setShowDiff(false);
+                onAccept();
+              }}
+            >
+              <CheckIcon className="size-3" />
+              {gt("Keep")}
+            </Button>
           </div>
 
-          {/* Skipped providers / fallback / token preservation warnings */}
-          {skippedReasons.length > 0 || warnings.length > 0 || entry.errorMessage ? (
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-              {skippedReasons.length > 0 ? (
-                <span className="rounded-md bg-muted/60 px-1.5 py-0.5">
-                  {gt("Skipped: {reasons}", { reasons: skippedReasons.join("; ") })}
-                </span>
-              ) : null}
+          <div className="flex flex-wrap items-center gap-1">
+            {REFINEMENT_CHIPS.map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => onRefine(chip.id)}
+                className={CHIP_CLASS}
+              >
+                {chip.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              aria-pressed={showDiff}
+              onClick={() => setShowDiff((v) => !v)}
+              className={cn(CHIP_CLASS, "inline-flex items-center gap-1")}
+            >
+              <DiffIcon className="size-3" />
+              {showDiff ? gt("Hide changes") : gt("Show changes")}
+            </button>
+          </div>
+
+          {warnings.length > 0 || entry.errorMessage ? (
+            <div className="flex flex-col gap-0.5 text-2xs">
               {warnings.map((warning, idx) => (
-                <span
-                  key={idx}
-                  className="inline-flex items-center gap-1 rounded-md bg-amber-500/12 px-1.5 py-0.5 text-amber-700 dark:text-amber-300"
-                >
-                  <AlertTriangleIcon className="size-3 shrink-0" />
+                <span key={idx} className="text-warning">
                   {warning}
                 </span>
               ))}
@@ -376,15 +352,13 @@ export function PromptEnhancerReviewBanner({
 
           {/* Word-level diff view */}
           {showDiff ? (
-            <div className="max-h-40 overflow-y-auto rounded-lg border border-border/60 bg-background/75 p-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap">
+            <div className="max-h-40 overflow-y-auto rounded-lg border border-border/60 bg-background/75 p-2 font-mono text-2xs leading-relaxed whitespace-pre-wrap">
               {diffSegments.map((seg, idx) => (
                 <span
                   key={idx}
                   className={cn(
-                    seg.kind === "added" &&
-                      "rounded-xs bg-emerald-500/18 text-emerald-700 dark:text-emerald-300",
-                    seg.kind === "removed" &&
-                      "rounded-xs bg-rose-500/18 text-rose-700 line-through dark:text-rose-300",
+                    seg.kind === "added" && "rounded-xs bg-board-green/18",
+                    seg.kind === "removed" && "rounded-xs bg-board-pink/18 line-through",
                   )}
                 >
                   {seg.text}
@@ -393,34 +367,20 @@ export function PromptEnhancerReviewBanner({
             </div>
           ) : null}
 
-          {/* One-shot refinement chips (does not mutate global defaults) */}
-          <div className="flex flex-wrap items-center gap-1">
-            <span className="mr-0.5 text-[10px] text-muted-foreground">{gt("Refine:")}</span>
-            {REFINEMENT_CHIPS.map((chip) => (
-              <button
-                key={chip.id}
-                type="button"
-                onClick={() => onRefine(chip.id)}
-                className="rounded-md border border-border/60 bg-background/50 px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/8 hover:text-foreground"
-              >
-                {chip.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Optional non-blocking Clarify chips for ambiguous drafts */}
           {clarifications.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-1 border-t border-border/40 pt-1">
-              <span className="mr-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-primary">
-                <SparklesIcon className="size-2.5" />
-                {gt("Clarify:")}
-              </span>
-              {clarifications.map((item, idx) => (
+            <div className="flex flex-wrap items-center gap-1 border-t border-border/40 pt-1.5">
+              <span className="mr-0.5 text-3xs text-muted-foreground">{gt("Add:")}</span>
+              {clarifications.map((item) => (
                 <button
-                  key={idx}
+                  key={item}
                   type="button"
-                  onClick={() => onApplyClarification(item)}
-                  className="rounded-md border border-primary/25 bg-primary/6 px-2 py-0.5 text-[11px] text-foreground transition-colors hover:border-primary/50 hover:bg-primary/14"
+                  onClick={() => {
+                    setAddedKeys(
+                      (keys) => new Set([...keys, `${currentVersion?.appliedAt}:${item}`]),
+                    );
+                    onApplyClarification(item);
+                  }}
+                  className={CHIP_CLASS}
                 >
                   + {item}
                 </button>

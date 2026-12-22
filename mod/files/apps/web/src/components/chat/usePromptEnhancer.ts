@@ -107,7 +107,7 @@ export interface UsePromptEnhancerReturn {
     readonly refinement?: EnhancePromptRefinement | undefined;
     readonly ignoreSelection?: boolean | undefined;
   }) => Promise<void>;
-  readonly applyClarification: (clarification: string) => Promise<void>;
+  readonly applyClarification: (clarification: string) => void;
   readonly cancel: () => void;
   readonly accept: () => void;
   readonly revert: () => void;
@@ -407,13 +407,12 @@ export function usePromptEnhancer(input: UsePromptEnhancerInput): UsePromptEnhan
     },
   );
 
-  const applyClarification = useStableCallback(async (clarification: string) => {
+  const applyClarification = useStableCallback((clarification: string) => {
     const cleaned = clarification.trim();
     if (!cleaned || !input.canOperateThread) return;
     const current = input.promptRef.current.trimEnd();
-    const updated = current ? `${current}\n- Clarification: ${cleaned}` : cleaned;
-    applyLivePrompt(updated);
-    await enhanceDraft({ ignoreSelection: true, refinement: "more-specific" });
+    if (current.includes(cleaned)) return;
+    applyLivePrompt(current ? `${current}\n\n${cleaned}` : cleaned);
   });
 
   const handleShortcut = useStableCallback((event: KeyboardEvent) => {
