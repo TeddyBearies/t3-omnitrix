@@ -14,7 +14,7 @@
 <br />
 <br />
 
-<b><a href="#new-in-v033">New</a> · <a href="#stay-in-the-loop">Surfaces</a> · <a href="#install">Install</a> · <a href="#pick-a-setup">Setups</a> · <a href="#everything-inside">Features</a> · <a href="#jetray-for-raycast">Raycast</a> · <a href="#chromastone-for-chrome">Chromastone</a> · <a href="#build-from-source">Build from source</a></b>
+<b><a href="#new-in-v034">New</a> · <a href="#stay-in-the-loop">Surfaces</a> · <a href="#install">Install</a> · <a href="#pick-a-setup">Setups</a> · <a href="#everything-inside">Features</a> · <a href="#jetray-for-raycast">Raycast</a> · <a href="#chromastone-for-chrome">Chromastone</a> · <a href="#build-from-source">Build from source</a></b>
 
 <br />
 
@@ -22,7 +22,12 @@
 
 </div>
 
-## New in v0.3.3
+## New in v0.3.4
+
+- **Updates work again.** The Update button can rebuild the app without Node or npm, retries network hiccups, and checks the new build before swapping it in.
+- **A clearer Updates screen.** One status, one next step, live progress, and **Try again** with the log if something fails.
+
+### Also recent, from v0.3.3
 
 <p align="center">
   <img src="./assets/readme/whats-new.svg" width="900" alt="New in v0.3.3. Juryrigg opens faster, remembers each chat and shows where the agent clicks. Clips is built to keep screenshot access after updates. Brainstorm has a tidier MagicPath board. Prompt Enhancer shows a clearer review. Chromastone has new art and Big Chill. Turn chats into projects and update with one button." />
