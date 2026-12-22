@@ -1,0 +1,2 @@
+# mod/ files are checksummed byte for byte, so never convert their line endings.
+mod/** -text
