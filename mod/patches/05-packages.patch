@@ -316,19 +316,20 @@ index a7316a9f0482d9ca4bee71beac166341a2e416dd..a1c69c3e8d384553272b0250acc4702e
    desktopAppChannelSwitch: Schema.optionalKey(Schema.Boolean),
    /** Subscribe to command output only when advertised; older servers never send it. */
 diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
-index c005fdd03900df4ef6ee9537ef7f4419209d5b12..24690f7a13905de6c8c52d0b691ca44d3abe8890 100644
+index c005fdd03900df4ef6ee9537ef7f4419209d5b12..806501cae822892176874e142ab34e90f703d1c3 100644
 --- a/packages/contracts/src/index.ts
 +++ b/packages/contracts/src/index.ts
-@@ -55,6 +55,7 @@ export * from "./editor.ts";
+@@ -55,6 +55,8 @@ export * from "./editor.ts";
  export * from "./project.ts";
  export * from "./filesystem.ts";
  export * from "./agentSessions.ts";
 +export * from "./providerImport.ts";
++export * from "./omnitrixUpdate.ts";
  export * from "./assets.ts";
  export * from "./review.ts";
  export * from "./mcpApps.ts";
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index 77a523c03608f6de2b0b87afbcb5230e53eec38e..96fa1357d6ed653101bc64ca0ad5de108ff2700d 100644
+index 77a523c03608f6de2b0b87afbcb5230e53eec38e..9dcb7a372c1597210e24fb7486afe46eb6d0c1f5 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
 @@ -1,5 +1,6 @@
@@ -338,7 +339,7 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..96fa1357d6ed653101bc64ca0ad5de10
  
  import { SnapShotSource } from "./chatAttachment.ts";
  import { EnvironmentId, PortSchema, TrimmedNonEmptyString } from "./baseSchemas.ts";
-@@ -1222,6 +1223,520 @@ export interface DesktopBridge {
+@@ -1222,6 +1223,525 @@ export interface DesktopBridge {
      onRequest: (listener: (request: DesktopAppActivationRequest) => void) => () => void;
    };
    preview: DesktopPreviewBridge;
@@ -844,6 +845,11 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..96fa1357d6ed653101bc64ca0ad5de10
 +  unlinkJetray?: () => Promise<boolean>;
 +  testJetrayLink?: () => Promise<boolean>;
 +  chooseOpenDesignApp?: () => Promise<string | null>;
++  /**
++   * Opens the Omnitrix updater's log. Takes no path: the desktop resolves the log itself, so the
++   * renderer can never ask it to open an arbitrary file.
++   */
++  openUpdateLog?: () => Promise<boolean>;
 +  getStatus: () => Promise<DesktopOmnitrixOverlayStatus>;
 +  captureClips?: (
 +    items: ReadonlyArray<DesktopOmnitrixCaptureItem>,
@@ -975,10 +981,15 @@ index 446d4f1f318496b5ec0747b1eac33875d557122e..df9669bdcca448de48f451d25620ccad
  export const ServerProviderResetCreditOption = Schema.Struct({
    creditId: TrimmedNonEmptyString,
 diff --git a/packages/contracts/src/rpc.ts b/packages/contracts/src/rpc.ts
-index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c211f15689 100644
+index 41733dae5641731176842e06382d42ebc9b2644b..f66eb9d2b6f3f318cf09078fcb3bf78436c0be15 100644
 --- a/packages/contracts/src/rpc.ts
 +++ b/packages/contracts/src/rpc.ts
-@@ -37,7 +37,7 @@ import * as Schema from "effect/Schema";
+@@ -1,3 +1,4 @@
++import { ServerCustomUpdateInput, ServerCustomUpdateResult } from "./omnitrixUpdate.ts";
+ import {
+   OrchestrationV2SearchThreadError,
+   OrchestrationV2SearchThreadInput,
+@@ -37,7 +38,7 @@ import * as Schema from "effect/Schema";
  import * as Rpc from "effect/rpc/Rpc";
  import * as RpcGroup from "effect/rpc/RpcGroup";
  import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
@@ -987,7 +998,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
  import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
  import { SecretReference } from "./secretReference.ts";
  import {
-@@ -101,6 +101,21 @@ import {
+@@ -101,6 +102,21 @@ import {
    AgentSessionScanResult,
    AgentSessionScanError,
  } from "./agentSessions.ts";
@@ -1009,7 +1020,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
  import {
    AssetAccessError,
    AssetCreateUrlInput,
-@@ -271,6 +286,8 @@ import {
+@@ -271,6 +287,8 @@ import {
    ProjectListEntriesError,
    ProjectListEntriesInput,
    ProjectListEntriesResult,
@@ -1018,7 +1029,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
    ProjectListIgnoredFilesInput,
    ProjectListIgnoredFilesResult,
    ProjectReadFileError,
-@@ -443,6 +460,7 @@ import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
+@@ -443,6 +461,7 @@ import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
  export const WS_METHODS = {
    projectsListEntries: "projects.listEntries",
    projectsListIgnoredFiles: "projects.listIgnoredFiles",
@@ -1026,7 +1037,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
    projectsReadFile: "projects.readFile",
    projectsSearchContents: "projects.searchContents",
    projectsSearchEntries: "projects.searchEntries",
-@@ -458,6 +476,12 @@ export const WS_METHODS = {
+@@ -458,6 +477,12 @@ export const WS_METHODS = {
    filesystemGetMetadata: "filesystem.getMetadata",
    agentSessionsScan: "agentSessions.scan",
    agentSessionsImport: "agentSessions.import",
@@ -1039,7 +1050,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
    assetsCreateUrl: "assets.createUrl",
    assetsPersistChatAttachments: "assets.persistChatAttachments",
    attachmentsCreateUploadUrl: "attachments.createUploadUrl",
-@@ -572,6 +596,11 @@ export const WS_METHODS = {
+@@ -572,6 +597,11 @@ export const WS_METHODS = {
    serverRetryResourceTelemetry: "server.retryResourceTelemetry",
    serverCheckOtlpEndpoint: "server.checkOtlpEndpoint",
    serverListTextGeneratorModels: "server.listTextGeneratorModels",
@@ -1051,7 +1062,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
    serverPrepareTriage: "server.prepareTriage",
    serverSignalProcess: "server.signalProcess",
    serverReportClientActivity: "server.reportClientActivity",
-@@ -1058,6 +1087,510 @@ const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGen
+@@ -1058,6 +1088,485 @@ const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGen
    error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
  });
  
@@ -1291,33 +1302,8 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
 +});
 +
 +const WsServerCustomUpdateRpc = Rpc.make(WS_METHODS.serverCustomUpdate, {
-+  payload: Schema.Struct({
-+    /** "check" compares versions; "update" updates official T3 Code and installs the latest Omnitrix release. */
-+    action: Schema.Literals(["check", "update", "update-omnitrix"]),
-+  }),
-+  success: Schema.Struct({
-+    officialInstalled: Schema.NullOr(Schema.String),
-+    officialLatest: Schema.NullOr(Schema.String),
-+    omnitrixInstalledTag: Schema.NullOr(Schema.String),
-+    omnitrixInstalledBase: Schema.NullOr(Schema.String),
-+    omnitrixLatestTag: Schema.NullOr(Schema.String),
-+    omnitrixBuiltFor: Schema.NullOr(Schema.String),
-+    releaseRepo: Schema.String,
-+    officialRunning: Schema.Boolean,
-+    isolatedIdentity: Schema.optional(Schema.Boolean),
-+    updateRunning: Schema.Boolean,
-+    started: Schema.Boolean,
-+    lastUpdate: Schema.NullOr(
-+      Schema.Struct({
-+        state: Schema.String,
-+        finishedAt: Schema.NullOr(Schema.String),
-+        summary: Schema.NullOr(Schema.String),
-+        error: Schema.NullOr(Schema.String),
-+        steps: Schema.Array(Schema.String),
-+      }),
-+    ),
-+    summary: Schema.String,
-+  }),
++  payload: ServerCustomUpdateInput,
++  success: ServerCustomUpdateResult,
 +  error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
 +});
 +
@@ -1562,7 +1548,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
  const WsServerPrepareTriageRpc = Rpc.make(WS_METHODS.serverPrepareTriage, {
    payload: ServerPrepareTriageInput,
    success: ServerPrepareTriageResult,
-@@ -1540,6 +2073,12 @@ const WsProjectsListIgnoredFilesRpc = Rpc.make(WS_METHODS.projectsListIgnoredFil
+@@ -1540,6 +2049,12 @@ const WsProjectsListIgnoredFilesRpc = Rpc.make(WS_METHODS.projectsListIgnoredFil
    error: Schema.Union([ProjectListEntriesError, EnvironmentAuthorizationError]),
  });
  
@@ -1575,7 +1561,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
  const WsProjectsReadFileRpc = Rpc.make(WS_METHODS.projectsReadFile, {
    payload: ProjectReadFileInput,
    success: ProjectReadFileResult,
-@@ -1610,6 +2149,43 @@ const WsAgentSessionsImportRpc = Rpc.make(WS_METHODS.agentSessionsImport, {
+@@ -1610,6 +2125,43 @@ const WsAgentSessionsImportRpc = Rpc.make(WS_METHODS.agentSessionsImport, {
    ]),
  });
  
@@ -1619,7 +1605,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
  const WsAssetsCreateUrlRpc = Rpc.make(WS_METHODS.assetsCreateUrl, {
    payload: AssetCreateUrlInput,
    success: AssetCreateUrlResult,
-@@ -2326,6 +2902,11 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2326,6 +2878,11 @@ export const WsRpcGroup = RpcGroup.make(
    WsServerRetryResourceTelemetryRpc,
    WsServerCheckOtlpEndpointRpc,
    WsServerListTextGeneratorModelsRpc,
@@ -1631,7 +1617,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
    WsServerPrepareTriageRpc,
    WsServerGetUsageSummaryRpc,
    WsServerRefreshUsageRatesRpc,
-@@ -2392,6 +2973,7 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2392,6 +2949,7 @@ export const WsRpcGroup = RpcGroup.make(
    WsSubscribeProjectClonesRpc,
    WsProjectsListEntriesRpc,
    WsProjectsListIgnoredFilesRpc,
@@ -1639,7 +1625,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c2
    WsProjectsReadFileRpc,
    WsProjectsSearchContentsRpc,
    WsProjectsSearchEntriesRpc,
-@@ -2405,6 +2987,12 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2405,6 +2963,12 @@ export const WsRpcGroup = RpcGroup.make(
    WsFilesystemGetMetadataRpc,
    WsAgentSessionsScanRpc,
    WsAgentSessionsImportRpc,

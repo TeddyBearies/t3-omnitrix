@@ -3,8 +3,8 @@
   "t3Version": "0.1.11",
   "baseCommit": "59651c1761f6c63e9b6056839067066968e6a406",
   "sourceRef": "working-tree",
-  "addedFileCount": 190,
-  "modifiedFileCount": 168,
+  "addedFileCount": 198,
+  "modifiedFileCount": 178,
   "excludedPaths": [
     "apps/web/src/components/omnitrix/.omni-shot-collapsed.png",
     "apps/web/src/components/omnitrix/.omni-shot-wheel-open.png"
@@ -12,9 +12,9 @@
   "patches": [
     {
       "file": "01-desktop.patch",
-      "sha256": "9b4c38ef2bd5dd7ab997557d0d022b97099e69ab93118e435f320e0b626603eb",
-      "bytes": 22336,
-      "fileCount": 12,
+      "sha256": "98cf81de4f9840177393b6e6e712c1cc2a8f10e306f635ecce26035a35304a4a",
+      "bytes": 26592,
+      "fileCount": 14,
       "files": [
         "apps/desktop/src/app/DesktopApp.ts",
         "apps/desktop/src/app/DesktopAppIdentity.ts",
@@ -27,13 +27,15 @@
         "apps/desktop/src/app/DesktopUserData.ts",
         "apps/desktop/src/ipc/channels.ts",
         "apps/desktop/src/preload.ts",
+        "apps/desktop/src/updates/DesktopUpdates.test.ts",
+        "apps/desktop/src/updates/DesktopUpdates.ts",
         "apps/desktop/vite.config.ts"
       ]
     },
     {
       "file": "02-server.patch",
-      "sha256": "7b888d722b0f2eb13827d0e349ec34ee5eae1381fc2fae8783629ceb595a237e",
-      "bytes": 186302,
+      "sha256": "4c41ef25b7474e0a9898d0e7d322db0dd3d0ffe04a03adee81e2cbfbf2242222",
+      "bytes": 186099,
       "fileCount": 33,
       "files": [
         "apps/server/package.json",
@@ -73,11 +75,12 @@
     },
     {
       "file": "03-web.patch",
-      "sha256": "170eb2deaf9e51c6c4283abbb6a513c2d579c37289c4a203ecadc44388356663",
-      "bytes": 1444503,
-      "fileCount": 68,
+      "sha256": "2ab9e746867bb0d7e7f81fd44871cf876e11c4ddf571093d636c0701ba7c9aa9",
+      "bytes": 1523994,
+      "fileCount": 76,
       "files": [
         "apps/web/index.html",
+        "apps/web/src/appInit.tsx",
         "apps/web/src/bootstrap.ts",
         "apps/web/src/components/AppSidebarLayout.browser.test.tsx",
         "apps/web/src/components/AppSidebarLayout.tsx",
@@ -118,7 +121,14 @@
         "apps/web/src/components/settings/SettingsScopeSentence.tsx",
         "apps/web/src/components/settings/SettingsSidebarNav.tsx",
         "apps/web/src/components/settings/settingsSearch.ts",
+        "apps/web/src/components/sidebar/DesktopUpdateStatusIcon.tsx",
         "apps/web/src/components/sidebar/SidebarChrome.tsx",
+        "apps/web/src/components/sidebar/SidebarUpdateCapsule.tsx",
+        "apps/web/src/components/sidebar/SidebarUpdatePill.tsx",
+        "apps/web/src/components/sidebar/UpdateEverythingDialog.tsx",
+        "apps/web/src/components/sidebar/updateEverything.logic.test.ts",
+        "apps/web/src/components/sidebar/updateEverything.logic.ts",
+        "apps/web/src/components/sidebar/useUpdateEverything.ts",
         "apps/web/src/components/ui/combobox.tsx",
         "apps/web/src/components/ui/sidebar.tsx",
         "apps/web/src/components/ui/switch.tsx",
@@ -171,8 +181,8 @@
     },
     {
       "file": "05-packages.patch",
-      "sha256": "755e0c42d365014bd014c42aca14bc4916b1a82ef3cdc2a0cd2f6ee562b79f1e",
-      "bytes": 117584,
+      "sha256": "054b6ce1f5ddc4fa3a17878f17e0bf08c0fa335cb92fe4914e84620699310e88",
+      "bytes": 117003,
       "fileCount": 41,
       "files": [
         ".gitignore",
@@ -237,8 +247,8 @@
     },
     {
       "path": "apps/desktop/src/omnitrix/OmnitrixOverlayManager.ts",
-      "sha256": "9c7d3564a1f2063b427101ba9a7007a5289c2e6b8debd81a7327254a84fd1f9c",
-      "bytes": 64069
+      "sha256": "7d3fc2d43a1262eb40b0506a350a73de52b2d347e0eaf3c5722e7bf3afe64eb0",
+      "bytes": 64881
     },
     {
       "path": "apps/desktop/src/omnitrix/clipboardHistory.test.ts",
@@ -361,9 +371,14 @@
       "bytes": 21328
     },
     {
+      "path": "apps/server/src/omnitrixUpdater.test.ts",
+      "sha256": "2e9ab067082d197848e0558accdc0ebd2b7f3d03b7c548c7182e3ed10490bdf3",
+      "bytes": 20047
+    },
+    {
       "path": "apps/server/src/omnitrixUpdater.ts",
-      "sha256": "59dbfaee16ba9166af86b35d9fd5c135db1b94d4961399e5edfe7999f57199a2",
-      "bytes": 8534
+      "sha256": "82397d010269e5f80f93dfd3ba843a160d59087bc7d8d1c8dc3d06e9bd21a327",
+      "bytes": 24430
     },
     {
       "path": "apps/server/src/orchestration-v2/UsageReserveEnforcer.test.ts",
@@ -757,13 +772,13 @@
     },
     {
       "path": "apps/web/src/components/settings/CustomUpdateSection.tsx",
-      "sha256": "0b0e1264f084b00215397402585fd88cacf6a247addfb5972290d8e11ce52500",
-      "bytes": 9249
+      "sha256": "08fe3e3da12fea02b4e9f492fe96826a30058ac95350032d7269b839309b2d10",
+      "bytes": 12423
     },
     {
       "path": "apps/web/src/components/settings/OmnitrixSettingsPanel.browser.test.tsx",
-      "sha256": "3f14dee1d6be9efc5d5d1ef7c4c7d79171e398b43f3941eb2750c176aa1b7fde",
-      "bytes": 9925
+      "sha256": "1adfdc92dd15577789aebcfc63b802e11929b2e710c93912a0dd6f35ae0f46e3",
+      "bytes": 9713
     },
     {
       "path": "apps/web/src/components/settings/OmnitrixSettingsPanel.tsx",
@@ -846,6 +861,21 @@
       "bytes": 5884
     },
     {
+      "path": "apps/web/src/components/sidebar/SidebarOmnitrixUpdate.browser.test.tsx",
+      "sha256": "469b2875af7b60d708ce359982eafba90602950ca519be8643c9321c4abb26f6",
+      "bytes": 8821
+    },
+    {
+      "path": "apps/web/src/components/sidebar/SidebarOmnitrixUpdate.tsx",
+      "sha256": "1cf6c6608db261bf8cbf7021ae3b55e914735f25da2b4be1060da06aed419717",
+      "bytes": 15270
+    },
+    {
+      "path": "apps/web/src/components/sidebar/omnitrixUpdateLifecycle.ts",
+      "sha256": "8c1b86f1f56be7dfd3bdd34a710b0a42660e4c7c18efddab994e2d46685c9339",
+      "bytes": 7800
+    },
+    {
       "path": "apps/web/src/components/usage/UsageHoverPreview.tsx",
       "sha256": "f31f8918280613a856de17821564e7e2698a02068c976b545bf523b3e725f444",
       "bytes": 8835
@@ -921,6 +951,21 @@
       "bytes": 252
     },
     {
+      "path": "apps/web/src/state/omnitrixUpdate.logic.test.ts",
+      "sha256": "f6c7c2b1ea766ea5e11288cefd382c99ca4a81db8b740a366a6fe57bbf918f77",
+      "bytes": 10401
+    },
+    {
+      "path": "apps/web/src/state/omnitrixUpdate.logic.ts",
+      "sha256": "544b40415bb28441971cc889eb4139c911ce807ef4edef673acbd3c575e9112e",
+      "bytes": 7728
+    },
+    {
+      "path": "apps/web/src/state/omnitrixUpdate.ts",
+      "sha256": "c3710921be410500f902ea85583a2893f5971c4c504c05c33b04212db8e67476",
+      "bytes": 4363
+    },
+    {
       "path": "apps/web/src/state/providerImport.ts",
       "sha256": "ab5f8c2e6683e688dd3231e292b74fdcbf41be0a4bab6f5c6ca78dc5d284cff8",
       "bytes": 2480
@@ -944,6 +989,11 @@
       "path": "packages/client-runtime/src/state/usageRefresh.test.ts",
       "sha256": "fca2d31e2c5c016d4f99b6967018bd4252ff93c3bf6207fc4f5f3cfff3186307",
       "bytes": 976
+    },
+    {
+      "path": "packages/contracts/src/omnitrixUpdate.ts",
+      "sha256": "cbfc6e0d3547016543d6ce484db8230fb425d9251ebaf1e81bfafecabace3351",
+      "bytes": 3887
     },
     {
       "path": "packages/contracts/src/providerImport.ts",

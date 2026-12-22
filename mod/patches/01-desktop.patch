@@ -389,7 +389,7 @@ index 4a99d52b0e79dc62da23705379b5cd90c22511c5..c62cdf8cb630ce1c7d6362a1020c876d
 +export const OMNITRIX_GET_STATUS_CHANNEL = "desktop:omnitrix-get-status";
 +export const OMNITRIX_ACTION_CHANNEL = "desktop:omnitrix-action";
 diff --git a/apps/desktop/src/preload.ts b/apps/desktop/src/preload.ts
-index 280c5ad6c6716e082df03dcae7787ee17ef7d158..47ee657d82374e145abe10e8b6a178393c22bf20 100644
+index 280c5ad6c6716e082df03dcae7787ee17ef7d158..5649b7b48247e1f2d71c6b2afd43cb3b97b7bfda 100644
 --- a/apps/desktop/src/preload.ts
 +++ b/apps/desktop/src/preload.ts
 @@ -1,5 +1,6 @@
@@ -399,7 +399,7 @@ index 280c5ad6c6716e082df03dcae7787ee17ef7d158..47ee657d82374e145abe10e8b6a17839
    DesktopPreviewAnnotationVoiceEvent,
    DesktopPreviewFindResultEvent,
    DesktopPreviewOpenLinkEvent,
-@@ -562,4 +563,37 @@ contextBridge.exposeInMainWorld("desktopBridge", {
+@@ -562,4 +563,38 @@ contextBridge.exposeInMainWorld("desktopBridge", {
          ipcRenderer.removeListener(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, wrappedListener);
      },
    },
@@ -419,6 +419,7 @@ index 280c5ad6c6716e082df03dcae7787ee17ef7d158..47ee657d82374e145abe10e8b6a17839
 +    unlinkJetray: () => ipcRenderer.invoke(IpcChannels.OMNITRIX_UNLINK_JETRAY_CHANNEL),
 +    testJetrayLink: () => ipcRenderer.invoke("omnitrix:test-jetray-link"),
 +    chooseOpenDesignApp: () => ipcRenderer.invoke("omnitrix:choose-open-design-app"),
++    openUpdateLog: () => ipcRenderer.invoke("omnitrix:open-update-log"),
 +    getStatus: () => ipcRenderer.invoke(IpcChannels.OMNITRIX_GET_STATUS_CHANNEL),
 +    captureClips: (items) => ipcRenderer.invoke("omnitrix:clips", "capture", items),
 +    readClips: (ids) => ipcRenderer.invoke("omnitrix:clips", "read", ids),
@@ -437,6 +438,99 @@ index 280c5ad6c6716e082df03dcae7787ee17ef7d158..47ee657d82374e145abe10e8b6a17839
 +    },
 +  },
  } satisfies DesktopBridge);
+diff --git a/apps/desktop/src/updates/DesktopUpdates.test.ts b/apps/desktop/src/updates/DesktopUpdates.test.ts
+index 33ed00a76473881076121b68e862ac45557e31ce..73a3053a31337775686dbe53aec62af3512dbfce 100644
+--- a/apps/desktop/src/updates/DesktopUpdates.test.ts
++++ b/apps/desktop/src/updates/DesktopUpdates.test.ts
+@@ -1356,6 +1356,60 @@ describe("DesktopUpdates under a managed policy", () => {
+     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+   });
+ 
++  it.effect("leaves updates to T3 Omnitrix instead of the stock T3 Code feed", () => {
++    const harness = makeHarness({ env: { T3_OMNITRIX_IDENTITY: "true" } });
++
++    return Effect.scoped(
++      Effect.gen(function* () {
++        const updates = yield* DesktopUpdates.DesktopUpdates;
++        const desktopState = yield* DesktopState.DesktopState;
++        yield* updates.configure;
++        yield* TestClock.adjust("10 minutes");
++
++        const state = yield* updates.getState;
++        assert.equal(state.status, "disabled");
++        assert.equal(state.enabled, false);
++        assert.include(state.message ?? "", "managed by T3 Omnitrix");
++        assert.isFalse(yield* Ref.get(desktopState.canInstallUpdates));
++        assert.isFalse((yield* updates.check("menu")).checked);
++        assert.equal(Option.isSome(yield* updates.disabledReason), true);
++        assert.equal(harness.checkCount(), 0);
++        assert.equal(harness.listenerCount(), 0);
++      }),
++    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
++  });
++
++  it.effect("keeps an Omnitrix install off the stock feed after a channel change", () => {
++    const harness = makeHarness({ env: { T3_OMNITRIX_IDENTITY: "true" } });
++
++    return Effect.scoped(
++      Effect.gen(function* () {
++        const updates = yield* DesktopUpdates.DesktopUpdates;
++        yield* updates.configure;
++
++        const changed = yield* updates.setChannel("nightly");
++        assert.equal(changed.status, "disabled");
++        assert.include(changed.message ?? "", "managed by T3 Omnitrix");
++        assert.equal(harness.checkCount(), 0);
++      }),
++    ).pipe(Effect.provide(harness.layer));
++  });
++
++  it.effect("still updates a stock T3 Code install", () => {
++    const harness = makeHarness({ env: { T3_OMNITRIX_IDENTITY: "false" } });
++
++    return Effect.scoped(
++      Effect.gen(function* () {
++        const updates = yield* DesktopUpdates.DesktopUpdates;
++        const desktopState = yield* DesktopState.DesktopState;
++        yield* updates.configure;
++
++        assert.notEqual((yield* updates.getState).status, "disabled");
++        assert.isTrue(yield* Ref.get(desktopState.canInstallUpdates));
++      }),
++    ).pipe(Effect.provide(harness.layer));
++  });
++
+   it.effect("updates from the administrator's feed", () => {
+     const harness = makeHarness({
+       // Any user can set the mock flag; it must not redirect a managed feed.
+diff --git a/apps/desktop/src/updates/DesktopUpdates.ts b/apps/desktop/src/updates/DesktopUpdates.ts
+index 775a9ff6b04ffedb57c6a5c0f426e17cf32eb404..33713474d4f3c391159428c087b385299f0dfd52 100644
+--- a/apps/desktop/src/updates/DesktopUpdates.ts
++++ b/apps/desktop/src/updates/DesktopUpdates.ts
+@@ -349,10 +349,15 @@ function getAutoUpdateDisabledReason(args: {
+   isDebPackage: boolean;
+   disabledByEnv: boolean;
+   hasUpdateFeedConfig: boolean;
++  /** T3 Omnitrix updates through its own repacker; the stock T3 Code feed must never replace it. */
++  managedByOmnitrix: boolean;
+ }): string | null {
+   if (args.policy.mode === "off") {
+     return args.policy.message ?? "Updates are turned off on this machine.";
+   }
++  if (args.managedByOmnitrix) {
++    return "Updates are managed by T3 Omnitrix. Check for them in the sidebar or Settings → Omnitrix.";
++  }
+   if (!args.hasUpdateFeedConfig) {
+     return "Automatic updates are not available because no update feed is configured.";
+   }
+@@ -483,6 +488,7 @@ export const make = Effect.gen(function* () {
+         isDebPackage,
+         disabledByEnv: config.disableAutoUpdate,
+         hasUpdateFeedConfig: hasFeedConfig,
++        managedByOmnitrix: environment.isOmnitrix,
+       }),
+     );
+   });
 diff --git a/apps/desktop/vite.config.ts b/apps/desktop/vite.config.ts
 index f4e04317e49246522b63a38979c7184a66b3fda0..7ad1ffad3c4f5e250996f66a22fa96f94433c04f 100644
 --- a/apps/desktop/vite.config.ts

@@ -8,6 +8,7 @@ import { omnitrixPaths, readDeviceConfig, readServerConfig } from "@t3-omnitrix/
 import {
   buildMacDragWatcher,
   detectT3Installs,
+  type OmnitrixBuildMetadata,
   repackMacAppFromDists,
   repackWinAppFromDists,
   resolveModpackBaseAppDecision,
@@ -19,6 +20,7 @@ import {
   exportModpack,
   fetchOfficialMacApp,
   type OmnitrixManifest,
+  restoreOmnitrix,
   updateEverything,
 } from "./updater.js";
 
@@ -216,6 +218,12 @@ async function installFromModPack(params: {
   }
 
   const targetAppPath = params.explicitOut ? path.resolve(params.explicitOut) : installs.omnitrixAppPath;
+  const buildMeta: OmnitrixBuildMetadata = {
+    releaseTag: manifest?.releaseTag ?? null,
+    t3Version: manifest?.t3Version ?? null,
+    commit: manifest?.commit ?? null,
+    builtAt: manifest?.builtAt ?? null,
+  };
 
   log(`-> Repacking side-by-side from ${baseAppPath} ...`);
   log("   (Your official T3 Code install is NEVER modified.)");
@@ -235,6 +243,7 @@ async function installFromModPack(params: {
             ? extractedOdHeadlessDir
             : null,
           iconIcnsPath: fs.existsSync(iconIcnsPath) ? iconIcnsPath : null,
+          buildMeta,
           workDir,
         })
       : installs.platform === "win32"
@@ -245,6 +254,7 @@ async function installFromModPack(params: {
             webDistDir,
             serverDistDir,
             desktopDistDir: fs.existsSync(desktopDistDir) ? desktopDistDir : null,
+            buildMeta,
             workDir,
           })
         : (() => {
@@ -271,7 +281,9 @@ async function main() {
   const action = args[0];
   if (!action || action.startsWith("-")) {
     // Never fall through to a default: an install overwrites the app.
-    console.log("Usage: omnitrix-repack <install|update|update-all|check|status|uninstall|build-repack|export-modpack> [--json]");
+    console.log(
+      "Usage: omnitrix-repack <install|update|update-all|rollback|check|status|uninstall|build-repack|export-modpack> [--json] [--app-path <T3 Omnitrix app>]",
+    );
     return;
   }
   const flagValue = (name: string) => {
@@ -284,19 +296,29 @@ async function main() {
   const modpackIdx = args.indexOf("--modpack");
   const explicitModpack = modpackIdx >= 0 ? args[modpackIdx + 1] : null;
 
-  const installs = detectT3Installs();
+  // The Omnitrix app to act on. The running app passes its own path; without one the default install folder is used.
+  const appPath = flagValue("--app-path") ?? process.env.OMNITRIX_APP_PATH ?? null;
+  const installs = detectT3Installs(os.homedir(), process.platform, appPath);
   const sourceRepo = findSourceRepo(explicitRepo);
   const serverCfg = readServerConfig();
 
   let result: Record<string, unknown>;
 
   if (action === "check") {
-    result = { action, ...(await checkForUpdates()) };
+    result = { action, ...(await checkForUpdates({ appPath })) };
   } else if (action === "update-all") {
     await updateEverything({
       relaunch: args.includes("--relaunch"),
       skipOfficial: args.includes("--skip-official"),
       skipOfficialIfRunning: args.includes("--skip-official-if-running"),
+      appPath,
+      log: asJson ? undefined : (m) => console.log(`-> ${m}`),
+    });
+    result = { action, ok: true };
+  } else if (action === "rollback") {
+    await restoreOmnitrix({
+      relaunch: args.includes("--relaunch"),
+      appPath,
       log: asJson ? undefined : (m) => console.log(`-> ${m}`),
     });
     result = { action, ok: true };
@@ -312,6 +334,7 @@ async function main() {
         out,
         iconPath: icon,
         t3Version: flagValue("--t3-version"),
+        releaseTag: flagValue("--release-tag"),
         includeOpenDesignHeadless: args.includes("--include-open-design-headless"),
       }),
     };
@@ -385,6 +408,17 @@ async function main() {
       : fs.existsSync(defaultIconPath)
         ? defaultIconPath
         : null;
+    // A build from a local checkout is not a published release, so it records no release tag.
+    const buildMeta: OmnitrixBuildMetadata = {
+      releaseTag: null,
+      t3Version:
+        runExec("git", ["describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "--exclude", "*nightly*", "HEAD"], {
+          cwd: sourceRepo,
+          check: false,
+        }).replace(/^v/, "") || null,
+      commit: runExec("git", ["rev-parse", "--short", "HEAD"], { cwd: sourceRepo, check: false }) || null,
+      builtAt: new Date().toISOString(),
+    };
     const repacked =
       installs.platform === "darwin"
         ? repackMacAppFromDists({
@@ -396,6 +430,7 @@ async function main() {
             desktopDistDir: fs.existsSync(desktopDistDir) ? desktopDistDir : null,
             openDesignHeadlessDir: fs.existsSync(odHeadlessDir) ? odHeadlessDir : null,
             iconIcnsPath,
+            buildMeta,
             workDir,
           })
         : repackWinAppFromDists({
@@ -405,6 +440,7 @@ async function main() {
             webDistDir: path.join(sourceRepo, "apps", "web", "dist"),
             serverDistDir: path.join(sourceRepo, "apps", "server", "dist"),
             desktopDistDir: fs.existsSync(desktopDistDir) ? desktopDistDir : null,
+            buildMeta,
             workDir,
           });
     result = {
@@ -429,7 +465,7 @@ async function main() {
     };
   } else {
     throw new Error(
-      `Unknown action "${action}". Use: install | update | update-all | check | status | uninstall | build-repack | export-modpack`,
+      `Unknown action "${action}". Use: install | update | update-all | rollback | check | status | uninstall | build-repack | export-modpack`,
     );
   }
 

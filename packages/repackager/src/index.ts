@@ -355,15 +355,22 @@ export function patchInfoPlistIdentity(plistContent: string): string {
   return updated;
 }
 
+/** Where an Omnitrix bundle keeps its identity marker (`Contents/Resources` on macOS, `resources` on Windows). */
+export function omnitrixIdentityMarkerPath(
+  appPath: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  return platform === "darwin"
+    ? path.join(appPath, "Contents", "Resources", OMNITRIX_IDENTITY_MARKER_FILE)
+    : path.join(appPath, "resources", OMNITRIX_IDENTITY_MARKER_FILE);
+}
+
 export function hasIsolatedOmnitrixIdentity(
   appPath: string,
   platform: NodeJS.Platform = process.platform,
 ): boolean {
   if (!appPath || !fs.existsSync(appPath)) return false;
-  const markerPath =
-    platform === "darwin"
-      ? path.join(appPath, "Contents", "Resources", OMNITRIX_IDENTITY_MARKER_FILE)
-      : path.join(appPath, "resources", OMNITRIX_IDENTITY_MARKER_FILE);
+  const markerPath = omnitrixIdentityMarkerPath(appPath, platform);
   if (fs.existsSync(markerPath)) return true;
   if (platform === "darwin") {
     const plistPath = path.join(appPath, "Contents", "Info.plist");
@@ -375,7 +382,21 @@ export function hasIsolatedOmnitrixIdentity(
   return false;
 }
 
-function writeOmnitrixIdentityMarker(resourcesDir: string): void {
+/**
+ * What an installed Omnitrix build records about itself. `releaseTag` is null for builds made from a
+ * local checkout, which therefore never claim to be behind a published release.
+ */
+export interface OmnitrixBuildMetadata {
+  readonly releaseTag: string | null;
+  readonly t3Version: string | null;
+  readonly commit: string | null;
+  readonly builtAt: string | null;
+}
+
+export function writeOmnitrixIdentityMarker(
+  resourcesDir: string,
+  meta?: Partial<OmnitrixBuildMetadata> | null,
+): void {
   fs.mkdirSync(resourcesDir, { recursive: true });
   fs.writeFileSync(
     path.join(resourcesDir, OMNITRIX_IDENTITY_MARKER_FILE),
@@ -385,11 +406,79 @@ function writeOmnitrixIdentityMarker(resourcesDir: string): void {
         bundleId: OMNITRIX_BUNDLE_ID,
         displayName: OMNITRIX_DISPLAY_NAME,
         isolatedData: true,
+        ...(meta
+          ? {
+              releaseTag: meta.releaseTag ?? null,
+              t3Version: meta.t3Version ?? null,
+              commit: meta.commit ?? null,
+              builtAt: meta.builtAt ?? null,
+            }
+          : {}),
       },
       null,
       2,
     )}\n`,
   );
+}
+
+const nonEmptyString = (value: unknown): string | null =>
+  typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+
+export interface OmnitrixIdentityMetadata extends OmnitrixBuildMetadata {
+  /**
+   * True when the build wrote its metadata at all. A local build records `releaseTag: null` on purpose;
+   * a build from before metadata existed records nothing, so its install record is still the best source.
+   */
+  readonly recorded: boolean;
+}
+
+/**
+ * Reads the build metadata an Omnitrix bundle recorded about itself. Returns null when the bundle has
+ * no identity marker at all.
+ */
+export function readOmnitrixIdentityMetadata(
+  appPath: string,
+  platform: NodeJS.Platform = process.platform,
+): OmnitrixIdentityMetadata | null {
+  try {
+    const raw = JSON.parse(fs.readFileSync(omnitrixIdentityMarkerPath(appPath, platform), "utf8")) as Record<
+      string,
+      unknown
+    >;
+    return {
+      releaseTag: nonEmptyString(raw["releaseTag"]),
+      t3Version: nonEmptyString(raw["t3Version"]),
+      commit: nonEmptyString(raw["commit"]),
+      builtAt: nonEmptyString(raw["builtAt"]),
+      recorded: "releaseTag" in raw || "builtAt" in raw,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** True for a bundle that is T3 Omnitrix: its identity marker, its bundle id, or its own app name. */
+export function isOmnitrixBundle(appPath: string, platform: NodeJS.Platform = process.platform): boolean {
+  if (!appPath || !fs.existsSync(appPath)) return false;
+  return hasIsolatedOmnitrixIdentity(appPath, platform) || /t3 omnitrix/i.test(path.basename(appPath));
+}
+
+/**
+ * Resolves an explicitly named Omnitrix app (for example the bundle the running app lives in) and
+ * refuses anything that is not one, because an update swaps this path out wholesale.
+ */
+export function resolveExplicitOmnitrixAppPath(
+  explicitPath: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const resolved = path.resolve(explicitPath);
+  if (platform === "darwin" && !resolved.endsWith(".app")) {
+    throw new Error(`"${resolved}" is not an app bundle.`);
+  }
+  if (!isOmnitrixBundle(resolved, platform)) {
+    throw new Error(`"${resolved}" is not a T3 Omnitrix app, so it was left alone.`);
+  }
+  return resolved;
 }
 
 function readMacAppVersion(appPath: string): string | null {
@@ -400,9 +489,14 @@ function readMacAppVersion(appPath: string): string | null {
   return match?.[1] ? match[1].trim() : null;
 }
 
+/**
+ * Finds the installed apps. `explicitOmnitrixAppPath` names the Omnitrix bundle that is actually running
+ * (for example one dragged to /Applications from a DMG), instead of assuming the default install folder.
+ */
 export function detectT3Installs(
   homeDir: string = os.homedir(),
   platform: NodeJS.Platform = process.platform,
+  explicitOmnitrixAppPath?: string | null,
 ): DetectedT3Install {
   if (platform === "darwin") {
     const officialCandidates = [
@@ -413,7 +507,9 @@ export function detectT3Installs(
     ];
     const officialAppPath = officialCandidates.find((p) => fs.existsSync(p)) ?? null;
     const officialVersion = officialAppPath ? readMacAppVersion(officialAppPath) : null;
-    const omnitrixAppPath = path.join(homeDir, "Applications", "T3 Omnitrix.app");
+    const omnitrixAppPath = explicitOmnitrixAppPath
+      ? resolveExplicitOmnitrixAppPath(explicitOmnitrixAppPath, platform)
+      : path.join(homeDir, "Applications", "T3 Omnitrix.app");
     const legacyCandidates = [path.join(homeDir, "Applications", "T3 Code Projects.app")];
     return {
       platform: "darwin",
@@ -434,7 +530,9 @@ export function detectT3Installs(
       path.join(programsDir, "T3 Code (Beta)"),
     ];
     const officialAppPath = candidates.find((p) => fs.existsSync(p)) ?? null;
-    const omnitrixAppPath = path.join(programsDir, "T3 Omnitrix");
+    const omnitrixAppPath = explicitOmnitrixAppPath
+      ? resolveExplicitOmnitrixAppPath(explicitOmnitrixAppPath, platform)
+      : path.join(programsDir, "T3 Omnitrix");
     return {
       platform: "win32",
       officialAppPath,
@@ -485,13 +583,38 @@ export function runAsar(
   return runExec(npxCmd, ["--yes", "@electron/asar@3.4.1", ...asarArgs]);
 }
 
-/** Compiles the macOS Swift drag watcher helper when swiftc is available. */
+/** Oldest macOS the drag watcher is built for; both Apple Silicon and Intel Macs run it. */
+const DRAG_WATCHER_MIN_MACOS = "12.0";
+
+/**
+ * Compiles the macOS Swift drag watcher helper when swiftc is available. The mod-pack is shared by every
+ * Mac, so it builds for Apple Silicon and Intel and joins them with `lipo`; when a slice can't be built
+ * (for example the SDK lacks one) it falls back to a build for this Mac alone.
+ */
 export function buildMacDragWatcher(sourceRepo: string, outBinPath: string): string | null {
   if (process.platform !== "darwin") return null;
   const swiftSrc = path.join(sourceRepo, "apps", "desktop", "src", "omnitrix", "dragWatcher.swift");
   if (!fs.existsSync(swiftSrc)) return null;
   fs.mkdirSync(path.dirname(outBinPath), { recursive: true });
-  runExec("xcrun", ["swiftc", "-O", swiftSrc, "-o", outBinPath], { cwd: sourceRepo });
+
+  const sliceDir = fs.mkdtempSync(path.join(path.dirname(outBinPath), ".drag-watcher-"));
+  try {
+    const slices = (["arm64", "x86_64"] as const).map((arch) => {
+      const out = path.join(sliceDir, arch);
+      runExec(
+        "xcrun",
+        ["swiftc", "-O", swiftSrc, "-target", `${arch}-apple-macos${DRAG_WATCHER_MIN_MACOS}`, "-o", out],
+        { cwd: sourceRepo },
+      );
+      return out;
+    });
+    runExec("lipo", ["-create", ...slices, "-output", outBinPath]);
+  } catch {
+    fs.rmSync(outBinPath, { force: true });
+    runExec("xcrun", ["swiftc", "-O", swiftSrc, "-o", outBinPath], { cwd: sourceRepo });
+  } finally {
+    fs.rmSync(sliceDir, { recursive: true, force: true });
+  }
   fs.chmodSync(outBinPath, 0o755);
   return outBinPath;
 }
@@ -554,6 +677,8 @@ export function repackMacAppFromDists(params: {
   desktopDistDir?: string | null;
   openDesignHeadlessDir?: string | null;
   iconIcnsPath?: string | null;
+  /** Recorded in the bundle's identity marker so the app can tell which release it is. */
+  buildMeta?: Partial<OmnitrixBuildMetadata> | null;
   workDir: string;
 }): { appPath: string; asarIntegrity: string } {
   const {
@@ -565,6 +690,7 @@ export function repackMacAppFromDists(params: {
     desktopDistDir,
     openDesignHeadlessDir,
     iconIcnsPath,
+    buildMeta,
     workDir,
   } = params;
 
@@ -592,7 +718,7 @@ export function repackMacAppFromDists(params: {
   runAsar(asarRunner, ["pack", tmpDir, asarPath, "--unpack", ASAR_UNPACK_GLOB]);
   fs.rmSync(tmpDir, { recursive: true, force: true });
 
-  writeOmnitrixIdentityMarker(resourcesDir);
+  writeOmnitrixIdentityMarker(resourcesDir, buildMeta);
 
   const asarIntegrity = computeAsarHeaderHash(fs.readFileSync(asarPath));
   const plistPath = path.join(targetAppPath, "Contents", "Info.plist");
@@ -648,6 +774,8 @@ export function repackWinAppFromDists(params: {
   webDistDir: string;
   serverDistDir: string;
   desktopDistDir?: string | null;
+  /** Recorded in the bundle's identity marker so the app can tell which release it is. */
+  buildMeta?: Partial<OmnitrixBuildMetadata> | null;
   workDir: string;
 }): { appPath: string; asarIntegrity: string } {
   const {
@@ -657,6 +785,7 @@ export function repackWinAppFromDists(params: {
     webDistDir,
     serverDistDir,
     desktopDistDir,
+    buildMeta,
     workDir,
   } = params;
 
@@ -691,7 +820,7 @@ export function repackWinAppFromDists(params: {
   patchExtractedAsarDir({ tmpDir, webDistDir, serverDistDir, desktopDistDir });
   runAsar(asarRunner, ["pack", tmpDir, asarPath, "--unpack", ASAR_UNPACK_GLOB]);
   fs.rmSync(tmpDir, { recursive: true, force: true });
-  writeOmnitrixIdentityMarker(path.join(targetAppPath, "resources"));
+  writeOmnitrixIdentityMarker(path.join(targetAppPath, "resources"), buildMeta);
 
   const asarIntegrity = computeAsarHeaderHash(fs.readFileSync(asarPath));
   return { appPath: targetAppPath, asarIntegrity };
