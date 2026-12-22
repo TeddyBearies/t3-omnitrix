@@ -23,9 +23,14 @@ function Step({
 }) {
   return (
     <li className="flex gap-3">
-      <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-border text-2xs font-semibold text-muted-foreground">
-        {done ? <CheckCircle2Icon className="size-5 text-board-green" /> : number}
-      </span>
+      {done ? (
+        <CheckCircle2Icon className="size-5 shrink-0 text-success" />
+      ) : (
+        // cut like the logo's crystals
+        <span className="flex size-5 shrink-0 items-center justify-center bg-chromastone/18 text-2xs font-semibold text-chromastone-foreground [clip-path:polygon(50%_0,93%_25%,93%_75%,50%_100%,7%_75%,7%_25%)]">
+          {number}
+        </span>
+      )}
       <div className="min-w-0 flex-1 space-y-1.5">
         <h4 className="text-sm leading-5 font-semibold text-foreground">{title}</h4>
         {children}

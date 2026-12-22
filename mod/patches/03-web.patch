@@ -29029,10 +29029,38 @@ index 4acdfc14e2cb43a8480093dcafb4de404d8cfc85..c09ce47a58441a97505994336b9a26c3
 +  "7648761533264401": "Playable Action Wheel Studio"
  }
 diff --git a/apps/web/src/index.css b/apps/web/src/index.css
-index 05541d3970d1aad77b906204987a202d5f09e360..e60cc5e2f63a2a8580765f847455db33656751d5 100644
+index 05541d3970d1aad77b906204987a202d5f09e360..40260dcec8f36db753c7736de9ec472f234ac7d4 100644
 --- a/apps/web/src/index.css
 +++ b/apps/web/src/index.css
-@@ -2649,3 +2649,135 @@ code {
+@@ -242,6 +242,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+   --color-update: var(--update);
+   --color-success-foreground: var(--success-foreground);
+   --color-success: var(--success);
++  /* The Chromastone logo's crystal pink, for its card in Settings → Omnitrix. */
++  --color-chromastone: var(--chromastone);
++  --color-chromastone-foreground: var(--chromastone-foreground);
++  --drop-shadow-chromastone: 0 0 1px rgb(214 206 255 / 90%);
+   --color-diff-addition: var(--diff-addition);
+   --color-diff-deletion: var(--diff-deletion);
+   --color-diff-addition-foreground: var(--diff-addition-foreground);
+@@ -1162,6 +1166,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+   --guest-surface: color-mix(in srgb, var(--guest) 14%, var(--message-surface));
+   --success: var(--color-emerald-500);
+   --success-foreground: var(--color-emerald-700);
++  --chromastone: #df359a;
++  --chromastone-foreground: #a51b70;
+   --warning: var(--color-amber-500);
+   --warning-foreground: var(--color-amber-700);
+   --warning-surface: color-mix(in srgb, var(--warning) 8%, transparent);
+@@ -1215,6 +1221,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+     --info-foreground: var(--color-blue-400);
+     --guest-foreground: var(--color-fuchsia-300);
+     --success-foreground: var(--color-emerald-400);
++    --chromastone-foreground: #f665b5;
+     --warning-foreground: var(--color-amber-400);
+     --warning-surface: color-mix(in srgb, var(--warning) 16%, transparent);
+     --update-foreground: var(--color-blue-400);
+@@ -2649,3 +2656,135 @@ code {
  .messages-timeline-scroll:focus-visible {
    outline: none;
  }

@@ -255,6 +255,10 @@ it("walks through installing the Chromastone extension", async () => {
     await using screen = await render(<OmnitrixSettingsPanel />);
     await screen.getByRole("tab", { name: "Connections" }).click();
     await expect.element(screen.getByText("Drag the folder into Chrome")).toBeInTheDocument();
+    const logo = document.querySelector<HTMLImageElement>(
+      '[data-feature-id="chromastone"] img[src*="svgView"]',
+    );
+    await vi.waitFor(() => expect(logo?.naturalWidth).toBeGreaterThan(0));
     await expect
       .element(screen.getByRole("button", { name: "Show folder in Finder" }))
       .toBeDisabled();

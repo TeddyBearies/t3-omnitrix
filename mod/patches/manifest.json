@@ -3,7 +3,7 @@
   "t3Version": "0.1.11",
   "baseCommit": "59651c1761f6c63e9b6056839067066968e6a406",
   "sourceRef": "working-tree",
-  "addedFileCount": 195,
+  "addedFileCount": 196,
   "modifiedFileCount": 168,
   "excludedPaths": [
     "apps/web/src/components/omnitrix/.omni-shot-collapsed.png",
@@ -73,8 +73,8 @@
     },
     {
       "file": "03-web.patch",
-      "sha256": "170eb2deaf9e51c6c4283abbb6a513c2d579c37289c4a203ecadc44388356663",
-      "bytes": 1444503,
+      "sha256": "383fb90457dd653a313c337728e3439af3e6205b1704cf31d460b6e11a4aa679",
+      "bytes": 1446129,
       "fileCount": 68,
       "files": [
         "apps/web/index.html",
@@ -242,8 +242,8 @@
     },
     {
       "path": "apps/desktop/src/omnitrix/chromastoneBundle.generated.ts",
-      "sha256": "ee0ee8563b693abfcafcb93f0869ebe922ae3fe4a7e41f0cfe0452882ad59569",
-      "bytes": 117740
+      "sha256": "586d14a561abd5201c3c4e0d19f07297800c6e91f7e785f7cc4440f6bfdf7a40",
+      "bytes": 113240
     },
     {
       "path": "apps/desktop/src/omnitrix/chromastoneInstaller.test.ts",
@@ -782,8 +782,8 @@
     },
     {
       "path": "apps/web/src/components/settings/OmnitrixSettingsPanel.browser.test.tsx",
-      "sha256": "de0dea9cb9a9933d119fab3ebc001022927192fffd9e8586d585501bce116de4",
-      "bytes": 11322
+      "sha256": "6f329d0a7a6e8781b61c80b0e6e2c6805d70186f67639d398f799b4c95d41ed5",
+      "bytes": 11524
     },
     {
       "path": "apps/web/src/components/settings/OmnitrixSettingsPanel.tsx",
@@ -802,13 +802,13 @@
     },
     {
       "path": "apps/web/src/components/settings/omnitrix/OmnitrixChromastoneSection.tsx",
-      "sha256": "6025b0f061c71d53c1fcd2e474c360e67052721c75d23a3f74e1dfb8345b76ac",
-      "bytes": 8313
+      "sha256": "c94f10ad0eef6a3f8caf2a16562065823e7965d4092ecdf085d09a8679e05248",
+      "bytes": 8456
     },
     {
       "path": "apps/web/src/components/settings/omnitrix/OmnitrixFeatureCard.tsx",
-      "sha256": "7fbbe5b6a9169062bedcb31cb1162217f31522cd692399e5c437c742d262d4b0",
-      "bytes": 15641
+      "sha256": "8c4c8da07d33b52fd7e28f68f0e228de1f6195549f34a450b46d16a3bdff8023",
+      "bytes": 16443
     },
     {
       "path": "apps/web/src/components/settings/omnitrix/OmnitrixJetraySection.tsx",
@@ -846,14 +846,19 @@
       "bytes": 27405
     },
     {
+      "path": "apps/web/src/components/settings/omnitrix/chromastone.svg",
+      "sha256": "35335039553bdf6ab6701fc1e4dcb0aadbfcd967694c9809c7e0cf640bbe4914",
+      "bytes": 2534
+    },
+    {
       "path": "apps/web/src/components/settings/omnitrix/omnitrixFeatures.test.ts",
       "sha256": "1decab65bc51222bfa5ed5f7d894e35464cce61fe486ee90d55f65e359999af3",
       "bytes": 10387
     },
     {
       "path": "apps/web/src/components/settings/omnitrix/omnitrixFeatures.ts",
-      "sha256": "a6153b5c57eb18cc50b4cc77a0223d3e222bf0a25a3a0b1acf56f5884cf55115",
-      "bytes": 39810
+      "sha256": "3e407b4806ea734e1a78279871fefa33913eae1e3a0ded6e621173679df439dc",
+      "bytes": 39895
     },
     {
       "path": "apps/web/src/components/settings/omnitrix/omnitrixWalkthroughStore.test.ts",

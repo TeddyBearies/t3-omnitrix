@@ -197,7 +197,9 @@ export type OmnitrixFeatureIcon =
   | "models"
   | "gauge"
   | "palette"
-  | "zap";
+  | "zap"
+  /** The Chromastone extension's own logo, not a line icon. */
+  | "chromastone";
 
 export type OmnitrixHotkeyStatusKey = "quickChat" | "dial" | "drawer";
 
@@ -835,7 +837,7 @@ export const OMNITRIX_FEATURES: ReadonlyArray<OmnitrixFeature> = [
     description: "Groups, names and cleans up your Chrome tabs. A separate Chrome extension.",
     page: "connections",
     group: "connections",
-    icon: "sparkles",
+    icon: "chromastone",
     keywords: ["chromastone", "goop", "chrome", "tabs", "extension", "install"],
     privacy: "Runs inside Chrome. Your tab titles and addresses never leave your Mac.",
     enabled: null,
