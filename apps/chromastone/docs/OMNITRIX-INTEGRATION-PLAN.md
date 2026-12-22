@@ -1,7 +1,7 @@
 # Chromastone in T3 Omnitrix: integration plan
 
-Status: plan only. Nothing in the Omnitrix repo has been changed. File paths below are from `~/Developer/t3-omnitrix`
-(hydrated source in `.work/t3code`, currently on branch `feat/brainstorm`).
+Status (2026-12-22): the Connections card with install and walkthrough (tier 0) is built. It bundles the extension in
+the app rather than downloading a release zip. Linking and control (tier 1) and the Web Store are not built.
 
 ## 1. The one decision that shapes everything
 

@@ -14,12 +14,28 @@ fixer does to your tabs. To rename the whole thing, change `"name"` in `manifest
 
 ## Install
 
+### From T3 Omnitrix
+
+Open **Settings → Omnitrix → Connections → Chromastone for Chrome** and follow the four steps:
+
+1. **Install** copies the extension to `~/.t3/omnitrix/extensions/chromastone`. Nothing is downloaded.
+2. **Copy address and open Chrome**, paste the address, and switch on **Developer mode**.
+3. **Show folder in Finder** and drag that folder onto the extensions page. (The folder is hidden from Chrome's file
+   picker: in **Load unpacked**, press ⌘⇧G and paste the path instead.)
+4. Pin the icon and press **Alt+Shift+U**.
+
+To update, press **Update** in the app, then the reload arrow on Chromastone's card in Chrome.
+
+The app carries its own copy of these files. After changing the extension, regenerate it:
+`node tools/omnitrix-bundle.mjs <app source>/apps/desktop/src/omnitrix/chromastoneBundle.generated.ts`.
+
+### From this folder
+
 1. Open `chrome://extensions` and switch on **Developer mode**.
 2. **Load unpacked** and choose this folder (`apps/chromastone`).
 3. Pin the icon. Click it, or press **Alt+Shift+U**.
-4. Shortcuts can be changed at `chrome://extensions/shortcuts`.
 
-No build step. It needs Chrome 121 or newer.
+Shortcuts can be changed at `chrome://extensions/shortcuts`. No build step. It needs Chrome 121 or newer.
 
 ## Using Goop
 
