@@ -232,3 +232,39 @@ it("explains the notch on a Mac without one and offers the pill", async () => {
     .element(screen.getByRole("switch", { name: "Show a pill on screens without a notch" }))
     .toBeVisible();
 });
+
+it("walks through installing the Chromastone extension", async () => {
+  setup();
+  state.context = { desktop: true, notchDetected: true, raycastInstalled: true };
+  const status = {
+    folder: "/Users/me/.t3/omnitrix/extensions/chromastone",
+    installed: false,
+    updateAvailable: false,
+    version: "0.1.0",
+    chromeInstalled: true,
+  };
+  const install = vi.fn(async () => ({
+    ok: true as const,
+    status: { ...status, installed: true },
+  }));
+  const read = vi.fn(async () => ({ ok: true as const, status }));
+  vi.stubGlobal("desktopBridge", {
+    omnitrix: { chromastone: { status: read, install, reveal: read, openChrome: read } },
+  });
+  try {
+    await using screen = await render(<OmnitrixSettingsPanel />);
+    await screen.getByRole("tab", { name: "Connections" }).click();
+    await expect.element(screen.getByText("Drag the folder into Chrome")).toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("button", { name: "Show folder in Finder" }))
+      .toBeDisabled();
+    await screen.getByRole("button", { name: "Install", exact: true }).click();
+    await expect.element(screen.getByText("Version 0.1.0 installed.")).toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("button", { name: "Show folder in Finder" }))
+      .toBeEnabled();
+    expect(install).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

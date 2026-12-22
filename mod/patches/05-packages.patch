@@ -328,7 +328,7 @@ index c005fdd03900df4ef6ee9537ef7f4419209d5b12..24690f7a13905de6c8c52d0b691ca44d
  export * from "./review.ts";
  export * from "./mcpApps.ts";
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index 77a523c03608f6de2b0b87afbcb5230e53eec38e..96fa1357d6ed653101bc64ca0ad5de108ff2700d 100644
+index 77a523c03608f6de2b0b87afbcb5230e53eec38e..53c655a5790d486de4e825528f3ebc5808042c15 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
 @@ -1,5 +1,6 @@
@@ -338,7 +338,7 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..96fa1357d6ed653101bc64ca0ad5de10
  
  import { SnapShotSource } from "./chatAttachment.ts";
  import { EnvironmentId, PortSchema, TrimmedNonEmptyString } from "./baseSchemas.ts";
-@@ -1222,6 +1223,520 @@ export interface DesktopBridge {
+@@ -1222,6 +1223,538 @@ export interface DesktopBridge {
      onRequest: (listener: (request: DesktopAppActivationRequest) => void) => () => void;
    };
    preview: DesktopPreviewBridge;
@@ -828,7 +828,25 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..96fa1357d6ed653101bc64ca0ad5de10
 +    }
 +  | { readonly type: "toggle-notch"; readonly enabled: boolean };
 +
++export interface DesktopOmnitrixChromastoneStatus {
++  readonly folder: string;
++  readonly installed: boolean;
++  readonly updateAvailable: boolean;
++  readonly version: string;
++  readonly chromeInstalled: boolean;
++}
++
++export type DesktopOmnitrixChromastoneResult =
++  | { readonly ok: true; readonly status: DesktopOmnitrixChromastoneStatus }
++  | { readonly ok: false; readonly error: string };
++
 +export interface DesktopOmnitrixBridge {
++  chromastone?: {
++    status: () => Promise<DesktopOmnitrixChromastoneResult>;
++    install: () => Promise<DesktopOmnitrixChromastoneResult>;
++    reveal: () => Promise<DesktopOmnitrixChromastoneResult>;
++    openChrome: () => Promise<DesktopOmnitrixChromastoneResult>;
++  };
 +  syncConfig: (config: DesktopOmnitrixOverlayConfig) => Promise<DesktopOmnitrixOverlayStatus>;
 +  syncState: (state: DesktopOmnitrixOverlayState) => Promise<void>;
 +  toggleQuickChat: (

@@ -3,7 +3,7 @@
   "t3Version": "0.1.11",
   "baseCommit": "59651c1761f6c63e9b6056839067066968e6a406",
   "sourceRef": "working-tree",
-  "addedFileCount": 190,
+  "addedFileCount": 195,
   "modifiedFileCount": 168,
   "excludedPaths": [
     "apps/web/src/components/omnitrix/.omni-shot-collapsed.png",
@@ -12,8 +12,8 @@
   "patches": [
     {
       "file": "01-desktop.patch",
-      "sha256": "9b4c38ef2bd5dd7ab997557d0d022b97099e69ab93118e435f320e0b626603eb",
-      "bytes": 22336,
+      "sha256": "6712f2f9c66343d0637390f6809da85300876fd5c5cac15514b146cec2b84137",
+      "bytes": 22663,
       "fileCount": 12,
       "files": [
         "apps/desktop/src/app/DesktopApp.ts",
@@ -171,8 +171,8 @@
     },
     {
       "file": "05-packages.patch",
-      "sha256": "755e0c42d365014bd014c42aca14bc4916b1a82ef3cdc2a0cd2f6ee562b79f1e",
-      "bytes": 117584,
+      "sha256": "cca796a77cf1b1effd76e65ccc481cae290e7b57e019c15dec71ffa43105dc8d",
+      "bytes": 118266,
       "fileCount": 41,
       "files": [
         ".gitignore",
@@ -237,8 +237,28 @@
     },
     {
       "path": "apps/desktop/src/omnitrix/OmnitrixOverlayManager.ts",
-      "sha256": "9c7d3564a1f2063b427101ba9a7007a5289c2e6b8debd81a7327254a84fd1f9c",
-      "bytes": 64069
+      "sha256": "0d34050adc8827657c4df873a10b9cee0edb80939eb3ed3059f5e304f06b9ea5",
+      "bytes": 64178
+    },
+    {
+      "path": "apps/desktop/src/omnitrix/chromastoneBundle.generated.ts",
+      "sha256": "ee0ee8563b693abfcafcb93f0869ebe922ae3fe4a7e41f0cfe0452882ad59569",
+      "bytes": 117740
+    },
+    {
+      "path": "apps/desktop/src/omnitrix/chromastoneInstaller.test.ts",
+      "sha256": "4cf9ffba9f6fc405bbe21a2b3ae82c481be805494620074ce34babfd14d5a16e",
+      "bytes": 1993
+    },
+    {
+      "path": "apps/desktop/src/omnitrix/chromastoneInstaller.ts",
+      "sha256": "812dd0c640cbbeabf290a74c95405f42ef369923866c3c58a824c4c42b0be802",
+      "bytes": 2157
+    },
+    {
+      "path": "apps/desktop/src/omnitrix/chromastoneIpc.ts",
+      "sha256": "613b066bb1b10773a6cd02dad3b45aa3bbea441bae9a7fc5ca3ea5fb05832188",
+      "bytes": 1969
     },
     {
       "path": "apps/desktop/src/omnitrix/clipboardHistory.test.ts",
@@ -762,13 +782,13 @@
     },
     {
       "path": "apps/web/src/components/settings/OmnitrixSettingsPanel.browser.test.tsx",
-      "sha256": "3f14dee1d6be9efc5d5d1ef7c4c7d79171e398b43f3941eb2750c176aa1b7fde",
-      "bytes": 9925
+      "sha256": "de0dea9cb9a9933d119fab3ebc001022927192fffd9e8586d585501bce116de4",
+      "bytes": 11322
     },
     {
       "path": "apps/web/src/components/settings/OmnitrixSettingsPanel.tsx",
-      "sha256": "3d78f5d89ca736c56bbbcc9fb1bd815a8096b2f0b2a3b315ccfbb9b2555c8858",
-      "bytes": 29345
+      "sha256": "eb7aedc115b066e4ccc1b692e148da9ac2d6ba2a47d7c0d2192a9316a16adbc9",
+      "bytes": 29612
     },
     {
       "path": "apps/web/src/components/settings/PromptEnhancerSettings.tsx",
@@ -779,6 +799,11 @@
       "path": "apps/web/src/components/settings/ProviderImportSection.tsx",
       "sha256": "061aaeabae84dae5a8d502e8fc124fe4b6d4ee6b712ce2cadc724c07068cc5e2",
       "bytes": 13777
+    },
+    {
+      "path": "apps/web/src/components/settings/omnitrix/OmnitrixChromastoneSection.tsx",
+      "sha256": "6025b0f061c71d53c1fcd2e474c360e67052721c75d23a3f74e1dfb8345b76ac",
+      "bytes": 8313
     },
     {
       "path": "apps/web/src/components/settings/omnitrix/OmnitrixFeatureCard.tsx",
@@ -822,13 +847,13 @@
     },
     {
       "path": "apps/web/src/components/settings/omnitrix/omnitrixFeatures.test.ts",
-      "sha256": "80282557195fc7ea26d6ebc76e60e346ce0e0feef452218000bbe0c7cffff418",
-      "bytes": 10372
+      "sha256": "1decab65bc51222bfa5ed5f7d894e35464cce61fe486ee90d55f65e359999af3",
+      "bytes": 10387
     },
     {
       "path": "apps/web/src/components/settings/omnitrix/omnitrixFeatures.ts",
-      "sha256": "3c8e22fd85ef9d39efc286f6f94e8195e71458be113918082c6514f89026bfd6",
-      "bytes": 39328
+      "sha256": "a6153b5c57eb18cc50b4cc77a0223d3e222bf0a25a3a0b1acf56f5884cf55115",
+      "bytes": 39810
     },
     {
       "path": "apps/web/src/components/settings/omnitrix/omnitrixWalkthroughStore.test.ts",

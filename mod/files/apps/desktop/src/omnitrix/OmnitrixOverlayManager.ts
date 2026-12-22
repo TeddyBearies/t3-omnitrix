@@ -32,6 +32,7 @@ import { buildNotchOverlayHtml } from "./overlayHtml.ts";
 import { createClipboardHistory } from "./clipboardHistory.ts";
 import { createNotchDragWatcher } from "./notchDragWatcher.ts";
 import { startScreenshotWatcher } from "./screenshotWatcher.ts";
+import { registerChromastoneIpc } from "./chromastoneIpc.ts";
 import { omnitrixPaths } from "@t3tools/shared/omnitrixPaths";
 import {
   chooseNotchDisplay,
@@ -1212,6 +1213,7 @@ export function startOmnitrixOverlayManager(input: {
     const owner = Electron.BrowserWindow.fromWebContents(event.sender);
     return Boolean(owner && !owner.isDestroyed() && !isOverlayWindow(owner));
   };
+  registerChromastoneIpc(isTrustedMainSender);
   Electron.ipcMain.removeHandler("omnitrix:test-jetray-link");
   Electron.ipcMain.removeHandler("omnitrix:choose-open-design-app");
   Electron.ipcMain.handle("omnitrix:choose-open-design-app", async (event) => {

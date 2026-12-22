@@ -389,7 +389,7 @@ index 4a99d52b0e79dc62da23705379b5cd90c22511c5..c62cdf8cb630ce1c7d6362a1020c876d
 +export const OMNITRIX_GET_STATUS_CHANNEL = "desktop:omnitrix-get-status";
 +export const OMNITRIX_ACTION_CHANNEL = "desktop:omnitrix-action";
 diff --git a/apps/desktop/src/preload.ts b/apps/desktop/src/preload.ts
-index 280c5ad6c6716e082df03dcae7787ee17ef7d158..47ee657d82374e145abe10e8b6a178393c22bf20 100644
+index 280c5ad6c6716e082df03dcae7787ee17ef7d158..22e79c989a7262202e0656f6848c123177df21e8 100644
 --- a/apps/desktop/src/preload.ts
 +++ b/apps/desktop/src/preload.ts
 @@ -1,5 +1,6 @@
@@ -399,7 +399,7 @@ index 280c5ad6c6716e082df03dcae7787ee17ef7d158..47ee657d82374e145abe10e8b6a17839
    DesktopPreviewAnnotationVoiceEvent,
    DesktopPreviewFindResultEvent,
    DesktopPreviewOpenLinkEvent,
-@@ -562,4 +563,37 @@ contextBridge.exposeInMainWorld("desktopBridge", {
+@@ -562,4 +563,43 @@ contextBridge.exposeInMainWorld("desktopBridge", {
          ipcRenderer.removeListener(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, wrappedListener);
      },
    },
@@ -415,6 +415,12 @@ index 280c5ad6c6716e082df03dcae7787ee17ef7d158..47ee657d82374e145abe10e8b6a17839
 +    summonDial: (atCursor) =>
 +      ipcRenderer.invoke(IpcChannels.OMNITRIX_SUMMON_DIAL_CHANNEL, atCursor),
 +    resetDialPosition: () => ipcRenderer.invoke(IpcChannels.OMNITRIX_RESET_DIAL_POSITION_CHANNEL),
++    chromastone: {
++      status: () => ipcRenderer.invoke("omnitrix:chromastone-status"),
++      install: () => ipcRenderer.invoke("omnitrix:chromastone-install"),
++      reveal: () => ipcRenderer.invoke("omnitrix:chromastone-reveal"),
++      openChrome: () => ipcRenderer.invoke("omnitrix:chromastone-open-chrome"),
++    },
 +    linkJetray: () => ipcRenderer.invoke(IpcChannels.OMNITRIX_LINK_JETRAY_CHANNEL),
 +    unlinkJetray: () => ipcRenderer.invoke(IpcChannels.OMNITRIX_UNLINK_JETRAY_CHANNEL),
 +    testJetrayLink: () => ipcRenderer.invoke("omnitrix:test-jetray-link"),
