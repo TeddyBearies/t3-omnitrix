@@ -138,6 +138,13 @@ interface ServiceTestOptions {
   readonly providerInstances?: ContractServerSettings["providerInstances"];
   readonly liveProviders?: ReadonlyArray<ServerProvider>;
   readonly allowedDrivers?: ReadonlyArray<ProviderDriverKind>;
+  /** Projects that already exist when the service starts. */
+  readonly existingProjects?: ReadonlyArray<{
+    readonly id: ProjectId;
+    readonly title: string;
+    readonly workspaceRoot: string;
+    readonly archived?: boolean;
+  }>;
 }
 
 function makeTestLayer(options: ServiceTestOptions) {
@@ -174,8 +181,22 @@ function makeTestLayer(options: ServiceTestOptions) {
     readonly createdAt: string;
     readonly updatedAt: string;
     readonly deletedAt: string | null;
+    readonly archivedAt: string | null;
   };
   const projectsMap = new Map<ProjectId, TestProject>();
+  for (const existing of options.existingProjects ?? []) {
+    projectsMap.set(existing.id, {
+      id: existing.id,
+      title: existing.title,
+      workspaceRoot: existing.workspaceRoot,
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      deletedAt: null,
+      archivedAt: existing.archived === true ? timestamp : null,
+    });
+  }
   const activeProjects = () => [...projectsMap.values()].filter((p) => p.deletedAt === null);
 
   const projectStore = Layer.mock(ProjectStore.ProjectStoreV2)({
@@ -224,9 +245,25 @@ function makeTestLayer(options: ServiceTestOptions) {
               createdAt: timestamp,
               updatedAt: timestamp,
               deletedAt: null,
+              archivedAt: null,
             };
             projectsMap.set(input.projectId, created);
             return created;
+          }),
+        update: (input) =>
+          Effect.gen(function* () {
+            const found = projectsMap.get(input.projectId);
+            if (!found || found.deletedAt !== null) {
+              return yield* Effect.fail("Project not found" as never);
+            }
+            const updated: TestProject = {
+              ...found,
+              updatedAt: timestamp,
+              archivedAt:
+                input.archived === undefined ? found.archivedAt : input.archived ? timestamp : null,
+            };
+            projectsMap.set(input.projectId, updated);
+            return updated;
           }),
         delete: (input) =>
           Effect.gen(function* () {
@@ -656,6 +693,89 @@ describe("ProviderImportService", () => {
         // 6. Source harness directory is 100% untouched (identical files, sizes, and mtimes).
         const afterHomeStats = yield* snapshotTreeStats(homeDir);
         expect(afterHomeStats).toEqual(beforeHomeStats);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "brings an archived project back when importing into it, and archives it again on undo",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tempRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-prov-archived-" });
+        const homeDir = path.join(tempRoot, "home");
+        const baseDir = path.join(tempRoot, "base");
+        const repoDir = path.join(tempRoot, "old-repo");
+        const claudeProjDir = path.join(homeDir, ".claude", "projects", "p");
+        yield* fs.makeDirectory(repoDir, { recursive: true });
+        yield* fs.makeDirectory(claudeProjDir, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(claudeProjDir, "33333333-3333-4333-8333-333333333333.jsonl"),
+          claudeTranscriptLines(repoDir, "33333333-3333-4333-8333-333333333333", "Old work"),
+        );
+        const archivedId = ProjectId.make("project-archived-1");
+        const claude = ProviderInstanceId.make("claudeAgent");
+        const layer = makeTestLayer({
+          homeDir,
+          baseDir,
+          existingProjects: [
+            { id: archivedId, title: "old-repo", workspaceRoot: repoDir, archived: true },
+          ],
+          providerInstances: {
+            [claude]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              enabled: true,
+              config: { homePath: path.join(homeDir, ".claude") },
+            },
+          },
+        });
+
+        yield* Effect.gen(function* () {
+          const service = yield* ProviderImportService.ProviderImportService;
+          const projectService = yield* ProjectService.ProjectService;
+          const archivedAt = () =>
+            projectService
+              .getById(archivedId)
+              .pipe(
+                Effect.map((found) =>
+                  Option.isSome(found) ? (found.value.archivedAt ?? null) : "missing",
+                ),
+              );
+
+          const scan = yield* service.scan({
+            windowDays: null,
+            includeDetectedDisabled: true,
+            includeLiveProbe: false,
+          });
+          const candidate = scan.projects.find((project) => project.path === repoDir);
+          expect(candidate?.alreadyImported).toBe(true);
+          expect(candidate?.archived).toBe(true);
+          expect(yield* archivedAt()).not.toBeNull();
+
+          const started = yield* service.start({
+            windowDays: null,
+            instanceIds: [claude],
+            projects: [
+              { path: repoDir, title: "old-repo", projectId: archivedId, instanceIds: [claude] },
+            ],
+          });
+          const done = yield* service.stream.pipe(
+            Stream.map((snapshots) => snapshots.find((item) => item.jobId === started.jobId)),
+            Stream.filter(
+              (snapshot): snapshot is NonNullable<typeof snapshot> =>
+                snapshot !== undefined && snapshot.phase !== "running",
+            ),
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+          );
+          expect(done.phase).toBe("done");
+          expect(done.importedChatsCount).toBe(1);
+          expect(done.canUndo).toBe(true);
+          expect(yield* archivedAt()).toBeNull();
+
+          yield* service.undo({ jobId: started.jobId });
+          expect(yield* archivedAt()).not.toBeNull();
+        }).pipe(Effect.provide(layer));
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 

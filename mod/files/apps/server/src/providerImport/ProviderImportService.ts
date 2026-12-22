@@ -83,6 +83,7 @@ import {
   LEGACY_IMPORT_CAPABILITIES as LEGACY_CAPABILITIES,
   resolveServerProviderImportCapabilities,
 } from "./capabilities.ts";
+import { isMirrorFolder, withUniqueNewProjectTitles } from "./projectNaming.ts";
 
 const JOB_RETENTION_MS = 30 * 60 * 1000;
 const MAX_RETAINED_DONE_JOBS = 10;
@@ -111,6 +112,8 @@ function driverDisplayName(driver: ProviderDriverKind, instance?: ProviderInstan
 
 interface TrackedUndoRecord {
   readonly createdProjectIds: Array<ProjectId>;
+  /** Archived projects the import restored, so Undo can archive them again. */
+  readonly restoredProjectIds: Array<ProjectId>;
   readonly createdThreadIds: Array<ThreadId>;
   readonly addedFavorites: Array<{ readonly provider: ProviderInstanceId; readonly model: string }>;
 }
@@ -1047,8 +1050,13 @@ const make = Effect.gen(function* () {
         return next;
       });
 
-      const projects: Array<ProviderImportProjectCandidate> = [...mergedProjects.values()]
-        .map((entry) => {
+      const archivedProjectIds = new Set(
+        existingProjects
+          .filter((project) => project.archivedAt != null)
+          .map((project) => project.id),
+      );
+      const projects: Array<ProviderImportProjectCandidate> = withUniqueNewProjectTitles(
+        [...mergedProjects.values()].map((entry) => {
           const sources = [...entry.sources.values()];
           const threadCount = sources.reduce((sum, item) => sum + item.chatCount, 0);
           const newThreadCount = sources.reduce((sum, item) => sum + item.newChatCount, 0);
@@ -1062,14 +1070,19 @@ const make = Effect.gen(function* () {
             lastActiveAt: entry.lastActiveAt,
             alreadyImported: entry.alreadyImported,
             git: entry.git,
+            ...(entry.projectId !== undefined && archivedProjectIds.has(entry.projectId)
+              ? { archived: true }
+              : {}),
+            ...(isMirrorFolder(entry.path) ? { mirror: true } : {}),
           };
-        })
-        .sort((left, right) => {
-          if (left.lastActiveAt === right.lastActiveAt) return left.path.localeCompare(right.path);
-          if (left.lastActiveAt === null) return 1;
-          if (right.lastActiveAt === null) return -1;
-          return right.lastActiveAt.localeCompare(left.lastActiveAt);
-        });
+        }),
+        existingProjects.map((project) => project.title),
+      ).sort((left, right) => {
+        if (left.lastActiveAt === right.lastActiveAt) return left.path.localeCompare(right.path);
+        if (left.lastActiveAt === null) return 1;
+        if (right.lastActiveAt === null) return -1;
+        return right.lastActiveAt.localeCompare(left.lastActiveAt);
+      });
 
       const sources = [...sourceSummaries.values()].sort((left, right) => {
         if (left.enabled !== right.enabled) return left.enabled ? -1 : 1;
@@ -1274,6 +1287,7 @@ const make = Effect.gen(function* () {
     let landingProjectId: ProjectId | null = null;
     let hasMoreOlderChats = false;
     const createdProjectIds: Array<ProjectId> = [];
+    const restoredProjectIds: Array<ProjectId> = [];
     const createdThreadIds: Array<ThreadId> = [];
     const addedFavorites: Array<{ readonly provider: ProviderInstanceId; readonly model: string }> =
       [];
@@ -1286,6 +1300,7 @@ const make = Effect.gen(function* () {
         ...existing,
         undo: {
           createdProjectIds: [...createdProjectIds],
+          restoredProjectIds: [...restoredProjectIds],
           createdThreadIds: [...createdThreadIds],
           addedFavorites: [...addedFavorites],
         },
@@ -1304,6 +1319,7 @@ const make = Effect.gen(function* () {
           ...tracked,
           undo: {
             createdProjectIds: [...createdProjectIds],
+            restoredProjectIds: [...restoredProjectIds],
             createdThreadIds: [...createdThreadIds],
             addedFavorites: [...addedFavorites],
           },
@@ -1394,6 +1410,28 @@ const make = Effect.gen(function* () {
         createdProjectIds.push(projectId);
         importedProjectsCount += 1;
         yield* syncUndoState;
+      }
+      // Importing into an archived project would leave the chats where nobody looks, so bring it back.
+      if (!createdProjectIds.includes(projectId) && !restoredProjectIds.includes(projectId)) {
+        const current = yield* projectService
+          .getById(projectId)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (Option.isSome(current) && current.value.archivedAt != null) {
+          const restored = yield* projectService
+            .update({
+              commandId: CommandId.make(`provider-import:project:restore:${jobId}:${projectId}`),
+              projectId,
+              archived: false,
+            })
+            .pipe(
+              Effect.as(true),
+              Effect.orElseSucceed(() => false),
+            );
+          if (restored) {
+            restoredProjectIds.push(projectId);
+            yield* syncUndoState;
+          }
+        }
       }
       if (landingProjectId === null) landingProjectId = projectId;
 
@@ -1749,7 +1787,10 @@ const make = Effect.gen(function* () {
     const endedAt = DateTime.formatIso(yield* DateTime.now);
     const completedAtMs = DateTime.toEpochMillis(yield* DateTime.now);
     const canUndo =
-      createdThreadIds.length > 0 || createdProjectIds.length > 0 || addedFavorites.length > 0;
+      createdThreadIds.length > 0 ||
+      createdProjectIds.length > 0 ||
+      restoredProjectIds.length > 0 ||
+      addedFavorites.length > 0;
 
     yield* updateJob(jobId, (tracked) => {
       if (tracked.snapshot.phase !== "running") return tracked;
@@ -1757,7 +1798,7 @@ const make = Effect.gen(function* () {
         ...tracked,
         fiber: null,
         completedAtMs,
-        undo: { createdProjectIds, createdThreadIds, addedFavorites },
+        undo: { createdProjectIds, restoredProjectIds, createdThreadIds, addedFavorites },
         snapshot: {
           ...tracked.snapshot,
           phase: "done",
@@ -1843,7 +1884,12 @@ const make = Effect.gen(function* () {
         next.set(jobId, {
           snapshot: initialSnapshot,
           fiber: null,
-          undo: { createdProjectIds: [], createdThreadIds: [], addedFavorites: [] },
+          undo: {
+            createdProjectIds: [],
+            restoredProjectIds: [],
+            createdThreadIds: [],
+            addedFavorites: [],
+          },
           undoInProgress: false,
           completedAtMs: null,
         });
@@ -1922,6 +1968,7 @@ const make = Effect.gen(function* () {
           canUndo:
             tracked.undo.createdThreadIds.length > 0 ||
             tracked.undo.createdProjectIds.length > 0 ||
+            tracked.undo.restoredProjectIds.length > 0 ||
             tracked.undo.addedFavorites.length > 0,
           endedAt,
           sequence: ++sequence,
@@ -1941,6 +1988,7 @@ const make = Effect.gen(function* () {
           canUndo:
             current.undo.createdThreadIds.length > 0 ||
             current.undo.createdProjectIds.length > 0 ||
+            current.undo.restoredProjectIds.length > 0 ||
             current.undo.addedFavorites.length > 0,
           sequence: ++sequence,
         },
@@ -2017,6 +2065,16 @@ const make = Effect.gen(function* () {
           yield* runtimes.deleteByThreadId({ threadId }).pipe(Effect.ignore);
           removedThreads += 1;
         }
+      }
+
+      for (const projectId of tracked.undo.restoredProjectIds) {
+        yield* projectService
+          .update({
+            commandId: CommandId.make(`provider-import:undo:restore:${jobId}:${projectId}`),
+            projectId,
+            archived: true,
+          })
+          .pipe(Effect.ignore);
       }
 
       for (const projectId of tracked.undo.createdProjectIds) {

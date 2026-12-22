@@ -3,7 +3,7 @@
   "t3Version": "0.1.11",
   "baseCommit": "59651c1761f6c63e9b6056839067066968e6a406",
   "sourceRef": "working-tree",
-  "addedFileCount": 194,
+  "addedFileCount": 196,
   "modifiedFileCount": 174,
   "excludedPaths": [
     "apps/web/src/components/omnitrix/.omni-shot-collapsed.png",
@@ -393,18 +393,28 @@
     },
     {
       "path": "apps/server/src/providerImport/ProviderImportService.test.ts",
-      "sha256": "2e51c5cb73bf4da11bc4fed2453b5154d2f03b67da169e84006b729a1cd1840f",
-      "bytes": 28149
+      "sha256": "3856ae7157983406348ef99694bc1e7bf36cf307f007ad0d04971b5f0db3c36d",
+      "bytes": 32944
     },
     {
       "path": "apps/server/src/providerImport/ProviderImportService.ts",
-      "sha256": "1e5e8d65237e8f5eb9b4d1c19c1e33f622b64357fd63b8e481b978501a9a6da3",
-      "bytes": 87125
+      "sha256": "b2356d05207dadce2972fba33fded64458ced4df8cad2ef1cec920a48de70fc5",
+      "bytes": 89449
     },
     {
       "path": "apps/server/src/providerImport/capabilities.ts",
       "sha256": "a645c9fc9fc5facd8345061739f0a244527113f29076f8900501334ecf2eac78",
       "bytes": 2465
+    },
+    {
+      "path": "apps/server/src/providerImport/projectNaming.test.ts",
+      "sha256": "ae68dffdcd39dd056fd981576666431c51f183f44070f79ceea33bca751c699a",
+      "bytes": 2024
+    },
+    {
+      "path": "apps/server/src/providerImport/projectNaming.ts",
+      "sha256": "433d95965c726dfea2a1d7a3053bbddbc7e91bb39d4da17e1ca607dc43cec7d9",
+      "bytes": 1833
     },
     {
       "path": "apps/server/src/usage/UsageReserveGate.test.ts",
@@ -573,8 +583,8 @@
     },
     {
       "path": "apps/web/src/components/import/ProviderImportFlow.tsx",
-      "sha256": "d2fa19aa4811d41998e728c2319621806772725a9471815972d16acebb5de15d",
-      "bytes": 57096
+      "sha256": "9c9b3a596ac5959700c10d58589c4527eb61e828d03141b76d829d44412431e4",
+      "bytes": 59084
     },
     {
       "path": "apps/web/src/components/import/ProviderImportToastCoordinator.tsx",
@@ -953,13 +963,13 @@
     },
     {
       "path": "packages/client-runtime/src/providerImport/providerImport.logic.test.ts",
-      "sha256": "449c25db19c75280e65c99090454ab1b50899c22f833c1e60729839a7c795938",
-      "bytes": 7978
+      "sha256": "77fb5b2494cf3932de4f62767de2d938d7ece8088c6b064496fe32ef4b472f39",
+      "bytes": 10615
     },
     {
       "path": "packages/client-runtime/src/providerImport/providerImport.logic.ts",
-      "sha256": "4e0a953262966df21519048688b59f073cdb862aa7aeec6e029daab6435f21d8",
-      "bytes": 11021
+      "sha256": "fc2992a48c9a51a1863febf72dccfa817316c3618de46a779801f5f67afe0ad6",
+      "bytes": 12279
     },
     {
       "path": "packages/client-runtime/src/state/providerImport.ts",
@@ -973,8 +983,8 @@
     },
     {
       "path": "packages/contracts/src/providerImport.ts",
-      "sha256": "27358f48a80b7be2836955ae890a9d516cb5cf0f11dcced03a607c1be22e32cd",
-      "bytes": 11539
+      "sha256": "42b32e3d9baf8ce9ba19a7cd572f03676116d3434bbd7c6abddf6edc96f904c5",
+      "bytes": 11785
     },
     {
       "path": "packages/provider-acp-registry/src/server/importer.ts",

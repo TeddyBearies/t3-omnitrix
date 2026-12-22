@@ -128,6 +128,10 @@ export const ProviderImportProjectCandidate = Schema.Struct({
   lastActiveAt: Schema.NullOr(IsoDateTime),
   alreadyImported: Schema.Boolean,
   git: Schema.optionalKey(Schema.NullOr(AgentSessionProjectGit)),
+  /** The project exists but is archived, so importing restores it. */
+  archived: Schema.optionalKey(Schema.Boolean),
+  /** A folder that mirrors an app's own storage, not somewhere anyone works. */
+  mirror: Schema.optionalKey(Schema.Boolean),
 });
 export type ProviderImportProjectCandidate = typeof ProviderImportProjectCandidate.Type;
 
