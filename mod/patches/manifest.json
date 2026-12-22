@@ -448,13 +448,13 @@
     },
     {
       "path": "apps/server/src/enhancePromptBuilder.test.ts",
-      "sha256": "7e7ceeed669b400e669e5834d305e042b2dfd13d3153badcec5a8992c3394a85",
-      "bytes": 7038
+      "sha256": "cb8486c11e5554205400043b96028686a71771628d258ab7c3f262ee89fa87d9",
+      "bytes": 7872
     },
     {
       "path": "apps/server/src/enhancePromptBuilder.ts",
-      "sha256": "7c7a0bbc0f3a4f9be68baee562fc34fd864f22e5e98106cff2a406f2dae5e948",
-      "bytes": 20554
+      "sha256": "6cfce81cf6e9d978834b3e0d8fbf3f217bdca4766afb6e0ab0e36de6fb1e9d3e",
+      "bytes": 23487
     },
     {
       "path": "apps/server/src/mcp/ExternalMcpHttp.test.ts",
@@ -533,8 +533,8 @@
     },
     {
       "path": "apps/server/src/promptEnhancer/PromptEnhancerService.ts",
-      "sha256": "7288468e0cc9d410cbb3068c647ed77bad7bce2c3ddf8c834ff6c72bba1fa9f9",
-      "bytes": 30835
+      "sha256": "87e33947d6fe8401ed7e851fc9633f05be4bd92e2c3d501a8102f225669886df",
+      "bytes": 30842
     },
     {
       "path": "apps/server/src/provider/Drivers/AntigravityImporter.test.ts",
@@ -1023,13 +1023,13 @@
     },
     {
       "path": "apps/web/src/components/chat/PromptEnhancerReviewBanner.tsx",
-      "sha256": "675a4110308e78ce9e21e439ee3ec06dc3aaf5d86d310f3f48b4479aba38bb97",
-      "bytes": 16664
+      "sha256": "4c3025cb21b27723fac997d10b1aea9d21a071ac3009dd69fe47fa6cc58b27c8",
+      "bytes": 13928
     },
     {
       "path": "apps/web/src/components/chat/PromptEnhancerTrigger.tsx",
-      "sha256": "b8c91036de03dcf03c2852273b1b22f1fb10f90f9853721aa74a35f1b5328be5",
-      "bytes": 11834
+      "sha256": "54254500b38f373e6f5fe2d9afdf899e7a2edf3a38da75939381da532d7d45cf",
+      "bytes": 13264
     },
     {
       "path": "apps/web/src/components/chat/htmlRenderActions.ts",
@@ -1063,8 +1063,8 @@
     },
     {
       "path": "apps/web/src/components/chat/usePromptEnhancer.ts",
-      "sha256": "7612f9b968391c2dbb91501b21b9e36cf081facdd81fcbfc53f545e4d276de46",
-      "bytes": 17473
+      "sha256": "d332c4e66583c5248c268266019d39661f3f27060c95ad4e694be391b073cefa",
+      "bytes": 17377
     },
     {
       "path": "apps/web/src/components/import/ImportChatsPrompt.tsx",

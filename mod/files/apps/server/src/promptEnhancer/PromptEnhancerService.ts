@@ -131,7 +131,8 @@ const PREFERRED_DRIVER_RANK = new Map<string, number>([
   ["openDesign", 20],
 ]);
 const FLASH_PATTERN = /(?:^|[^a-z])(?:flash(?:x|lite|eco)?|argon)(?:[^a-z]|$)/i;
-const FAST_PATTERN = /(?:^|[^a-z])(?:mini|haiku|fast|nano|lite|argon|flash|8b|7b|4b|3b)(?:[^a-z]|$)/i;
+const FAST_PATTERN =
+  /(?:^|[^a-z])(?:mini|haiku|fast|nano|lite|argon|flash|8b|7b|4b|3b)(?:[^a-z]|$)/i;
 const MAX_AUTO_PROVIDERS = 3;
 const WORKSPACE_CACHE_TTL_MS = 5_000;
 
@@ -257,12 +258,10 @@ const resolveWorkspaceSnapshot = Effect.fn("PromptEnhancer.resolveWorkspaceSnaps
     const queries = extractFuzzyPathQueries(prompt);
     const seen = new Set<string>();
     for (const query of queries) {
-      const searchRes = yield* deps
-        .searchWorkspaceEntries({ cwd, query, limit: 3 })
-        .pipe(
-          Effect.timeout("450 millis"),
-          Effect.orElseSucceed(() => ({ entries: [] as ReadonlyArray<{ readonly path: string }> })),
-        );
+      const searchRes = yield* deps.searchWorkspaceEntries({ cwd, query, limit: 3 }).pipe(
+        Effect.timeout("450 millis"),
+        Effect.orElseSucceed(() => ({ entries: [] as ReadonlyArray<{ readonly path: string }> })),
+      );
       for (const entry of searchRes.entries) {
         if (!entry.path || seen.has(entry.path)) continue;
         seen.add(entry.path);
@@ -492,10 +491,9 @@ export const runEnhancePrompt = (
         if (requestedModel?.trim()) {
           return { slug: requestedModel.trim(), name: requestedModel.trim() };
         }
-        const listed = yield* deps.textGenerators.listModels({ id }).pipe(
-          Effect.timeout("3 seconds"),
-          Effect.result,
-        );
+        const listed = yield* deps.textGenerators
+          .listModels({ id })
+          .pipe(Effect.timeout("3 seconds"), Effect.result);
         if (listed._tag === "Failure") {
           noteSkip(`${generatorDisplayName(id, cfg)} (model list unavailable)`);
           return null;
@@ -623,8 +621,7 @@ export const runEnhancePrompt = (
       }
 
       if (candidatesToTry.length === 0) {
-        const skipNote =
-          skippedReasons.length > 0 ? ` Skipped: ${skippedReasons.join("; ")}.` : "";
+        const skipNote = skippedReasons.length > 0 ? ` Skipped: ${skippedReasons.join("; ")}.` : "";
         return yield* new TextGeneratorError({
           detail: `${preferredProblem ?? "No connected provider is available to enhance prompts."}${skipNote} Configure a provider in Settings -> Chat -> Prompt Enhancer.`,
         });
@@ -697,7 +694,7 @@ export const runEnhancePrompt = (
             failureSummaries.push(attempt.failure);
             continue;
           }
-          const parsed = parseEnhancePromptOutput(attempt.success.transcription);
+          const parsed = parseEnhancePromptOutput(attempt.success.transcription, input.prompt);
           const clarifications =
             parsed.clarifications.length > 0
               ? parsed.clarifications
@@ -707,7 +704,9 @@ export const runEnhancePrompt = (
                   .slice(0, 3);
           const notes =
             parsed.notes ??
-            (attempt.success.notes?.trim() ? attempt.success.notes.trim().slice(0, 180) : undefined);
+            (attempt.success.notes?.trim()
+              ? attempt.success.notes.trim().slice(0, 180)
+              : undefined);
           const restored = restorePromptTokens(parsed.transcription, serverLocked);
           const finalText = restored.text.trim();
           if (!finalText || finalText.length > 32000) {
@@ -753,7 +752,7 @@ export const runEnhancePrompt = (
           failureSummaries.push(attempt.failure);
           continue;
         }
-        const parsed = parseEnhancePromptOutput(attempt.success.transcription);
+        const parsed = parseEnhancePromptOutput(attempt.success.transcription, input.prompt);
         const restored = restorePromptTokens(parsed.transcription, serverLocked);
         const finalText = restored.text.trim();
         if (!finalText || finalText.length > 32000) {
@@ -773,8 +772,7 @@ export const runEnhancePrompt = (
         };
       }
 
-      const skipNote =
-        skippedReasons.length > 0 ? ` Skipped: ${skippedReasons.join("; ")}.` : "";
+      const skipNote = skippedReasons.length > 0 ? ` Skipped: ${skippedReasons.join("; ")}.` : "";
       const detail =
         failureSummaries.length > 0
           ? `${failureSummaries[0]}${failureSummaries.length > 1 ? ` (tried ${failureSummaries.length} models)` : ""}${skipNote} Change your enhancer model in Settings -> Chat.`

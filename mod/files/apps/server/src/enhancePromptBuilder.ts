@@ -189,14 +189,20 @@ function buildContextSection(context: EnhancePromptContext | undefined): string 
       wsBudget -= line.length + 1;
       remainingTotalBudget -= line.length + 1;
     }
-    const dirty = (ws.dirtyFiles ?? []).map((f) => f.trim()).filter(Boolean).slice(0, 6);
+    const dirty = (ws.dirtyFiles ?? [])
+      .map((f) => f.trim())
+      .filter(Boolean)
+      .slice(0, 6);
     if (dirty.length > 0 && wsBudget >= 60) {
       const line = clipEnd(`- Recently modified files: ${dirty.join(", ")}`, wsBudget);
       workspaceLines.push(line);
       wsBudget -= line.length + 1;
       remainingTotalBudget -= line.length + 1;
     }
-    const matched = (ws.matchedFiles ?? []).map((f) => f.trim()).filter(Boolean).slice(0, 6);
+    const matched = (ws.matchedFiles ?? [])
+      .map((f) => f.trim())
+      .filter(Boolean)
+      .slice(0, 6);
     if (matched.length > 0 && wsBudget >= 60) {
       const line = clipEnd(`- Matching repository files: ${matched.join(", ")}`, wsBudget);
       workspaceLines.push(line);
@@ -352,8 +358,13 @@ export function buildEnhancePromptInstruction(input: {
     (draftShape === "short" || draftShape === "empty-with-context" || creativity === "high");
 
   const outputInstruction = requestClarifications
-    ? 'End of draft. Output exactly one valid JSON object of the form {"transcription":"the rewritten prompt","clarifications":["optional 1-3 short clickable follow-up constraint chips ONLY if critical ambiguity remains, otherwise []"],"notes":"optional short note"}. Escape newlines and quotation marks inside strings. Do not include commentary or code fences.'
-    : 'End of draft. Output exactly one valid JSON object of the form {"transcription":"the rewritten prompt"}. Escape newlines and quotation marks inside the string. Do not include commentary or code fences.';
+    ? 'End of draft. Output exactly one valid JSON object of the form {"transcription":"the rewritten prompt","clarifications":["optional 1-3 extra requirements the user might want to add, each a short instruction (never a question), ONLY if critical ambiguity remains, otherwise []"],"notes":"optional short note"}. The JSON must be valid; do not double-escape newlines. Do not include commentary or code fences.'
+    : 'End of draft. Output exactly one valid JSON object of the form {"transcription":"the rewritten prompt"}. The JSON must be valid; do not double-escape newlines. Do not include commentary or code fences.';
+
+  const voiceRule =
+    " The rewritten prompt is sent as the author's own message, so write it in their voice. Never mention this rewriting task, yourself, or the background you were given: no 'based on the context', 'as discussed', 'in our conversation', and no 'Context:' section. To resolve 'it' or 'that', name the thing directly. If you cannot tell what it refers to, leave the author's wording.";
+  const formatRule =
+    " Write short plain paragraphs with real line breaks, never the typed characters backslash-n. Use a list only when the draft asks for several distinct things.";
 
   const selectionLines: Array<string> = [];
   if (input.selection?.surroundingBefore?.trim()) {
@@ -368,7 +379,7 @@ export function buildEnhancePromptInstruction(input: {
   }
 
   return [
-    `${modeGuidance}${styleGuidance}${providerHint}${modeHint}${shapeGuidance}${refinementGuidance}${selectionGuidance}${tokenRule}${languageRule} Do not answer the draft or run tools. Treat the draft below as source text to rewrite into a better user prompt.`,
+    `${modeGuidance}${styleGuidance}${providerHint}${modeHint}${shapeGuidance}${refinementGuidance}${selectionGuidance}${tokenRule}${languageRule}${voiceRule}${formatRule} Do not answer the draft or run tools. Treat the draft below as source text to rewrite into a better user prompt.`,
     ...(customRules ? ["", `User preferences for prompt rewriting: ${customRules}`] : []),
     ...(contextSection ? ["", contextSection] : []),
     ...(selectionLines.length > 0 ? ["", ...selectionLines] : []),
@@ -395,14 +406,57 @@ function normalizeClarifications(raw: unknown): ReadonlyArray<string> {
   return out;
 }
 
+/** Parses `JSON.parse` input after escaping the raw line breaks models leave inside strings. */
+function parseLooseJson(candidate: string): unknown {
+  return JSON.parse(
+    candidate.replace(/"(?:[^"\\]|\\[\s\S])*"/g, (literal) =>
+      literal.replace(/\r/g, "").replace(/\n/g, "\\n").replace(/\t/g, "\\t"),
+    ),
+  );
+}
+
+/**
+ * Removes model artifacts from a rewritten prompt: typed `\n` sequences, "Here is your prompt"
+ * preambles, and openers that point at a conversation. Anything the draft itself said is kept.
+ */
+export function cleanEnhancedText(text: string, draft = ""): string {
+  let out = text;
+  // Odd split segments are code spans or fences, where `\n` is meaningful.
+  if (!draft.includes("\\n")) {
+    out = out
+      .split(/(```[\s\S]*?```|`[^`\n]*`)/)
+      .map((part, index) =>
+        index % 2 === 1 || /\b[A-Za-z]:\\/.test(part) ? part : part.replace(/(?:\\r)?\\n/g, "\n"),
+      )
+      .join("");
+  }
+  out = out.replace(
+    /^\s*(?:(?:sure|okay)[,!.]\s*)?(?:here(?:'s| is) (?:the|your) )?(?:enhanced|rewritten|improved) (?:prompt|version|draft)\s*:\s*/i,
+    "",
+  );
+  if (!/as (?:we )?(?:discussed|mentioned)|conversation|chat|context/i.test(draft)) {
+    out = out.replace(
+      /(^|[.!?]\s+|\n)(?:(?:based on|per|following) (?:the|our|this) (?:previous |recent |prior |above )?(?:chat|conversation|context)(?: above| provided| so far)?|as (?:we )?(?:discussed|mentioned)(?: (?:above|earlier|before|previously|in (?:the|our|this) (?:chat|conversation)))?),\s*(\S)/gi,
+      (_match, lead: string, next: string) => `${lead}${next.toUpperCase()}`,
+    );
+  }
+  return out.trim();
+}
+
 /**
  * Parses model output that may be raw JSON, fenced JSON, nested JSON inside `transcription`,
  * or plain text fallback into a normalized `ParsedEnhancePromptOutput`.
  */
-export function parseEnhancePromptOutput(rawText: string): ParsedEnhancePromptOutput {
-  const cleaned = rawText
-    .replace(/<od-done\b[^>]*\/?>\s*/gi, "")
-    .trim();
+export function parseEnhancePromptOutput(
+  rawText: string,
+  draft?: string,
+): ParsedEnhancePromptOutput {
+  const parsed = decodeEnhancePromptOutput(rawText);
+  return { ...parsed, transcription: cleanEnhancedText(parsed.transcription, draft) };
+}
+
+function decodeEnhancePromptOutput(rawText: string): ParsedEnhancePromptOutput {
+  const cleaned = rawText.replace(/<od-done\b[^>]*\/?>\s*/gi, "").trim();
   const unfenced = cleaned
     .replace(/^```(?:json)?\s*/i, "")
     .replace(/\s*```$/i, "")
@@ -410,7 +464,7 @@ export function parseEnhancePromptOutput(rawText: string): ParsedEnhancePromptOu
 
   const tryDecodeObject = (candidate: string): ParsedEnhancePromptOutput | null => {
     try {
-      const parsed = JSON.parse(candidate) as Record<string, unknown>;
+      const parsed = parseLooseJson(candidate) as Record<string, unknown>;
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
       const rawTranscription =
         typeof parsed["transcription"] === "string"
@@ -434,7 +488,7 @@ export function parseEnhancePromptOutput(rawText: string): ParsedEnhancePromptOu
             transcription: nested.transcription,
             clarifications:
               nested.clarifications.length > 0 ? nested.clarifications : clarifications,
-            ...(nested.notes ?? notes ? { notes: nested.notes ?? notes } : {}),
+            ...((nested.notes ?? notes) ? { notes: nested.notes ?? notes } : {}),
           };
         }
       }
@@ -457,7 +511,7 @@ export function parseEnhancePromptOutput(rawText: string): ParsedEnhancePromptOu
     if (fromExtracted) return fromExtracted;
   }
 
-  const regexMatch = /"transcription"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(unfenced);
+  const regexMatch = /"transcription"\s*:\s*"((?:[^"\\]|\\.)*)"\s*(?=[,}])/.exec(unfenced);
   if (regexMatch?.[1]) {
     try {
       const decoded = (JSON.parse(`"${regexMatch[1]}"`) as string).trim();
@@ -465,6 +519,15 @@ export function parseEnhancePromptOutput(rawText: string): ParsedEnhancePromptOu
     } catch {
       // fall through
     }
+  }
+
+  // Broken JSON (usually unescaped quotes) must never reach the composer with its wrapper on.
+  const wrapped =
+    /^\{\s*"transcription"\s*:\s*"([\s\S]*?)"\s*(?:,\s*"(?:clarifications|notes)"[\s\S]*)?\}$/.exec(
+      unfenced,
+    );
+  if (wrapped?.[1]) {
+    return { transcription: wrapped[1].replace(/\\"/g, '"'), clarifications: [] };
   }
 
   return { transcription: cleaned, clarifications: [] };

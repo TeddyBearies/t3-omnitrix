@@ -62,6 +62,7 @@ export function PromptEnhancerTrigger({
   const gt = useGT();
   const settings = useEnhancePromptSettings();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [showMore, setShowMore] = useState(false);
 
   const shortcut =
     shortcutLabelForCommand(keybindings, "composer.enhance", {
@@ -139,11 +140,17 @@ export function PromptEnhancerTrigger({
         </PopoverTrigger>
       </div>
 
-      <PopoverPopup side="top" align="end" width="sm" padding="compact" className="w-72">
+      <PopoverPopup
+        side="top"
+        align="end"
+        width="sm"
+        padding="compact"
+        className="max-h-(--available-height) w-72 overflow-y-auto"
+      >
         <div className="flex flex-col gap-3 text-xs">
           {/* Creativity */}
           <div className="flex flex-col gap-1.5">
-            <span className="text-[11px] font-medium text-muted-foreground">
+            <span className="text-2xs font-medium text-muted-foreground">
               {gt("Enhancement level")}
             </span>
             <div className="grid grid-cols-3 gap-1 rounded-lg bg-muted/60 p-0.5">
@@ -153,7 +160,7 @@ export function PromptEnhancerTrigger({
                   type="button"
                   onClick={() => updateEnhancePromptSettings({ creativity: opt.id })}
                   className={cn(
-                    "rounded-md px-2 py-1 text-[11px] font-medium transition-colors",
+                    "rounded-md px-2 py-1 text-2xs font-medium transition-colors",
                     settings.creativity === opt.id
                       ? "bg-background text-foreground shadow-xs"
                       : "text-muted-foreground hover:text-foreground",
@@ -163,114 +170,137 @@ export function PromptEnhancerTrigger({
                 </button>
               ))}
             </div>
-          </div>
-
-          {/* Style */}
-          <div className="flex flex-col gap-1.5">
-            <span className="text-[11px] font-medium text-muted-foreground">
-              {gt("Writing style")}
+            <span className="text-2xs text-muted-foreground">
+              {settings.creativity === "low"
+                ? gt("Fixes spelling and grammar only.")
+                : settings.creativity === "high"
+                  ? gt("Rewrites and fills in the details.")
+                  : gt("Makes it clearer without changing what you meant.")}
             </span>
-            <div className="grid grid-cols-2 gap-1">
-              {STYLE_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => updateEnhancePromptSettings({ style: opt.id })}
-                  className={cn(
-                    "flex items-center justify-between rounded-md border px-2 py-1 text-[11px] transition-colors",
-                    settings.style === opt.id
-                      ? "border-primary/40 bg-primary/10 font-medium text-foreground"
-                      : "border-border/60 text-muted-foreground hover:bg-muted/60 hover:text-foreground",
-                  )}
-                >
-                  <span>{opt.label}</span>
-                  {settings.style === opt.id ? <CheckIcon className="size-3 text-primary" /> : null}
-                </button>
-              ))}
-            </div>
           </div>
 
-          {/* One-shot presets */}
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-medium text-muted-foreground">
-                {gt("Run with preset (one-shot)")}
-              </span>
-              {settings.activePresetId ? (
-                <button
-                  type="button"
-                  className="text-[10px] text-muted-foreground hover:text-foreground"
-                  onClick={() => updateEnhancePromptSettings({ activePresetId: null })}
-                >
-                  {gt("Clear pinned")}
-                </button>
-              ) : null}
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {allPresets.slice(0, 8).map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  disabled={!canEnhance && !enhancing}
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onEnhance({ presetId: preset.id });
-                  }}
-                  className={cn(
-                    "rounded-md border px-2 py-0.5 text-[11px] transition-colors disabled:opacity-40",
-                    settings.activePresetId === preset.id
-                      ? "border-primary/45 bg-primary/10 font-medium text-primary"
-                      : "border-border/60 text-muted-foreground hover:border-primary/35 hover:bg-muted/60 hover:text-foreground",
-                  )}
-                >
-                  {preset.name}
-                </button>
-              ))}
-            </div>
-          </div>
+          <button
+            type="button"
+            aria-expanded={showMore}
+            onClick={() => setShowMore((v) => !v)}
+            className="flex items-center justify-between text-2xs font-medium text-muted-foreground hover:text-foreground"
+          >
+            {gt("More options")}
+            <ChevronDownIcon className={cn("size-3", showMore && "rotate-180")} />
+          </button>
 
-          {/* Context toggles */}
-          <div className="flex flex-col gap-2 border-t border-border/60 pt-2.5">
-            <span className="text-[11px] font-medium text-muted-foreground">
-              {gt("Context & guidance")}
-            </span>
-            <label className="flex cursor-pointer items-center justify-between gap-2">
-              <span className="text-foreground">{gt("Recent chat turns")}</span>
-              <Switch
-                checked={settings.includeContext}
-                onCheckedChange={(checked) =>
-                  updateEnhancePromptSettings({ includeContext: Boolean(checked) })
-                }
-              />
-            </label>
-            <label className="flex cursor-pointer items-center justify-between gap-2">
-              <span className="text-foreground">{gt("Attached snippets")}</span>
-              <Switch
-                checked={settings.includeSnippets}
-                onCheckedChange={(checked) =>
-                  updateEnhancePromptSettings({ includeSnippets: Boolean(checked) })
-                }
-              />
-            </label>
-            <label className="flex cursor-pointer items-center justify-between gap-2">
-              <span className="text-foreground">{gt("Workspace branch & files")}</span>
-              <Switch
-                checked={settings.includeWorkspaceContext}
-                onCheckedChange={(checked) =>
-                  updateEnhancePromptSettings({ includeWorkspaceContext: Boolean(checked) })
-                }
-              />
-            </label>
-            <label className="flex cursor-pointer items-center justify-between gap-2">
-              <span className="text-foreground">{gt("Clarify chips on vague drafts")}</span>
-              <Switch
-                checked={settings.includeClarifications}
-                onCheckedChange={(checked) =>
-                  updateEnhancePromptSettings({ includeClarifications: Boolean(checked) })
-                }
-              />
-            </label>
-          </div>
+          {showMore ? (
+            <>
+              {/* Style */}
+              <div className="flex flex-col gap-1.5">
+                <span className="text-2xs font-medium text-muted-foreground">
+                  {gt("Writing style")}
+                </span>
+                <div className="grid grid-cols-2 gap-1">
+                  {STYLE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => updateEnhancePromptSettings({ style: opt.id })}
+                      className={cn(
+                        "flex items-center justify-between rounded-md border px-2 py-1 text-2xs transition-colors",
+                        settings.style === opt.id
+                          ? "border-primary/40 bg-primary/10 font-medium text-foreground"
+                          : "border-border/60 text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                      )}
+                    >
+                      <span>{opt.label}</span>
+                      {settings.style === opt.id ? (
+                        <CheckIcon className="size-3 text-primary" />
+                      ) : null}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* One-shot presets */}
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-2xs font-medium text-muted-foreground">
+                    {gt("Run with preset (one-shot)")}
+                  </span>
+                  {settings.activePresetId ? (
+                    <button
+                      type="button"
+                      className="text-3xs text-muted-foreground hover:text-foreground"
+                      onClick={() => updateEnhancePromptSettings({ activePresetId: null })}
+                    >
+                      {gt("Clear pinned")}
+                    </button>
+                  ) : null}
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {allPresets.slice(0, 8).map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      disabled={!canEnhance && !enhancing}
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onEnhance({ presetId: preset.id });
+                      }}
+                      className={cn(
+                        "rounded-md border px-2 py-0.5 text-2xs transition-colors disabled:opacity-40",
+                        settings.activePresetId === preset.id
+                          ? "border-primary/45 bg-primary/10 font-medium text-primary"
+                          : "border-border/60 text-muted-foreground hover:border-primary/35 hover:bg-muted/60 hover:text-foreground",
+                      )}
+                    >
+                      {preset.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Context toggles */}
+              <div className="flex flex-col gap-2 border-t border-border/60 pt-2.5">
+                <span className="text-2xs font-medium text-muted-foreground">
+                  {gt("Context & guidance")}
+                </span>
+                <label className="flex cursor-pointer items-center justify-between gap-2">
+                  <span className="text-foreground">{gt("Recent chat turns")}</span>
+                  <Switch
+                    checked={settings.includeContext}
+                    onCheckedChange={(checked) =>
+                      updateEnhancePromptSettings({ includeContext: Boolean(checked) })
+                    }
+                  />
+                </label>
+                <label className="flex cursor-pointer items-center justify-between gap-2">
+                  <span className="text-foreground">{gt("Attached snippets")}</span>
+                  <Switch
+                    checked={settings.includeSnippets}
+                    onCheckedChange={(checked) =>
+                      updateEnhancePromptSettings({ includeSnippets: Boolean(checked) })
+                    }
+                  />
+                </label>
+                <label className="flex cursor-pointer items-center justify-between gap-2">
+                  <span className="text-foreground">{gt("Workspace branch & files")}</span>
+                  <Switch
+                    checked={settings.includeWorkspaceContext}
+                    onCheckedChange={(checked) =>
+                      updateEnhancePromptSettings({ includeWorkspaceContext: Boolean(checked) })
+                    }
+                  />
+                </label>
+                <label className="flex cursor-pointer items-center justify-between gap-2">
+                  <span className="text-foreground">{gt("Clarify chips on vague drafts")}</span>
+                  <Switch
+                    checked={settings.includeClarifications}
+                    onCheckedChange={(checked) =>
+                      updateEnhancePromptSettings({ includeClarifications: Boolean(checked) })
+                    }
+                  />
+                </label>
+              </div>
+            </>
+          ) : null}
 
           {/* Settings link */}
           <div className="border-t border-border/60 pt-2">
@@ -280,7 +310,7 @@ export function PromptEnhancerTrigger({
                 setMenuOpen(false);
                 onOpenSettings();
               }}
-              className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
+              className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-2xs text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
             >
               <Settings2Icon className="size-3.5" />
               {gt("Prompt Enhancer settings…")}

@@ -72,7 +72,9 @@ describe("buildEnhancePromptInstruction", () => {
     const out = buildEnhancePromptInstruction({
       prompt: "continue",
       context: {
-        composerSnippets: [{ kind: "review-comment", label: "header.css", excerpt: "contrast < 4.5" }],
+        composerSnippets: [
+          { kind: "review-comment", label: "header.css", excerpt: "contrast < 4.5" },
+        ],
         recentMessages: [
           { role: "user", text: `OLDEST_TURN ${longText}` },
           { role: "assistant", text: `MIDDLE_1 ${longText}` },
@@ -168,5 +170,21 @@ describe("buildEnhancePromptInstruction", () => {
       transcription: "Plain fallback response",
       clarifications: [],
     });
+  });
+
+  it("cleans typed newlines, broken JSON, and chat references out of rewrites", () => {
+    const read = (raw: string, draft = "fix it") =>
+      parseEnhancePromptOutput(raw, draft).transcription;
+
+    expect(read(JSON.stringify({ transcription: "Fix:\\n- header\\n- footer" }))).toBe(
+      "Fix:\n- header\n- footer",
+    );
+    expect(read('{"transcription":"Fix:\n- header"}')).toBe("Fix:\n- header");
+    expect(read('{"transcription":"Rename the "Save" button"}')).toBe('Rename the "Save" button');
+    expect(read("Based on our conversation, tighten the sidebar.")).toBe("Tighten the sidebar.");
+    expect(read("Split on `\\n` in parse.ts.")).toBe("Split on `\\n` in parse.ts.");
+    expect(read("Print a literal \\n here.", "print a literal \\n")).toBe(
+      "Print a literal \\n here.",
+    );
   });
 });
