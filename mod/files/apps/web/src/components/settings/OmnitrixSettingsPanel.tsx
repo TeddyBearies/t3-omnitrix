@@ -5,6 +5,7 @@ import {
   MessageSquareIcon,
   PanelTopIcon,
   RotateCcwIcon,
+  ChevronDownIcon,
 } from "lucide-react";
 import { Children, useMemo, useState, type ReactNode } from "react";
 
@@ -12,6 +13,7 @@ import { cn } from "~/lib/utils";
 import { useProjects } from "../../state/entities";
 import { OMNITRIX_ANIMATION_CSS } from "../omnitrix/OmnitrixGlyphs";
 import { Button } from "../ui/button";
+import { useOmnitrixUpdateState } from "../../state/omnitrixUpdate";
 import { CustomUpdateSection } from "./CustomUpdateSection";
 import { OmnitrixChromastoneSection } from "./omnitrix/OmnitrixChromastoneSection";
 import { OmnitrixFeatureCard, OmnitrixFeatureIconTile } from "./omnitrix/OmnitrixFeatureCard";
@@ -688,6 +690,7 @@ function ConnectionsPage({ controller }: { readonly controller: OmnitrixSettings
 
 function UpdatesPage({ controller }: { readonly controller: OmnitrixSettingsController }) {
   const { context, overlayStatus, state } = controller;
+  const { snapshot } = useOmnitrixUpdateState();
   const installedBuildAt = overlayStatus?.installedBuildAt;
   const rows: ReadonlyArray<readonly [string, string]> = [
     ["App", context.desktop ? "T3 Omnitrix desktop app" : "Web (no desktop features)"],
@@ -701,6 +704,8 @@ function UpdatesPage({ controller }: { readonly controller: OmnitrixSettingsCont
           : "Not detected",
     ],
     ["Raycast", context.raycastInstalled ? "Installed" : "Not found"],
+    ["Official T3 Code", snapshot?.officialInstalled ?? "Not found"],
+    ["Omnitrix is built on", snapshot?.omnitrixInstalledBase ?? "Unknown"],
     [
       "Shortcuts in use",
       state.dial.globalHotkeysEnabled
@@ -718,17 +723,16 @@ function UpdatesPage({ controller }: { readonly controller: OmnitrixSettingsCont
   return (
     <div className="space-y-4">
       <PageHeader title="Updates and about" />
-      <div className="rounded-xl border border-border/80 bg-card p-1">
-        <CustomUpdateSection
-          key={controller.environmentId}
-          environmentId={controller.environmentId}
-        />
-      </div>
-      <section className="space-y-2">
-        <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-          This device
-        </h3>
-        <dl className="divide-y divide-border/60 rounded-xl border border-border/80 bg-card text-xs">
+      <CustomUpdateSection
+        key={controller.environmentId}
+        environmentId={controller.environmentId}
+      />
+      <details className="group rounded-xl border border-border/80 bg-card text-xs">
+        <summary className="flex cursor-pointer list-none items-center justify-between px-3.5 py-2.5 font-medium text-foreground [&::-webkit-details-marker]:hidden">
+          About this device
+          <ChevronDownIcon className="size-3.5 text-muted-foreground transition-transform group-open:rotate-180" />
+        </summary>
+        <dl className="divide-y divide-border/60 border-t border-border/60">
           {installedBuildAt ? (
             <div className="flex items-center justify-between gap-4 px-3.5 py-2">
               <dt className="text-muted-foreground">Installed build</dt>
@@ -749,7 +753,7 @@ function UpdatesPage({ controller }: { readonly controller: OmnitrixSettingsCont
             </div>
           ))}
         </dl>
-      </section>
+      </details>
     </div>
   );
 }

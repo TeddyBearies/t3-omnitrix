@@ -16,6 +16,25 @@ const state = vi.hoisted(() => ({
   } as OmnitrixFeatureContext,
   applied: [] as OmnitrixFeaturePatch[],
   update: vi.fn(async (_action: string) => null as unknown),
+  snapshot: {
+    officialInstalled: "0.1.11",
+    officialLatest: "0.1.17",
+    officialUpdateAvailable: true,
+    officialRunning: false,
+    isolatedIdentity: true,
+    omnitrixInstalledTag: "v0.3.3",
+    omnitrixInstalledBase: "0.1.11",
+    omnitrixLatestTag: "v0.3.4",
+    omnitrixBuiltFor: "0.1.11",
+    omnitrixReleaseNotes:
+      "- The Update button works from inside the app.\n- A clearer Updates screen.",
+    releaseRepo: "TeddyBearies/t3-omnitrix",
+    hasUpdate: true,
+    hasBackup: true,
+    backupReleaseTag: "v0.3.1",
+    updateRunning: false,
+    lastUpdate: null,
+  } as Record<string, unknown>,
 }));
 
 // A real, stateful controller over the registry, without the server or the desktop bridge.
@@ -54,6 +73,13 @@ vi.mock(import("./omnitrix/useOmnitrixSettings"), async () => {
 // The updater talks to the server through the shared update store; answer it here instead.
 vi.mock(import("../../state/omnitrixUpdate"), async (original) => ({
   ...(await original()),
+  useOmnitrixUpdateState: (() => ({
+    snapshot: state.snapshot,
+    busy: null,
+    error: null,
+    checkedAt: Date.now(),
+    watching: false,
+  })) as never,
   runOmnitrixUpdateAction: ((action: string) => state.update(action)) as never,
 }));
 vi.mock(import("./omnitrix/OmnitrixWheelPlaylistSection"), () => ({
@@ -114,6 +140,7 @@ it("opens the updater directly from the About link hash", async () => {
   await expect.element(confirm.getByRole("button", { name: "Update both apps" })).toBeVisible();
   await confirm.getByRole("button", { name: "Update Omnitrix only" }).click();
   expect(state.update).toHaveBeenCalledWith("update-omnitrix");
+  await screen.getByText("About this device").click();
   await expect.element(screen.getByText("Installed build")).toBeVisible();
   await expect
     .element(screen.getByRole("time"))

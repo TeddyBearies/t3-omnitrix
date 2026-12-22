@@ -91,8 +91,8 @@
     },
     {
       "file": "03-web.patch",
-      "sha256": "8bcbd77a5e98c11fe1cd56be6bced880f066f411d46654f5ef9a7ee8571b3579",
-      "bytes": 1701124,
+      "sha256": "79e32ca5c9291a5169deec8798f78b015463adc107b605627818d9db8dfc4487",
+      "bytes": 2053565,
       "fileCount": 95,
       "files": [
         "apps/web/index.html",
@@ -1368,18 +1368,18 @@
     },
     {
       "path": "apps/web/src/components/settings/CustomUpdateSection.tsx",
-      "sha256": "08fe3e3da12fea02b4e9f492fe96826a30058ac95350032d7269b839309b2d10",
-      "bytes": 12423
+      "sha256": "11ce01c980328d4933d21e930abfe0f0d5272169ae2c9b657de9fd6c49e8553d",
+      "bytes": 14513
     },
     {
       "path": "apps/web/src/components/settings/OmnitrixSettingsPanel.browser.test.tsx",
-      "sha256": "1bfdcb59ab31a2f396afaddda44611b80d1ed7f109cfcdf58402c0b9bdae2dc4",
-      "bytes": 11737
+      "sha256": "adf84a79a87cafa5affea19e061358d4d6bca710bc75f34769af39090d33e01b",
+      "bytes": 12571
     },
     {
       "path": "apps/web/src/components/settings/OmnitrixSettingsPanel.tsx",
-      "sha256": "dbf334e8acb8bfd93c83c030fca8368c13816945d35e5667e35620db732690b8",
-      "bytes": 30277
+      "sha256": "a3abaf92ecd2665c2ef63b18bbe90184675502e4157ddcc3bc79883b4ce24b99",
+      "bytes": 30690
     },
     {
       "path": "apps/web/src/components/settings/PromptEnhancerSettings.tsx",
