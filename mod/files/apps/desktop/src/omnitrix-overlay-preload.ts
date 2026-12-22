@@ -1,5 +1,9 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { DesktopOmnitrixAction, DesktopOmnitrixBridge } from "@t3tools/contracts";
+import type {
+  DesktopOmnitrixAction,
+  DesktopOmnitrixBridge,
+  DesktopOmnitrixEnhancePromptResult,
+} from "@t3tools/contracts";
 
 interface OmnitrixOverlayApi {
   onState: (listener: (state: unknown) => void) => () => void;
@@ -34,6 +38,10 @@ interface OmnitrixOverlayApi {
   sendMessage: (
     action: Extract<DesktopOmnitrixAction, { type: "send-message" } | { type: "create-thread" }>,
   ) => Promise<boolean>;
+  /** Enhances a Notch Quick Chat prompt via the main window's connected server. */
+  enhancePrompt: (
+    action: Extract<DesktopOmnitrixAction, { type: "enhance-prompt" }>,
+  ) => Promise<DesktopOmnitrixEnhancePromptResult>;
 }
 
 const api: OmnitrixOverlayApi = {
@@ -122,6 +130,7 @@ const api: OmnitrixOverlayApi = {
   updateClip: (action, id) => ipcRenderer.invoke("omnitrix:clips", action, id),
   attachClips: (action) => ipcRenderer.invoke("omnitrix:clips", "attach", action),
   sendMessage: (action) => ipcRenderer.invoke("omnitrix:clips", "send", action),
+  enhancePrompt: (action) => ipcRenderer.invoke("omnitrix:clips", "enhance", action),
 };
 
 contextBridge.exposeInMainWorld("omnitrixOverlay", api);

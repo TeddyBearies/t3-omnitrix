@@ -1,29 +1,49 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  exhaustedUsageWindow,
+  matchingUsageReserve,
+  usageReserveAccount,
+  usageReserveStatus,
+} from "@t3tools/shared/usageLimits";
 import { T, useGT, useMessages } from "gt-react";
-import { CheckIcon, Loader2Icon, Wand2Icon } from "lucide-react";
+import {
+  AlertTriangleIcon,
+  CheckIcon,
+  Loader2Icon,
+  PlusIcon,
+  Trash2Icon,
+  Wand2Icon,
+  ZapIcon,
+} from "lucide-react";
 import { useState } from "react";
 
 import {
   DEFAULT_ENHANCE_PROMPT_SETTINGS,
-  type EnhancePromptCreativity,
-  type EnhancePromptStyle,
+  listAllEnhancePromptPresets,
   resetEnhancePromptSettings,
+  resolveEffectiveEnhanceConfig,
   updateEnhancePromptSettings,
   useEnhancePromptSettings,
+  type EnhancePromptCreativity,
+  type EnhancePromptPreset,
+  type EnhancePromptStyle,
 } from "../../enhancePromptSettings";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useTextGenerationTargets } from "../../textGenerators";
 import { Button } from "../ui/button";
+import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 
 const AUTO_VALUE = "__auto__";
+const NONE_PRESET_VALUE = "__none__";
 const NON_TEXT_GEN_DRIVERS = new Set(["fx", "kiro"]);
 const DRIVER_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   antigravity: "Antigravity",
@@ -33,6 +53,11 @@ const DRIVER_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   muse: "Muse",
   openDesign: "Open Design",
   opencode: "OpenCode",
+  openai: "OpenAI",
+  openrouter: "OpenRouter",
+  anthropic: "Anthropic",
+  ollama: "Ollama",
+  openaiCompatible: "Custom API",
 };
 
 export function PromptEnhancerSettings() {
@@ -47,9 +72,20 @@ export function PromptEnhancerSettings() {
     readonly ok: boolean;
     readonly message: string;
     readonly preview?: string;
+    readonly skippedReasons?: ReadonlyArray<string>;
+    readonly clarifications?: ReadonlyArray<string>;
   } | null>(null);
+  const [newPresetName, setNewPresetName] = useState("");
+  const [newPresetInstructions, setNewPresetInstructions] = useState("");
+  const [newPresetCreativity, setNewPresetCreativity] =
+    useState<EnhancePromptCreativity>("medium");
+  const [newPresetStyle, setNewPresetStyle] = useState<EnhancePromptStyle>("technical");
+  const [addingPreset, setAddingPreset] = useState(false);
 
-  const availableProviders = (serverConfig?.providers ?? []).filter(
+  const serverSettings = serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS;
+  const textGeneratorIds = new Set(Object.keys(serverSettings.textGenerators ?? {}));
+
+  const baseProviders = (serverConfig?.providers ?? []).filter(
     (provider) =>
       provider.enabled &&
       provider.installed &&
@@ -59,19 +95,72 @@ export function PromptEnhancerSettings() {
       (provider.driver === "openDesign" || provider.supportsTextGeneration !== false),
   );
 
+  const textGenTargets = useTextGenerationTargets({
+    environmentId: primaryEnvironmentId,
+    settings: serverSettings,
+    providers: baseProviders,
+    projectId: null,
+    selections:
+      settings.preferredInstanceId && settings.preferredModel
+        ? [
+            {
+              instanceId: ProviderInstanceId.make(settings.preferredInstanceId),
+              model: settings.preferredModel,
+            },
+          ]
+        : [],
+  });
+
+  const availableProviders = textGenTargets.providers.filter(
+    (provider) =>
+      provider.enabled &&
+      provider.installed &&
+      provider.status !== "error" &&
+      !NON_TEXT_GEN_DRIVERS.has(provider.driver),
+  );
+
   const selectedProvider = settings.preferredInstanceId
     ? (availableProviders.find((p) => p.instanceId === settings.preferredInstanceId) ?? null)
     : null;
 
   const availableModels = selectedProvider
     ? selectedProvider.models.filter(
-        (m) => selectedProvider.driver === "openDesign" || m.supportsTextGeneration !== false,
+        (model) =>
+          selectedProvider.driver === "openDesign" || model.supportsTextGeneration !== false,
       )
     : [];
 
   const selectedModel = settings.preferredModel
-    ? (availableModels.find((m) => m.slug === settings.preferredModel) ?? null)
+    ? (availableModels.find((model) => model.slug === settings.preferredModel) ?? null)
     : null;
+
+  const isSelectedDirectApi = selectedProvider
+    ? textGeneratorIds.has(selectedProvider.instanceId)
+    : false;
+
+  const selectedQuotaWarning = (() => {
+    if (!selectedProvider || isSelectedDirectApi) return null;
+    const now = Date.now();
+    const modelSlug = selectedModel?.slug ?? availableModels[0]?.slug ?? "";
+    if (exhaustedUsageWindow(selectedProvider, now, modelSlug)) {
+      return gt("This provider's usage window is currently exhausted.");
+    }
+    const rules = Object.values(serverSettings.usageReserves ?? {});
+    if (rules.length === 0) return null;
+    const account = usageReserveAccount(selectedProvider);
+    const matching = rules.filter((rule) =>
+      matchingUsageReserve(rule, selectedProvider.instanceId, account, modelSlug),
+    );
+    for (const rule of matching) {
+      const status = usageReserveStatus(rule, selectedProvider, now);
+      if (status.state === "blocked") {
+        return gt("Blocked by your {min}% Usage Reserve. Auto-fallback will skip it.", {
+          min: rule.minimumRemainingPercent,
+        });
+      }
+    }
+    return null;
+  })();
 
   const creativityOptions: ReadonlyArray<{
     readonly value: EnhancePromptCreativity;
@@ -92,30 +181,75 @@ export function PromptEnhancerSettings() {
     { value: "design", label: gt("Design & visual brief") },
   ];
 
+  const allPresets = listAllEnhancePromptPresets(settings);
+  const activePreset = settings.activePresetId
+    ? (allPresets.find((p) => p.id === settings.activePresetId) ?? null)
+    : null;
+
   const isDirty =
     settings.preferredInstanceId !== DEFAULT_ENHANCE_PROMPT_SETTINGS.preferredInstanceId ||
     settings.preferredModel !== DEFAULT_ENHANCE_PROMPT_SETTINGS.preferredModel ||
     settings.creativity !== DEFAULT_ENHANCE_PROMPT_SETTINGS.creativity ||
     settings.style !== DEFAULT_ENHANCE_PROMPT_SETTINGS.style ||
+    settings.activePresetId !== DEFAULT_ENHANCE_PROMPT_SETTINGS.activePresetId ||
+    settings.presets.length > 0 ||
     settings.includeContext !== DEFAULT_ENHANCE_PROMPT_SETTINGS.includeContext ||
+    settings.includeSnippets !== DEFAULT_ENHANCE_PROMPT_SETTINGS.includeSnippets ||
+    settings.includeWorkspaceContext !== DEFAULT_ENHANCE_PROMPT_SETTINGS.includeWorkspaceContext ||
+    settings.includeClarifications !== DEFAULT_ENHANCE_PROMPT_SETTINGS.includeClarifications ||
     settings.allowFallback !== DEFAULT_ENHANCE_PROMPT_SETTINGS.allowFallback ||
     settings.customInstructions !== DEFAULT_ENHANCE_PROMPT_SETTINGS.customInstructions;
+
+  const handleSaveCustomPreset = () => {
+    const name = newPresetName.trim();
+    if (!name) return;
+    const slug = name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 32);
+    const id = `custom:${slug || "preset"}-${Date.now().toString(36).slice(-4)}`;
+    const nextPreset: EnhancePromptPreset = {
+      id,
+      name,
+      creativity: newPresetCreativity,
+      style: newPresetStyle,
+      instructions: newPresetInstructions.trim(),
+    };
+    updateEnhancePromptSettings({
+      presets: [...settings.presets, nextPreset],
+      activePresetId: id,
+    });
+    setNewPresetName("");
+    setNewPresetInstructions("");
+    setAddingPreset(false);
+  };
+
+  const handleDeleteCustomPreset = (id: string) => {
+    updateEnhancePromptSettings({
+      presets: settings.presets.filter((p) => p.id !== id),
+      ...(settings.activePresetId === id ? { activePresetId: null } : {}),
+    });
+  };
 
   const runLiveTest = async () => {
     if (!primaryEnvironmentId || testing) return;
     setTesting(true);
     setTestOutcome(null);
     const startedAt = Date.now();
+    const effective = resolveEffectiveEnhanceConfig(settings);
     try {
       const result = await enhancePrompt({
         environmentId: primaryEnvironmentId,
         input: {
           prompt: "make the landing page hero cleaner and faster to scan",
-          creativity: settings.creativity,
-          style: settings.style,
+          creativity: effective.creativity,
+          style: effective.style,
           allowFallback: settings.allowFallback,
-          ...(settings.customInstructions.trim()
-            ? { customInstructions: settings.customInstructions.trim() }
+          includeWorkspaceContext: settings.includeWorkspaceContext,
+          includeClarifications: settings.includeClarifications,
+          ...(effective.customInstructions
+            ? { customInstructions: effective.customInstructions }
             : {}),
           ...(settings.preferredInstanceId
             ? { preferredInstanceId: ProviderInstanceId.make(settings.preferredInstanceId) }
@@ -125,13 +259,18 @@ export function PromptEnhancerSettings() {
       });
       if (result._tag !== "Success") throw squashAtomCommandFailure(result);
       const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
+      const label = result.value.providerLabel
+        ? `${result.value.providerLabel} · ${result.value.model}`
+        : result.value.model;
       setTestOutcome({
         ok: true,
         message: gt("Succeeded with {model} in {seconds}s", {
-          model: result.value.model,
+          model: label,
           seconds: elapsedSec,
         }),
         preview: result.value.text,
+        skippedReasons: result.value.skippedReasons,
+        clarifications: result.value.clarifications,
       });
     } catch (error) {
       setTestOutcome({
@@ -155,7 +294,7 @@ export function PromptEnhancerSettings() {
         id="prompt-enhancer-provider"
         title={gt("AI provider")}
         description={gt(
-          "Use Auto to pick your fastest connected provider, or pin a specific provider.",
+          "Auto prefers configured direct API Text Generators (OpenAI, OpenRouter, Anthropic, Ollama) for sub-second speed, then falls back to connected agents while respecting Usage Reserves.",
         )}
         resetAction={
           settings.preferredInstanceId !== null ? (
@@ -194,20 +333,38 @@ export function PromptEnhancerSettings() {
                   {settings.preferredInstanceId === null && <CheckIcon aria-hidden="true" />}
                 </span>
               </SelectItem>
-              {availableProviders.map((provider) => (
-                <SelectItem key={provider.instanceId} value={provider.instanceId}>
-                  <span className="flex items-center justify-between gap-4">
-                    {providerLabel(provider)}
-                    {settings.preferredInstanceId === provider.instanceId && (
-                      <CheckIcon aria-hidden="true" />
-                    )}
-                  </span>
-                </SelectItem>
-              ))}
+              {availableProviders.map((provider) => {
+                const isDirect = textGeneratorIds.has(provider.instanceId);
+                return (
+                  <SelectItem key={provider.instanceId} value={provider.instanceId}>
+                    <span className="flex items-center justify-between gap-3">
+                      <span className="inline-flex items-center gap-1.5">
+                        {providerLabel(provider)}
+                        {isDirect ? (
+                          <span className="inline-flex items-center gap-0.5 rounded bg-primary/10 px-1 py-0.5 text-[10px] font-medium text-primary">
+                            <ZapIcon className="size-2.5" />
+                            {gt("Direct API")}
+                          </span>
+                        ) : null}
+                      </span>
+                      {settings.preferredInstanceId === provider.instanceId && (
+                        <CheckIcon aria-hidden="true" />
+                      )}
+                    </span>
+                  </SelectItem>
+                );
+              })}
             </SelectPopup>
           </Select>
         }
-      />
+      >
+        {selectedQuotaWarning ? (
+          <div className="mt-2 flex max-w-2xl items-center gap-1.5 pb-2 text-xs text-amber-600 dark:text-amber-400">
+            <AlertTriangleIcon className="size-3.5 shrink-0" />
+            <span>{selectedQuotaWarning}</span>
+          </div>
+        ) : null}
+      </SettingsRow>
 
       {selectedProvider ? (
         <SettingsRow
@@ -342,6 +499,169 @@ export function PromptEnhancerSettings() {
       />
 
       <SettingsRow
+        id="prompt-enhancer-preset"
+        title={gt("Default preset")}
+        description={gt(
+          "Optionally pin a built-in or custom preset synced across Desktop, Web, and Mobile.",
+        )}
+        resetAction={
+          settings.activePresetId !== null ? (
+            <SettingResetButton
+              ariaLabel={gt("Clear default enhancer preset")}
+              onClick={() => updateEnhancePromptSettings({ activePresetId: null })}
+            />
+          ) : null
+        }
+        control={
+          <div className="flex items-center gap-2">
+            <Select
+              value={settings.activePresetId ?? NONE_PRESET_VALUE}
+              onValueChange={(value) => {
+                updateEnhancePromptSettings({
+                  activePresetId: !value || value === NONE_PRESET_VALUE ? null : value,
+                });
+              }}
+            >
+              <SelectTrigger
+                size="sm"
+                className="w-auto min-w-40 max-w-full"
+                aria-label={gt("Default prompt enhancer preset")}
+              >
+                <SelectValue>{activePreset ? activePreset.name : gt("None (manual)")}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem value={NONE_PRESET_VALUE}>
+                  <span className="flex items-center justify-between gap-4">
+                    <T>None (manual)</T>
+                    {settings.activePresetId === null && <CheckIcon aria-hidden="true" />}
+                  </span>
+                </SelectItem>
+                {allPresets.map((preset) => (
+                  <SelectItem key={preset.id} value={preset.id}>
+                    <span className="flex items-center justify-between gap-4">
+                      {preset.name}
+                      {settings.activePresetId === preset.id && <CheckIcon aria-hidden="true" />}
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setAddingPreset((prev) => !prev)}
+            >
+              <PlusIcon className="size-3.5" />
+              {gt("New preset")}
+            </Button>
+          </div>
+        }
+      >
+        {addingPreset ? (
+          <div className="mt-3 flex max-w-2xl flex-col gap-2 rounded-lg border border-border/70 bg-muted/25 p-3">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <Input
+                value={newPresetName}
+                onChange={(e) => setNewPresetName(e.currentTarget.value)}
+                placeholder={gt("Preset name (e.g. API Spec)")}
+                aria-label={gt("New preset name")}
+              />
+              <Select
+                value={newPresetCreativity}
+                onValueChange={(v) => {
+                  if (v === "low" || v === "medium" || v === "high") setNewPresetCreativity(v);
+                }}
+              >
+                <SelectTrigger size="sm" aria-label={gt("Preset enhancement level")}>
+                  <SelectValue>
+                    {creativityOptions.find((o) => o.value === newPresetCreativity)?.label}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  {creativityOptions.map((o) => (
+                    <SelectItem key={o.value} value={o.value}>
+                      {o.label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+              <Select
+                value={newPresetStyle}
+                onValueChange={(v) => {
+                  if (v === "default" || v === "concise" || v === "technical" || v === "design") {
+                    setNewPresetStyle(v);
+                  }
+                }}
+              >
+                <SelectTrigger size="sm" aria-label={gt("Preset writing style")}>
+                  <SelectValue>
+                    {styleOptions.find((o) => o.value === newPresetStyle)?.label}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  {styleOptions.map((o) => (
+                    <SelectItem key={o.value} value={o.value}>
+                      {o.label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+            <Textarea
+              rows={2}
+              value={newPresetInstructions}
+              onChange={(e) => setNewPresetInstructions(e.currentTarget.value)}
+              placeholder={gt("Preset guidance applied when this preset runs…")}
+              aria-label={gt("New preset instructions")}
+            />
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                onClick={() => setAddingPreset(false)}
+              >
+                {gt("Cancel")}
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                disabled={!newPresetName.trim()}
+                onClick={handleSaveCustomPreset}
+              >
+                {gt("Save preset")}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
+        {settings.presets.length > 0 ? (
+          <div className="mt-2.5 flex max-w-2xl flex-wrap gap-1.5 pb-3">
+            {settings.presets.map((preset) => (
+              <span
+                key={preset.id}
+                className="inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/35 px-2 py-1 text-xs"
+              >
+                <span className="font-medium text-foreground">{preset.name}</span>
+                <span className="text-[11px] text-muted-foreground">
+                  {preset.creativity} · {preset.style}
+                </span>
+                <button
+                  type="button"
+                  aria-label={gt("Delete preset {name}", { name: preset.name })}
+                  className="text-muted-foreground hover:text-destructive"
+                  onClick={() => handleDeleteCustomPreset(preset.id)}
+                >
+                  <Trash2Icon className="size-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        ) : null}
+      </SettingsRow>
+
+      <SettingsRow
         id="prompt-enhancer-context"
         title={gt("Include recent chat context")}
         description={gt(
@@ -359,10 +679,61 @@ export function PromptEnhancerSettings() {
       />
 
       <SettingsRow
+        id="prompt-enhancer-snippets"
+        title={gt("Include attached snippets")}
+        description={gt(
+          "Ground rewrites in budgeted excerpts from attached terminal output, review comments, and preview annotations.",
+        )}
+        control={
+          <Switch
+            checked={settings.includeSnippets}
+            onCheckedChange={(checked) =>
+              updateEnhancePromptSettings({ includeSnippets: Boolean(checked) })
+            }
+            aria-label={gt("Include attached snippets")}
+          />
+        }
+      />
+
+      <SettingsRow
+        id="prompt-enhancer-workspace"
+        title={gt("Workspace grounding (branch & files)")}
+        description={gt(
+          "Attach active Git branch, recently modified files, and fuzzy repository path matches without running agent tools.",
+        )}
+        control={
+          <Switch
+            checked={settings.includeWorkspaceContext}
+            onCheckedChange={(checked) =>
+              updateEnhancePromptSettings({ includeWorkspaceContext: Boolean(checked) })
+            }
+            aria-label={gt("Workspace grounding")}
+          />
+        }
+      />
+
+      <SettingsRow
+        id="prompt-enhancer-clarifications"
+        title={gt("Clarifying chips for vague drafts")}
+        description={gt(
+          "Offer 1–3 optional clickable follow-up constraint chips inside the review banner when a short draft is ambiguous.",
+        )}
+        control={
+          <Switch
+            checked={settings.includeClarifications}
+            onCheckedChange={(checked) =>
+              updateEnhancePromptSettings({ includeClarifications: Boolean(checked) })
+            }
+            aria-label={gt("Clarifying chips for vague drafts")}
+          />
+        }
+      />
+
+      <SettingsRow
         id="prompt-enhancer-fallback"
         title={gt("Automatic fallback")}
         description={gt(
-          "If your preferred provider times out or fails, automatically retry with your next available provider.",
+          "If your preferred provider times out, hits its Usage Reserve, or fails, automatically retry with your next available provider.",
         )}
         control={
           <Switch
@@ -442,10 +813,27 @@ export function PromptEnhancerSettings() {
               }
             >
               <div className="font-medium">{testOutcome.message}</div>
+              {testOutcome.skippedReasons && testOutcome.skippedReasons.length > 0 ? (
+                <div className="mt-1 text-[11px] text-muted-foreground">
+                  {gt("Skipped: {reasons}", { reasons: testOutcome.skippedReasons.join("; ") })}
+                </div>
+              ) : null}
               {testOutcome.preview ? (
                 <p className="mt-1.5 whitespace-pre-wrap text-muted-foreground">
                   {testOutcome.preview}
                 </p>
+              ) : null}
+              {testOutcome.clarifications && testOutcome.clarifications.length > 0 ? (
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {testOutcome.clarifications.map((chip, idx) => (
+                    <span
+                      key={idx}
+                      className="rounded-md border border-primary/25 bg-primary/8 px-1.5 py-0.5 text-[11px] text-foreground"
+                    >
+                      + {chip}
+                    </span>
+                  ))}
+                </div>
               ) : null}
             </div>
           </div>

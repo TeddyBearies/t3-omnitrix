@@ -26,6 +26,12 @@ function mount(
   isMacNotch = true,
   attachClips = vi.fn(async () => true),
   sendMessage: (action: Record<string, unknown>) => Promise<boolean> = async () => true,
+  enhancePrompt?: (action: Record<string, unknown>) => Promise<{
+    ok: boolean;
+    text?: string;
+    model?: string;
+    error?: string;
+  }>,
 ): Harness {
   const html = buildNotchOverlayHtml({
     isMacNotch,
@@ -73,6 +79,7 @@ function mount(
     },
     attachClips,
     sendMessage,
+    ...(enhancePrompt ? { enhancePrompt } : {}),
     requestState: () => undefined,
   };
   // The page script expects its own global scope; run it as one function body.
@@ -1241,5 +1248,49 @@ describe("notch overlay page", () => {
     const shellW = Number.parseInt(h.$("#shell").style.getPropertyValue("--shell-w"), 10);
     expect(shellW).toBeLessThanOrEqual(330);
     expect(shellW).toBeGreaterThanOrEqual(290);
+  });
+
+  it("enhances Quick Chat prompts in the background when leaving the chat and supports Undo", async () => {
+    let resolveEnhance!: (val: { ok: boolean; text?: string; model?: string }) => void;
+    const h = mount(true, undefined, undefined, () =>
+      new Promise((resolve) => {
+        resolveEnhance = resolve;
+      }),
+    );
+    h.emit(
+      "state",
+      baseState({
+        notchThreads: [thread("t1", { title: "Quick Fix" })],
+        selectedThread: {
+          environmentId: "env",
+          threadId: "t1",
+          title: "Quick Fix",
+          status: "idle",
+          messages: [],
+        },
+      }),
+    );
+    h.$("#notchBand").click();
+    h.$('.thread-row[data-id="t1"]').click();
+
+    const input = h.$<HTMLTextAreaElement>("#chatInput");
+    input.value = "fix notch pill";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    h.$<HTMLButtonElement>("#chatEnhance").click();
+    expect(h.$<HTMLButtonElement>("#chatEnhance").classList.contains("busy")).toBe(true);
+
+    // Leave chat back to thread list while enhancement is still in flight
+    h.$<HTMLButtonElement>("#chatBack").click();
+    resolveEnhance({ ok: true, text: "Tighten the Notch pill layout and padding.", model: "Mini" });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    // Return to the same chat: enhanced draft is persisted and Undo restores original!
+    h.$('.thread-row[data-id="t1"]').click();
+    expect(h.$<HTMLTextAreaElement>("#chatInput").value).toBe(
+      "Tighten the Notch pill layout and padding.",
+    );
+    expect(h.$("#chatNotice").textContent).toContain("Enhanced");
+    h.$<HTMLButtonElement>('#chatNotice [data-notice-act="undo-enhance"]').click();
+    expect(h.$<HTMLTextAreaElement>("#chatInput").value).toBe("fix notch pill");
   });
 });

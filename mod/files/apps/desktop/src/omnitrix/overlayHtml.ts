@@ -141,6 +141,7 @@ export function buildNotchOverlayHtml(input: {
               <form class="chat-form" id="chatForm">
                 <button type="button" class="chat-clip-btn" id="chatClipsBtn" title="Attach a clip or file" aria-label="Attach" aria-haspopup="menu" aria-expanded="false">${notchIconSvg("plus", 16)}</button>
                 <textarea id="chatInput" rows="1" autocomplete="off" spellcheck="true" aria-label="Message" title="Enter to send · Shift+Enter for a new line · Esc to go back"></textarea>
+                <button type="button" class="chat-enhance-btn" id="chatEnhance" title="Enhance prompt (⌘⇧E)" aria-label="Enhance prompt">${notchIconSvg("wand-sparkles", 14)}</button>
                 <button type="submit" id="chatSend" title="Send (Enter)" aria-label="Send">${notchIconSvg("arrow-up", 15)}</button>
               </form>
               <input type="file" id="chatFileInput" multiple hidden tabindex="-1" aria-hidden="true" />

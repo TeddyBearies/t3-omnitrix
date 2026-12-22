@@ -59,6 +59,7 @@ ${NOTCH_LOGIC_SOURCE}
   const chatView = document.getElementById("chatView");
   const chatForm = document.getElementById("chatForm");
   const chatInput = document.getElementById("chatInput");
+  const chatEnhance = document.getElementById("chatEnhance");
   const chatSend = document.getElementById("chatSend");
   const chatMessages = document.getElementById("chatMessages");
   const chatTitle = document.getElementById("chatTitle");
@@ -1120,6 +1121,9 @@ ${NOTCH_LOGIC_SOURCE}
   const chatClipIds = new Map();
   const handingOffDrafts = new Set();
   const sendAttempts = new Map(); // chat key -> { replyId, text, ids, state: "sending" | "failed" }
+  const enhanceRuns = new Map(); // chat key -> { original, runId }
+  const enhanceUndo = new Map(); // chat key -> { original, enhanced, model }
+  let enhanceRunSeq = 0;
   const chatAttachments = document.getElementById("chatAttachments");
   const chatLatest = document.getElementById("chatLatest");
   let threadsReturn = null;
@@ -1357,7 +1361,93 @@ ${NOTCH_LOGIC_SOURCE}
     chatInput.readOnly = sending;
     const noProject = chat && chat.kind === "new" && !chatProject.value;
     const waitingForReply = chat && pendingReplies.has(key);
+    const enhancingNow = Boolean(chat && enhanceRuns.has(key));
     chatSend.disabled = Boolean(opening || sending || empty || noProject || waitingForReply || awaitingNewFrom !== null);
+    if (chatEnhance) {
+      const canEnhanceNow = Boolean(
+        chat &&
+        bridge.enhancePrompt &&
+        !opening &&
+        !sending &&
+        !enhancingNow &&
+        chatInput.value.trim().length > 0 &&
+        chatInput.value.length <= 32000,
+      );
+      chatEnhance.disabled = !canEnhanceNow;
+      chatEnhance.classList.toggle("busy", enhancingNow);
+      chatEnhance.title = enhancingNow ? "Enhancing prompt…" : "Enhance prompt (⌘⇧E)";
+    }
+  }
+
+  async function enhanceQuickChatDraft() {
+    if (!chat || !bridge.enhancePrompt) return;
+    const key = chatKey(chat);
+    if (enhanceRuns.has(key)) return;
+    const original = chatInput.value;
+    if (!original.trim() || original.length > 32000) return;
+    let envId = "";
+    let projectId = "";
+    let threadTitle = "";
+    if (chat.kind === "thread") {
+      envId = chat.env;
+      const found = (state.threads || []).find((t) => t.environmentId === chat.env && t.id === chat.id);
+      if (found) {
+        projectId = found.projectId || "";
+        threadTitle = found.title || "";
+      }
+    } else {
+      const parts = String(chatProject.value || "").split("::");
+      envId = parts[0] || (state.projects && state.projects[0] ? state.projects[0].environmentId : "");
+      projectId = parts[1] || "";
+    }
+    if (!envId) return;
+
+    const runId = ++enhanceRunSeq;
+    enhanceRuns.set(key, { original, runId });
+    chatDrafts.set(key, original);
+    updateSendState();
+    renderChatNotice();
+
+    try {
+      const res = await bridge.enhancePrompt({
+        type: "enhance-prompt",
+        environmentId: envId,
+        prompt: original,
+        ...(projectId ? { projectId } : {}),
+        ...(threadTitle ? { threadTitle } : {}),
+      });
+      const activeRun = enhanceRuns.get(key);
+      if (!activeRun || activeRun.runId !== runId) return;
+      enhanceRuns.delete(key);
+      if (!res || !res.ok || !res.text) {
+        if (chat && chatKey(chat) === key) {
+          setChatNotice((res && res.error) || "Could not enhance prompt.");
+        }
+        return;
+      }
+      // Keep running in the background if the user switched away: persist straight to chatDrafts!
+      const isViewing = Boolean(chat && chatKey(chat) === key);
+      const liveText = isViewing ? chatInput.value : (chatDrafts.get(key) || "");
+      if (liveText === original) {
+        chatDrafts.set(key, res.text);
+        enhanceUndo.set(key, { original, enhanced: res.text, model: res.model || "" });
+        if (isViewing) {
+          chatInput.value = res.text;
+          autoGrow();
+        }
+      }
+    } catch {
+      const activeRun = enhanceRuns.get(key);
+      if (activeRun && activeRun.runId === runId) {
+        enhanceRuns.delete(key);
+        if (chat && chatKey(chat) === key) setChatNotice("Could not enhance prompt.");
+      }
+    } finally {
+      if (chat) {
+        updateSendState();
+        renderChatNotice();
+      }
+    }
   }
 
   // One status line above the composer: sending, "Not sent · Retry", or a short message.
@@ -1368,7 +1458,10 @@ ${NOTCH_LOGIC_SOURCE}
     if (chat) renderChatNotice();
   }
   function renderChatNotice() {
-    const attempt = chat && sendAttempts.get(chatKey(chat));
+    const key = chat ? chatKey(chat) : "";
+    const attempt = chat && sendAttempts.get(key);
+    const enhancingNow = chat && enhanceRuns.has(key);
+    const undoInfo = chat && enhanceUndo.get(key);
     let html = "";
     let tone = "";
     if (attempt && attempt.state === "sending") {
@@ -1376,6 +1469,10 @@ ${NOTCH_LOGIC_SOURCE}
     } else if (attempt && attempt.state === "failed") {
       tone = "error";
       html = ico("circle-alert", 13) + '<span>Not sent</span><span aria-hidden="true">·</span><button type="button" data-notice-act="retry">' + ico("rotate-cw", 12) + 'Retry</button>';
+    } else if (enhancingNow) {
+      html = '<span class="spinner"></span><span>Enhancing prompt…</span>';
+    } else if (undoInfo) {
+      html = ico("wand-sparkles", 12) + '<span>Enhanced' + (undoInfo.model ? ' · ' + escapeHtml(undoInfo.model) : '') + '</span><span aria-hidden="true">·</span><button type="button" data-notice-act="undo-enhance">Undo</button><button type="button" data-notice-act="dismiss-enhance" aria-label="Dismiss">' + ico("x", 11) + '</button>';
     } else if (chatNoticeText) {
       html = '<span>' + escapeHtml(chatNoticeText) + '</span>';
     }
@@ -1386,9 +1483,24 @@ ${NOTCH_LOGIC_SOURCE}
   chatNotice.addEventListener("click", (e) => {
     const btn = e.target && e.target.closest ? e.target.closest("[data-notice-act]") : null;
     if (!btn || !chat) return;
-    const attempt = sendAttempts.get(chatKey(chat));
-    if (btn.getAttribute("data-notice-act") === "retry" && attempt && attempt.state === "failed") {
+    const key = chatKey(chat);
+    const act = btn.getAttribute("data-notice-act");
+    const attempt = sendAttempts.get(key);
+    if (act === "retry" && attempt && attempt.state === "failed") {
       void sendWithClips(attempt.text, attempt.ids, attempt);
+    } else if (act === "undo-enhance") {
+      const undoInfo = enhanceUndo.get(key);
+      if (undoInfo) {
+        chatInput.value = undoInfo.original;
+        chatDrafts.set(key, undoInfo.original);
+        enhanceUndo.delete(key);
+        autoGrow();
+        updateSendState();
+        renderChatNotice();
+      }
+    } else if (act === "dismiss-enhance") {
+      enhanceUndo.delete(key);
+      renderChatNotice();
     }
   });
 
@@ -2105,15 +2217,26 @@ ${NOTCH_LOGIC_SOURCE}
       bridge.dispatchAction({ type: "create-thread", environmentId: parts[0], projectId: parts[1], text });
     }
     chatInput.value = "";
+    enhanceUndo.delete(chatKey(chat));
     autoGrow();
     renderChat();
   }
 
+  if (chatEnhance) {
+    chatEnhance.addEventListener("click", () => {
+      void enhanceQuickChatDraft();
+    });
+  }
   chatInput.addEventListener("input", () => {
     autoGrow();
     updateSendState();
   });
   chatInput.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "e") {
+      e.preventDefault();
+      void enhanceQuickChatDraft();
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       sendChat();

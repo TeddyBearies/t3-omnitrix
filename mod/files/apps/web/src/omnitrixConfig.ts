@@ -9,6 +9,11 @@ import {
   setOmnitrixNotchPrefsSnapshot,
   type OmnitrixNotchPreferences,
 } from "./components/omnitrix/notchPreferences";
+import {
+  readEnhancePromptSettings,
+  setEnhancePromptSettingsSnapshot,
+  type EnhancePromptSettings,
+} from "./enhancePromptSettings";
 
 export type OmnitrixPresetId = "full" | "essentials" | "vanilla" | "custom";
 
@@ -54,6 +59,7 @@ export interface OmnitrixServerConfig {
   readonly modules: OmnitrixServerModules;
   readonly dial?: OmnitrixDialPreferences | undefined;
   readonly notch?: OmnitrixNotchPreferences | undefined;
+  readonly promptEnhancer?: EnhancePromptSettings | undefined;
   readonly updatedAt: string;
 }
 
@@ -64,6 +70,7 @@ export type OmnitrixServerConfigPatch = {
   };
   readonly dial?: Partial<OmnitrixDialPreferences>;
   readonly notch?: Partial<OmnitrixNotchPreferences>;
+  readonly promptEnhancer?: Partial<EnhancePromptSettings>;
 };
 
 const STORAGE_KEY = "t3.omnitrixServerConfig.v1";
@@ -198,13 +205,34 @@ export function hydrateOmnitrixFromServerConfig(
   setOmnitrixConfigSnapshot(serverConfig);
   const missingDial = !serverConfig.dial;
   const missingNotch = !serverConfig.notch;
+  const missingPromptEnhancer = !serverConfig.promptEnhancer;
   if (serverConfig.dial) setOmnitrixDialPrefsSnapshot(serverConfig.dial);
   if (serverConfig.notch) setOmnitrixNotchPrefsSnapshot(serverConfig.notch);
-  if ((missingDial || missingNotch) && migrateToServer && !migratedEnvironments.has(environmentId)) {
+  if (serverConfig.promptEnhancer) setEnhancePromptSettingsSnapshot(serverConfig.promptEnhancer);
+  if (
+    (missingDial || missingNotch || missingPromptEnhancer) &&
+    migrateToServer &&
+    !migratedEnvironments.has(environmentId)
+  ) {
     migratedEnvironments.add(environmentId);
+    const localEnhancer = readEnhancePromptSettings();
     migrateToServer({
       ...(missingDial ? { dial: readOmnitrixDialPrefs() } : {}),
       ...(missingNotch ? { notch: readOmnitrixNotchPrefs() } : {}),
+      ...(missingPromptEnhancer
+        ? {
+            promptEnhancer: {
+              ...localEnhancer,
+              presets: localEnhancer.presets.map((p) => ({
+                id: p.id,
+                name: p.name,
+                creativity: p.creativity,
+                style: p.style,
+                instructions: p.instructions,
+              })),
+            },
+          }
+        : {}),
     });
   }
 }

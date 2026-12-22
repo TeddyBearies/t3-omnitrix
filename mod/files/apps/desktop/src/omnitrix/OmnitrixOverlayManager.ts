@@ -1253,6 +1253,10 @@ export function startOmnitrixOverlayManager(input: {
 
   Electron.ipcMain.removeHandler("omnitrix:clips");
   const clipAttachments = new Map<string, (ok: boolean) => void>();
+  const promptEnhancements = new Map<
+    string,
+    (result: { ok: boolean; text?: string; model?: string; error?: string }) => void
+  >();
   let nextClipAttachmentId = 0;
   const onClipAttached = (event: Electron.IpcMainEvent, requestId: string, ok: boolean) => {
     if (
@@ -1262,7 +1266,24 @@ export function startOmnitrixOverlayManager(input: {
       return;
     clipAttachments.get(requestId)?.(ok === true);
   };
+  const onPromptEnhanced = (
+    event: Electron.IpcMainEvent,
+    requestId: string,
+    result: { ok: boolean; text?: string; model?: string; error?: string },
+  ) => {
+    if (
+      findMainWindow()?.webContents !== event.sender ||
+      event.senderFrame !== event.sender.mainFrame
+    )
+      return;
+    promptEnhancements.get(requestId)?.(
+      result && typeof result === "object"
+        ? result
+        : { ok: false, error: "Could not enhance prompt." },
+    );
+  };
   Electron.ipcMain.on("omnitrix:clip-attached", onClipAttached);
+  Electron.ipcMain.on("omnitrix:prompt-enhanced", onPromptEnhanced);
   Electron.ipcMain.handle("omnitrix:clips", async (event, action: string, value?: unknown) => {
     const win = Electron.BrowserWindow.fromWebContents(event.sender);
     if (
@@ -1349,6 +1370,37 @@ export function startOmnitrixOverlayManager(input: {
         });
         forwardActionToMain({ ...request, clipIds, requestId });
       });
+    }
+    if (action === "enhance" && value && typeof value === "object" && findMainWindow()) {
+      const request = value as Extract<DesktopOmnitrixAction, { type: "enhance-prompt" }>;
+      if (
+        win !== notchWindow ||
+        typeof request.environmentId !== "string" ||
+        typeof request.prompt !== "string" ||
+        request.prompt.length === 0 ||
+        request.prompt.length > 32_000
+      ) {
+        return { ok: false, error: "Invalid prompt enhancement request." };
+      }
+      const requestId = String(++nextClipAttachmentId);
+      return new Promise<{ ok: boolean; text?: string; model?: string; error?: string }>(
+        (resolve) => {
+          const timer = setTimeout(
+            () =>
+              promptEnhancements.get(requestId)?.({
+                ok: false,
+                error: "Enhancement timed out.",
+              }),
+            45_000,
+          );
+          promptEnhancements.set(requestId, (result) => {
+            clearTimeout(timer);
+            promptEnhancements.delete(requestId);
+            resolve(result);
+          });
+          forwardActionToMain({ ...request, type: "enhance-prompt", requestId });
+        },
+      );
     }
     if (typeof value !== "string") return false;
     if (action === "remove") return clipboardHistory.remove(value);
@@ -1664,7 +1716,10 @@ export function startOmnitrixOverlayManager(input: {
       Electron.ipcMain.removeHandler("omnitrix:choose-open-design-app");
       Electron.ipcMain.removeHandler("omnitrix:open-update-log");
       Electron.ipcMain.removeListener("omnitrix:clip-attached", onClipAttached);
+      Electron.ipcMain.removeListener("omnitrix:prompt-enhanced", onPromptEnhanced);
       for (const finish of clipAttachments.values()) finish(false);
+      for (const finish of promptEnhancements.values())
+        finish({ ok: false, error: "Overlay closed." });
       Electron.ipcMain.removeListener("omnitrix-overlay:request-state", onRequestState);
       Electron.ipcMain.removeHandler(OMNITRIX_SYNC_CONFIG_CHANNEL);
       Electron.ipcMain.removeHandler(OMNITRIX_SYNC_STATE_CHANNEL);

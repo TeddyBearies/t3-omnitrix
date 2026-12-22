@@ -862,6 +862,14 @@ export function buildNotchStyles(input: {
   .chat-clip-btn:hover, .chat-clip-btn.active { background: #12251D; color: #A7F3D0; }
   .chat-clip-btn[aria-expanded="true"] svg { transform: rotate(45deg); }
   .chat-clip-btn svg { transition: transform var(--dur) var(--spring); }
+  .chat-enhance-btn {
+    width: 26px; height: 26px; flex-shrink: 0; display: grid; place-items: center; cursor: pointer;
+    border: 0; border-radius: 50%; background: transparent; color: rgba(242, 245, 243, 0.65);
+    transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
+  }
+  .chat-enhance-btn:hover:not(:disabled) { background: rgba(110, 231, 183, 0.14); color: #A7F3D0; }
+  .chat-enhance-btn:disabled { opacity: 0.35; cursor: default; }
+  .chat-enhance-btn.busy { background: rgba(110, 231, 183, 0.16); color: #6EE7B7; }
   .chat-form textarea {
     resize: none; font-family: inherit; line-height: 1.4; min-height: 24px; max-height: 96px;
     flex: 1; min-width: 0; background: transparent; border: 0;

@@ -329,7 +329,7 @@ index c005fdd03900df4ef6ee9537ef7f4419209d5b12..806501cae822892176874e142ab34e90
  export * from "./review.ts";
  export * from "./mcpApps.ts";
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index 77a523c03608f6de2b0b87afbcb5230e53eec38e..9dcb7a372c1597210e24fb7486afe46eb6d0c1f5 100644
+index 77a523c03608f6de2b0b87afbcb5230e53eec38e..72b15e601ddd5338d43196a413910fc64481df33 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
 @@ -1,5 +1,6 @@
@@ -339,7 +339,7 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..9dcb7a372c1597210e24fb7486afe46e
  
  import { SnapShotSource } from "./chatAttachment.ts";
  import { EnvironmentId, PortSchema, TrimmedNonEmptyString } from "./baseSchemas.ts";
-@@ -1222,6 +1223,525 @@ export interface DesktopBridge {
+@@ -1222,6 +1223,544 @@ export interface DesktopBridge {
      onRequest: (listener: (request: DesktopAppActivationRequest) => void) => () => void;
    };
    preview: DesktopPreviewBridge;
@@ -684,9 +684,24 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..9dcb7a372c1597210e24fb7486afe46e
 +  readonly error?: string;
 +}
 +
++export interface DesktopOmnitrixEnhancePromptResult {
++  readonly ok: boolean;
++  readonly text?: string;
++  readonly model?: string;
++  readonly error?: string;
++}
++
 +export type DesktopOmnitrixAction =
 +  | { readonly type: "focus-thread"; readonly environmentId: string; readonly threadId: string }
 +  | { readonly type: "select-thread"; readonly environmentId: string; readonly threadId: string }
++  | {
++      readonly type: "enhance-prompt";
++      readonly environmentId: string;
++      readonly projectId?: string;
++      readonly threadTitle?: string;
++      readonly prompt: string;
++      readonly requestId?: string;
++    }
 +  | {
 +      readonly type: "send-message";
 +      readonly environmentId: string;
@@ -861,10 +876,26 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..9dcb7a372c1597210e24fb7486afe46e
 +    action: Extract<DesktopOmnitrixAction, { type: "attach-clips" }>,
 +  ) => Promise<boolean>;
 +  completeClipAttachment?: (requestId: string, ok: boolean) => void;
++  completePromptEnhance?: (
++    requestId: string,
++    result: DesktopOmnitrixEnhancePromptResult,
++  ) => void;
 +  onAction: (listener: (action: DesktopOmnitrixAction) => void) => () => void;
  }
  
  /** Renderer callback invoked by Electron with a fresh user gesture before display-media capture. */
+diff --git a/packages/contracts/src/keybindings.ts b/packages/contracts/src/keybindings.ts
+index eda5138b760b9b3d028d89d9b4b7a0c0b7c8075b..0a66dafe9eaf38c005c8a08731b851a035b58428 100644
+--- a/packages/contracts/src/keybindings.ts
++++ b/packages/contracts/src/keybindings.ts
+@@ -89,6 +89,7 @@ export const STATIC_KEYBINDING_COMMANDS = [
+   "appearance.cycle",
+   "themeEditor.toggle",
+   "composer.stash",
++  "composer.enhance",
+   "composer.sendAlternate",
+   "composer.sendBackground",
+   "composer.sendAndNewThread",
 diff --git a/packages/contracts/src/model.ts b/packages/contracts/src/model.ts
 index 1a2a519e1abc714aed1498e7e1e3f7492f964371..88dc4258bd46f4265b113beafd57cd5ceb8a7bdb 100644
 --- a/packages/contracts/src/model.ts
@@ -990,7 +1021,7 @@ index 446d4f1f318496b5ec0747b1eac33875d557122e..df9669bdcca448de48f451d25620ccad
  export const ServerProviderResetCreditOption = Schema.Struct({
    creditId: TrimmedNonEmptyString,
 diff --git a/packages/contracts/src/rpc.ts b/packages/contracts/src/rpc.ts
-index 41733dae5641731176842e06382d42ebc9b2644b..f66eb9d2b6f3f318cf09078fcb3bf78436c0be15 100644
+index 41733dae5641731176842e06382d42ebc9b2644b..14bb4e1d67a1dd07c440eeb68972082a3ae32f8f 100644
 --- a/packages/contracts/src/rpc.ts
 +++ b/packages/contracts/src/rpc.ts
 @@ -1,3 +1,4 @@
@@ -1071,13 +1102,40 @@ index 41733dae5641731176842e06382d42ebc9b2644b..f66eb9d2b6f3f318cf09078fcb3bf784
    serverPrepareTriage: "server.prepareTriage",
    serverSignalProcess: "server.signalProcess",
    serverReportClientActivity: "server.reportClientActivity",
-@@ -1058,6 +1088,485 @@ const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGen
+@@ -1058,6 +1088,571 @@ const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGen
    error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
  });
  
++const EnhancePromptSnippetSchema = Schema.Struct({
++  kind: Schema.String.check(Schema.isMaxLength(40)),
++  label: Schema.String.check(Schema.isMaxLength(200)),
++  excerpt: Schema.String.check(Schema.isMaxLength(2000)),
++});
++
++const EnhancePromptSelectionSchema = Schema.Struct({
++  surroundingBefore: Schema.optional(Schema.String.check(Schema.isMaxLength(1500))),
++  surroundingAfter: Schema.optional(Schema.String.check(Schema.isMaxLength(1500))),
++});
++
++const EnhancePromptDraftShapeSchema = Schema.Literals([
++  "empty-with-context",
++  "short",
++  "standard",
++  "detailed",
++  "command-only",
++]);
++
++const EnhancePromptRefinementSchema = Schema.Literals([
++  "shorter",
++  "more-specific",
++  "technical",
++  "design",
++  "low-polish",
++]);
++
 +const WsServerEnhancePromptRpc = Rpc.make(WS_METHODS.serverEnhancePrompt, {
 +  payload: Schema.Struct({
-+    prompt: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(32000)),
++    prompt: Schema.String.check(Schema.isMaxLength(32000)),
 +    projectId: Schema.optional(ProjectId),
 +    creativity: Schema.optional(Schema.Literals(["low", "medium", "high"])),
 +    style: Schema.optional(Schema.Literals(["default", "concise", "technical", "design"])),
@@ -1085,13 +1143,22 @@ index 41733dae5641731176842e06382d42ebc9b2644b..f66eb9d2b6f3f318cf09078fcb3bf784
 +    preferredInstanceId: Schema.optional(ProviderInstanceId),
 +    preferredModel: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
 +    allowFallback: Schema.optional(Schema.Boolean),
++    refinement: Schema.optional(EnhancePromptRefinementSchema),
++    selection: Schema.optional(EnhancePromptSelectionSchema),
++    includeWorkspaceContext: Schema.optional(Schema.Boolean),
++    includeClarifications: Schema.optional(Schema.Boolean),
 +    context: Schema.optional(
 +      Schema.Struct({
 +        threadTitle: Schema.optional(Schema.String),
 +        projectName: Schema.optional(Schema.String),
 +        provider: Schema.optional(Schema.String),
++        targetModel: Schema.optional(Schema.String),
++        runtimeMode: Schema.optional(Schema.String),
 +        activeOptions: Schema.optional(Schema.Array(Schema.String)),
 +        attachedFiles: Schema.optional(Schema.Array(Schema.String)),
++        availableSkills: Schema.optional(Schema.Array(Schema.String)),
++        composerSnippets: Schema.optional(Schema.Array(EnhancePromptSnippetSchema)),
++        chipOnly: Schema.optional(Schema.Boolean),
 +        recentMessages: Schema.optional(
 +          Schema.Array(
 +            Schema.Struct({
@@ -1103,7 +1170,17 @@ index 41733dae5641731176842e06382d42ebc9b2644b..f66eb9d2b6f3f318cf09078fcb3bf784
 +      }),
 +    ),
 +  }),
-+  success: Schema.Struct({ text: TrimmedNonEmptyString, model: Schema.String }),
++  success: Schema.Struct({
++    text: TrimmedNonEmptyString,
++    model: Schema.String,
++    providerLabel: Schema.optional(Schema.String),
++    fallbackUsed: Schema.optional(Schema.Boolean),
++    skippedReasons: Schema.optional(Schema.Array(Schema.String)),
++    draftShape: Schema.optional(EnhancePromptDraftShapeSchema),
++    clarifications: Schema.optional(Schema.Array(Schema.String)),
++    notes: Schema.optional(Schema.String),
++    warnings: Schema.optional(Schema.Array(Schema.String)),
++  }),
 +  error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
 +});
 +
@@ -1140,6 +1217,29 @@ index 41733dae5641731176842e06382d42ebc9b2644b..f66eb9d2b6f3f318cf09078fcb3bf784
 +  overviewRecent: Schema.Boolean,
 +  chatHeight: Schema.Number,
 +  preventMissionControl: Schema.Boolean,
++});
++
++const OmnitrixPromptEnhancerPresetSchema = Schema.Struct({
++  id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
++  name: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(80)),
++  creativity: Schema.Literals(["low", "medium", "high"]),
++  style: Schema.Literals(["default", "concise", "technical", "design"]),
++  instructions: Schema.String.check(Schema.isMaxLength(1500)),
++});
++
++const OmnitrixPromptEnhancerPrefsSchema = Schema.Struct({
++  preferredInstanceId: Schema.NullOr(Schema.String),
++  preferredModel: Schema.NullOr(Schema.String),
++  creativity: Schema.Literals(["low", "medium", "high"]),
++  style: Schema.Literals(["default", "concise", "technical", "design"]),
++  activePresetId: Schema.NullOr(Schema.String),
++  presets: Schema.Array(OmnitrixPromptEnhancerPresetSchema),
++  includeContext: Schema.Boolean,
++  includeSnippets: Schema.Boolean,
++  includeWorkspaceContext: Schema.Boolean,
++  includeClarifications: Schema.Boolean,
++  allowFallback: Schema.Boolean,
++  customInstructions: Schema.String,
 +});
 +
 +const OmnitrixServerConfigSchema = Schema.Struct({
@@ -1182,6 +1282,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..f66eb9d2b6f3f318cf09078fcb3bf784
 +  }),
 +  dial: Schema.optional(OmnitrixDialPrefsSchema),
 +  notch: Schema.optional(OmnitrixNotchPrefsSchema),
++  promptEnhancer: Schema.optional(OmnitrixPromptEnhancerPrefsSchema),
 +  updatedAt: Schema.String,
 +});
 +
@@ -1299,6 +1400,22 @@ index 41733dae5641731176842e06382d42ebc9b2644b..f66eb9d2b6f3f318cf09078fcb3bf784
 +          overviewRecent: Schema.optional(Schema.Boolean),
 +          chatHeight: Schema.optional(Schema.Number),
 +          preventMissionControl: Schema.optional(Schema.Boolean),
++        }),
++      ),
++      promptEnhancer: Schema.optional(
++        Schema.Struct({
++          preferredInstanceId: Schema.optional(Schema.NullOr(Schema.String)),
++          preferredModel: Schema.optional(Schema.NullOr(Schema.String)),
++          creativity: Schema.optional(Schema.Literals(["low", "medium", "high"])),
++          style: Schema.optional(Schema.Literals(["default", "concise", "technical", "design"])),
++          activePresetId: Schema.optional(Schema.NullOr(Schema.String)),
++          presets: Schema.optional(Schema.Array(OmnitrixPromptEnhancerPresetSchema)),
++          includeContext: Schema.optional(Schema.Boolean),
++          includeSnippets: Schema.optional(Schema.Boolean),
++          includeWorkspaceContext: Schema.optional(Schema.Boolean),
++          includeClarifications: Schema.optional(Schema.Boolean),
++          allowFallback: Schema.optional(Schema.Boolean),
++          customInstructions: Schema.optional(Schema.String),
 +        }),
 +      ),
 +    }),
@@ -1557,7 +1674,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..f66eb9d2b6f3f318cf09078fcb3bf784
  const WsServerPrepareTriageRpc = Rpc.make(WS_METHODS.serverPrepareTriage, {
    payload: ServerPrepareTriageInput,
    success: ServerPrepareTriageResult,
-@@ -1540,6 +2049,12 @@ const WsProjectsListIgnoredFilesRpc = Rpc.make(WS_METHODS.projectsListIgnoredFil
+@@ -1540,6 +2135,12 @@ const WsProjectsListIgnoredFilesRpc = Rpc.make(WS_METHODS.projectsListIgnoredFil
    error: Schema.Union([ProjectListEntriesError, EnvironmentAuthorizationError]),
  });
  
@@ -1570,7 +1687,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..f66eb9d2b6f3f318cf09078fcb3bf784
  const WsProjectsReadFileRpc = Rpc.make(WS_METHODS.projectsReadFile, {
    payload: ProjectReadFileInput,
    success: ProjectReadFileResult,
-@@ -1610,6 +2125,43 @@ const WsAgentSessionsImportRpc = Rpc.make(WS_METHODS.agentSessionsImport, {
+@@ -1610,6 +2211,43 @@ const WsAgentSessionsImportRpc = Rpc.make(WS_METHODS.agentSessionsImport, {
    ]),
  });
  
@@ -1614,7 +1731,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..f66eb9d2b6f3f318cf09078fcb3bf784
  const WsAssetsCreateUrlRpc = Rpc.make(WS_METHODS.assetsCreateUrl, {
    payload: AssetCreateUrlInput,
    success: AssetCreateUrlResult,
-@@ -2326,6 +2878,11 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2326,6 +2964,11 @@ export const WsRpcGroup = RpcGroup.make(
    WsServerRetryResourceTelemetryRpc,
    WsServerCheckOtlpEndpointRpc,
    WsServerListTextGeneratorModelsRpc,
@@ -1626,7 +1743,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..f66eb9d2b6f3f318cf09078fcb3bf784
    WsServerPrepareTriageRpc,
    WsServerGetUsageSummaryRpc,
    WsServerRefreshUsageRatesRpc,
-@@ -2392,6 +2949,7 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2392,6 +3035,7 @@ export const WsRpcGroup = RpcGroup.make(
    WsSubscribeProjectClonesRpc,
    WsProjectsListEntriesRpc,
    WsProjectsListIgnoredFilesRpc,
@@ -1634,7 +1751,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..f66eb9d2b6f3f318cf09078fcb3bf784
    WsProjectsReadFileRpc,
    WsProjectsSearchContentsRpc,
    WsProjectsSearchEntriesRpc,
-@@ -2405,6 +2963,12 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2405,6 +3049,12 @@ export const WsRpcGroup = RpcGroup.make(
    WsFilesystemGetMetadataRpc,
    WsAgentSessionsScanRpc,
    WsAgentSessionsImportRpc,
@@ -2164,10 +2281,10 @@ index 6a9e07bc60fc2b22a8f7070aac3dca7364e1c955..70fcafc3d0bb20e1578d6fd419bd352e
    defaultConfig: (): PiSettings => decodePiSettings({}),
    create: Effect.fn("PiDriver.create")(function* ({
 diff --git a/packages/shared/package.json b/packages/shared/package.json
-index 1a32540b920c8b22181ea4b9617fc8c224b567bb..7456d9385c4d08941adc946718ed77040fa2c19a 100644
+index 1a32540b920c8b22181ea4b9617fc8c224b567bb..4dcbd50f32a6789bb377133187b690cda1611a4b 100644
 --- a/packages/shared/package.json
 +++ b/packages/shared/package.json
-@@ -3,6 +3,18 @@
+@@ -3,6 +3,22 @@
    "private": true,
    "type": "module",
    "exports": {
@@ -2183,10 +2300,14 @@ index 1a32540b920c8b22181ea4b9617fc8c224b567bb..7456d9385c4d08941adc946718ed7704
 +      "types": "./src/omnitrixPaths.ts",
 +      "import": "./src/omnitrixPaths.ts"
 +    },
++    "./enhancePromptTokens": {
++      "types": "./src/enhancePromptTokens.ts",
++      "import": "./src/enhancePromptTokens.ts"
++    },
      "./png": {
        "types": "./src/png.ts",
        "import": "./src/png.ts"
-@@ -339,6 +351,10 @@
+@@ -339,6 +355,10 @@
        "types": "./src/mediaPreview.ts",
        "import": "./src/mediaPreview.ts"
      },
@@ -2197,6 +2318,18 @@ index 1a32540b920c8b22181ea4b9617fc8c224b567bb..7456d9385c4d08941adc946718ed7704
      "./filePreview": {
        "types": "./src/filePreview.ts",
        "import": "./src/filePreview.ts"
+diff --git a/packages/shared/src/keybindings.ts b/packages/shared/src/keybindings.ts
+index 9a67264d8bd1fb2a3e315bd33acefe8f8e915af8..e503fdaa6daf2aa0434d7e766582fc4e55a12ec5 100644
+--- a/packages/shared/src/keybindings.ts
++++ b/packages/shared/src/keybindings.ts
+@@ -117,6 +117,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
+   { key: "mod+shift+m", command: "modelPicker.toggle", when: "!terminalFocus" },
+   { key: "mod+shift+h", command: "composer.host", when: "!terminalFocus" },
+   { key: "mod+shift+e", command: "composer.effort", when: "!terminalFocus" },
++  { key: "mod+shift+e", command: "composer.enhance", when: "composerFocus" },
+   { key: "mod+shift+a", command: "composer.mode", when: "!terminalFocus" },
+   { key: "mod+shift+x", command: "composer.workspace", when: "!terminalFocus" },
+   { key: "mod+shift+g", command: "composer.branch", when: "!terminalFocus" },
 diff --git a/packages/shared/src/serverSettings.ts b/packages/shared/src/serverSettings.ts
 index 023c6eb74333e5d5b73cf4900b490f81c377615a..10a9a0347bd5f706699a7e4e38b45c54139058b6 100644
 --- a/packages/shared/src/serverSettings.ts
