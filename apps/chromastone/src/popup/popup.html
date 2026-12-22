@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark light" />
+    <title>Chromastone</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="top">
+        <div class="brand">
+          <!-- The T3 Omnitrix mark; drawn by popup.js from src/popup/mark.js -->
+          <span id="logo" class="logo" aria-hidden="true"></span>
+          <span class="wordmark">Chromastone</span>
+          <span class="sep" aria-hidden="true">/</span>
+          <span class="form">Goop</span>
+        </div>
+        <div class="top-actions">
+          <div id="scope"></div>
+          <button id="btn-settings" class="icon-btn" aria-label="Settings" title="Settings" aria-pressed="false"></button>
+        </div>
+      </header>
+
+      <!-- One big pour of goo with the saucer over it (drawn by art.js), saying what will happen to your tabs. -->
+      <section id="hero" class="hero goop">
+        <div id="goo" class="goo"></div>
+        <div class="hero-copy">
+          <p class="say" aria-live="polite"><b id="say-big"></b> <span id="say-sub"></span></p>
+          <div id="meter" class="meter" role="img" aria-label="Your tabs"></div>
+          <ul id="legend" class="legend" aria-label="What happens to the rest"></ul>
+          <ul id="made" class="made" aria-label="Groups made"></ul>
+        </div>
+      </section>
+
+      <main id="panel"></main>
+    </div>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>
