@@ -3,12 +3,10 @@ import type {
   DesktopOmnitrixChromastoneStatus,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { CheckCircle2Icon, CopyIcon } from "lucide-react";
+import { CheckCircle2Icon, ExternalLinkIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { Button } from "../../ui/button";
-
-const EXTENSIONS_PAGE = "chrome://extensions";
 
 function Step({
   number,
@@ -39,7 +37,7 @@ function Step({
   );
 }
 
-/** Install the Chrome extension, then walk through loading and using it. */
+/** Set the Chrome extension up in one press, then the two things only Chrome lets you do by hand. */
 export function OmnitrixChromastoneSection() {
   const gt = useGT();
   const bridge = window.desktopBridge?.omnitrix?.chromastone;
@@ -76,9 +74,9 @@ export function OmnitrixChromastoneSection() {
     );
   }, [bridge]);
 
-  const copy = (text: string, copied: string) => {
-    void navigator.clipboard?.writeText(text).then(
-      () => setNote(copied),
+  const copyPath = (folder: string) => {
+    void navigator.clipboard?.writeText(folder).then(
+      () => setNote(gt("Folder path copied.")),
       () => setError(gt("Couldn’t copy. Select the text and copy it yourself.")),
     );
   };
@@ -92,40 +90,48 @@ export function OmnitrixChromastoneSection() {
   }
 
   const installed = status?.installed ?? false;
+  const current = installed && !status?.updateAvailable;
+  const chrome = status?.chromeInstalled ?? false;
+
+  /** Copy the folder, then put Chrome and Finder where the next step needs them. */
+  const setUp = async () => {
+    setNote("");
+    if (!(await run(bridge.install))) return;
+    if (!chrome) return setNote(gt("Copied. Get Google Chrome to continue."));
+    // Finder last, so the folder to drag is in front.
+    if (!(await run(() => bridge.openChrome("extensions")))) return;
+    if (await run(bridge.reveal)) setNote(gt("Chrome and Finder are open. Continue with step 2."));
+  };
+
+  const update = async () => {
+    setNote("");
+    if (!(await run(bridge.install))) return;
+    if (chrome && !(await run(() => bridge.openChrome("extensions")))) return;
+    setNote(gt("Updated. Press the round arrow on Chromastone’s card in Chrome."));
+  };
 
   return (
     <div className="space-y-3 text-xs text-muted-foreground">
       <ol className="space-y-4">
-        <Step
-          number={1}
-          title={gt("Get the extension")}
-          done={installed && !status?.updateAvailable}
-        >
+        <Step number={1} title={gt("Set it up")} done={current}>
           <p>
-            <T>Copies Chromastone onto this Mac. Nothing is downloaded.</T>
+            <T>
+              One press copies Chromastone onto this Mac, opens Chrome’s extensions page and shows
+              the folder in Finder. Nothing is downloaded.
+            </T>
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <Button
               size="sm"
-              variant={installed && !status?.updateAvailable ? "outline" : "default"}
+              variant={current ? "outline" : "default"}
               disabled={busy || !status}
-              onClick={() =>
-                void run(bridge.install).then((ok) => {
-                  if (ok) {
-                    setNote(
-                      installed
-                        ? gt("Updated. Now press the reload arrow on Chromastone’s card in Chrome.")
-                        : gt("Installed. Continue with step 2."),
-                    );
-                  }
-                })
-              }
+              onClick={() => void (status?.updateAvailable ? update() : setUp())}
             >
-              {!installed
-                ? gt("Install")
-                : status?.updateAvailable
-                  ? gt("Update")
-                  : gt("Reinstall")}
+              {status?.updateAvailable
+                ? gt("Update")
+                : installed
+                  ? gt("Set up again")
+                  : gt("Set up Chromastone")}
             </Button>
             {status ? (
               <span>
@@ -137,15 +143,6 @@ export function OmnitrixChromastoneSection() {
               </span>
             ) : null}
           </div>
-        </Step>
-
-        <Step number={2} title={gt("Open Chrome’s extensions page")}>
-          <p>
-            <T>
-              Open Chrome, paste <code className="text-foreground">chrome://extensions</code> into
-              the address bar, then switch on <b>Developer mode</b> at the top right.
-            </T>
-          </p>
           {status && !status.chromeInstalled ? (
             <p>
               <T>
@@ -161,59 +158,41 @@ export function OmnitrixChromastoneSection() {
               </T>
             </p>
           ) : null}
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy || !status?.chromeInstalled}
-            onClick={() => {
-              copy(EXTENSIONS_PAGE, gt("Address copied."));
-              void run(bridge.openChrome);
-            }}
-          >
-            <CopyIcon className="me-1.5 size-3.5" />
-            <T>Copy address and open Chrome</T>
-          </Button>
         </Step>
 
-        <Step number={3} title={gt("Drag the folder into Chrome")}>
+        <Step number={2} title={gt("Drag the folder into Chrome")}>
           <p>
             <T>
-              Drag the <b>chromastone</b> folder from Finder onto the extensions page. A Chromastone
-              card appears.
+              In Chrome, switch on <b>Developer mode</b> at the top right. Then drag the{" "}
+              <b>chromastone</b> folder from Finder onto the page.
             </T>
           </p>
           <div className="flex flex-wrap gap-2">
             <Button
               size="sm"
               variant="outline"
-              disabled={busy || !installed}
-              onClick={() => void run(bridge.reveal)}
+              disabled={busy || !chrome}
+              onClick={() => void run(() => bridge.openChrome("extensions"))}
             >
-              <T>Show folder in Finder</T>
+              <ExternalLinkIcon className="me-1.5 size-3.5" />
+              <T>Open extensions page</T>
             </Button>
             <Button
               size="sm"
-              variant="ghost"
-              disabled={!installed}
-              onClick={() => status && copy(status.folder, gt("Folder path copied."))}
+              variant="outline"
+              disabled={busy || !installed}
+              onClick={() => void run(bridge.reveal)}
             >
-              <T>Copy folder path</T>
+              <T>Show folder</T>
             </Button>
           </div>
-          <p>
-            <T>
-              Dragging not working? Press <b>Load unpacked</b>, then ⌘⇧G, paste the folder path and
-              press Return twice.
-            </T>
-          </p>
         </Step>
 
-        <Step number={4} title={gt("Pin it and try it")}>
+        <Step number={3} title={gt("Pin it and try it")}>
           <p>
             <T>
-              Click the puzzle icon in Chrome’s toolbar and pin Chromastone. Press <b>⌥⇧U</b> to
-              open it. You see the proposed groups first; <b>Goop it</b> applies them and{" "}
-              <b>Undo</b> puts everything back.
+              Click the puzzle icon in Chrome’s toolbar and pin Chromastone. Click it, check the
+              groups, then press <b>Goop it</b>. <b>Undo</b> puts everything back.
             </T>
           </p>
         </Step>
@@ -235,23 +214,36 @@ export function OmnitrixChromastoneSection() {
 
       <details className="border-t border-border/60 pt-3">
         <summary className="cursor-pointer font-medium text-foreground">
-          <T>Shortcuts, settings, updating and removing</T>
+          <T>Stuck? Shortcuts, updating and removing</T>
         </summary>
-        <ul className="mt-2 list-disc space-y-1 ps-4">
-          <li>
-            <T>⌥⇧G tidies the current window at once, without a preview.</T>
-          </li>
+        <ul className="mt-2 list-disc space-y-1.5 ps-4">
           <li>
             <T>
-              Auto-tidy, duplicate tabs and the other options are behind the sliders icon in the
-              popup.
-            </T>
+              Dragging not working? Press <b>Load unpacked</b> in Chrome, then ⌘⇧G, paste the folder
+              path and press Return twice.
+            </T>{" "}
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={!installed}
+              onClick={() => status && copyPath(status.folder)}
+            >
+              <T>Copy folder path</T>
+            </Button>
           </li>
           <li>
-            <T>Change shortcuts at chrome://extensions/shortcuts.</T>
+            <T>⌥⇧U opens Chromastone and ⌥⇧G tidies the window at once.</T>{" "}
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={busy || !chrome}
+              onClick={() => void run(() => bridge.openChrome("shortcuts"))}
+            >
+              <T>Change shortcuts</T>
+            </Button>
           </li>
           <li>
-            <T>To update, press Update in step 1, then the reload arrow in Chrome.</T>
+            <T>After Update, press the round arrow on Chromastone’s card in Chrome.</T>
           </li>
           <li>
             <T>To remove it, press Remove on Chromastone’s card in Chrome.</T>

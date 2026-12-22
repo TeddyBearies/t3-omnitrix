@@ -137,23 +137,10 @@ index 3759cecbc7c7d1b495d215101412a4ba1e1db4ef..397cb925aec7371ff153f8993904dcbb
    acpRegistryClient,
  ]);
 diff --git a/packages/client-runtime/src/rpc/client.ts b/packages/client-runtime/src/rpc/client.ts
-index 7c8f06cb1f08346d2429497a9f9ac996b0ff4555..838c50e2496132f289cbdf1f1ecda80381a7741c 100644
+index 7c8f06cb1f08346d2429497a9f9ac996b0ff4555..106dc9c64b901bf29fad293233ea2ff41e220d53 100644
 --- a/packages/client-runtime/src/rpc/client.ts
 +++ b/packages/client-runtime/src/rpc/client.ts
-@@ -70,10 +70,12 @@ export type EnvironmentSubscriptionRpcTag =
-   | typeof WS_METHODS.subscribeServerConfig
-   | typeof WS_METHODS.subscribeServerLifecycle
-   | typeof WS_METHODS.scheduledTasksSubscribe
-+  | typeof WS_METHODS.brainstormSubscribe
-   | typeof WS_METHODS.serverGetStorageCleanupReport
-   | typeof WS_METHODS.serverGetDatabaseStorage
-   | typeof WS_METHODS.subscribeTerminalMetadata
-   | typeof WS_METHODS.subscribePreviewEvents
-+  | typeof WS_METHODS.testerSubscribe
-   | typeof WS_METHODS.subscribeDiscoveredLocalServers
-   | typeof WS_METHODS.subscribeDeviceState
-   | typeof WS_METHODS.subscribeResourceTelemetry
-@@ -83,6 +85,7 @@ export type EnvironmentSubscriptionRpcTag =
+@@ -83,6 +83,7 @@ export type EnvironmentSubscriptionRpcTag =
    | typeof WS_METHODS.subscribeVcsBranch
    | typeof WS_METHODS.subscribeWorktreeSetup
    | typeof WS_METHODS.subscribeProjectClones
@@ -161,43 +148,6 @@ index 7c8f06cb1f08346d2429497a9f9ac996b0ff4555..838c50e2496132f289cbdf1f1ecda803
    | typeof WS_METHODS.terminalAttach
    | typeof WS_METHODS.terminalObserve;
  
-diff --git a/packages/client-runtime/src/state/preview.ts b/packages/client-runtime/src/state/preview.ts
-index 6bef0cc6825ab18cb8f1b73896738912ecb02c30..ebd5ae15497197953e4802c2ccfefe8f49c8c287 100644
---- a/packages/client-runtime/src/state/preview.ts
-+++ b/packages/client-runtime/src/state/preview.ts
-@@ -72,6 +72,32 @@ export function createPreviewEnvironmentAtoms<R, E>(
-       tag: WS_METHODS.previewReportProfiles,
-       concurrency: { mode: "latest", key: ({ environmentId }) => environmentId },
-     }),
-+    testerRead: createEnvironmentRpcCommand(runtime, {
-+      label: "tester:read",
-+      tag: WS_METHODS.testerRead,
-+    }),
-+    testerPreflight: createEnvironmentRpcCommand(runtime, {
-+      label: "tester:preflight",
-+      tag: WS_METHODS.testerPreflight,
-+    }),
-+    testerSuggestions: createEnvironmentRpcCommand(runtime, {
-+      label: "tester:suggestions",
-+      tag: WS_METHODS.testerSuggestions,
-+    }),
-+    testerEvents: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-+      label: "tester:events",
-+      tag: WS_METHODS.testerSubscribe,
-+      transform: (stream) => stream.pipe(Stream.rechunk(1)),
-+      idleTtlMs: 0,
-+    }),
-+    testerCommand: createEnvironmentRpcCommand(runtime, {
-+      label: "tester:command",
-+      tag: WS_METHODS.testerCommand,
-+    }),
-+    testerEvidence: createEnvironmentRpcCommand(runtime, {
-+      label: "tester:evidence",
-+      tag: WS_METHODS.testerEvidence,
-+    }),
-     stopLocalServer: createEnvironmentRpcCommand(runtime, {
-       label: "environment-data:preview:stop-local-server",
-       tag: WS_METHODS.previewStopLocalServer,
 diff --git a/packages/client-runtime/src/state/projectCommands.ts b/packages/client-runtime/src/state/projectCommands.ts
 index b2930759d5cb8c78f42515d89050d6cca77c6a06..0a8b52ade915f07b24f1b0a2afc7f17360b81648 100644
 --- a/packages/client-runtime/src/state/projectCommands.ts
@@ -215,10 +165,10 @@ index b2930759d5cb8c78f42515d89050d6cca77c6a06..0a8b52ade915f07b24f1b0a2afc7f173
        label: "environment-data:projects:list-ignored-files",
        tag: WS_METHODS.projectsListIgnoredFiles,
 diff --git a/packages/client-runtime/src/state/server.ts b/packages/client-runtime/src/state/server.ts
-index 8cf0be6f31705ecf14b11f4d1f87fc46b5f23297..89b8d264c3cc6f0395a6d1c8e3eae7f4b6f29fa8 100644
+index 8cf0be6f31705ecf14b11f4d1f87fc46b5f23297..ac14b60d15ae1cce9f72f4ba95930f8e85f40b62 100644
 --- a/packages/client-runtime/src/state/server.ts
 +++ b/packages/client-runtime/src/state/server.ts
-@@ -1900,6 +1900,70 @@ export function createServerEnvironmentAtoms<R, E>(
+@@ -1900,6 +1900,26 @@ export function createServerEnvironmentAtoms<R, E>(
        label: "environment-data:server:check-secret-source",
        tag: WS_METHODS.serverCheckSecretSource,
      }),
@@ -241,50 +191,6 @@ index 8cf0be6f31705ecf14b11f4d1f87fc46b5f23297..89b8d264c3cc6f0395a6d1c8e3eae7f4
 +    omnitrixConfigUpdate: createEnvironmentRpcCommand(runtime, {
 +      label: "environment-data:server:omnitrix-config-update",
 +      tag: WS_METHODS.serverOmnitrixConfigUpdate,
-+    }),
-+    brainstormCanvases: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-+      label: "environment-data:server:brainstorm:canvases",
-+      tag: WS_METHODS.brainstormSubscribe,
-+    }),
-+    brainstormSaveCanvas: createEnvironmentRpcCommand(runtime, {
-+      label: "environment-data:server:brainstorm:save-canvas",
-+      tag: WS_METHODS.brainstormSaveCanvas,
-+    }),
-+    brainstormSetProjectThread: createEnvironmentRpcCommand(runtime, {
-+      label: "environment-data:server:brainstorm:set-project-thread",
-+      tag: WS_METHODS.brainstormSetProjectThread,
-+    }),
-+    brainstormEditDoc: createEnvironmentRpcCommand(runtime, {
-+      label: "environment-data:server:brainstorm:edit-doc",
-+      tag: WS_METHODS.brainstormEditDoc,
-+    }),
-+    brainstormSaveAsset: createEnvironmentRpcCommand(runtime, {
-+      label: "environment-data:server:brainstorm:save-asset",
-+      tag: WS_METHODS.brainstormSaveAsset,
-+    }),
-+    brainstormReadAsset: createEnvironmentRpcCommand(runtime, {
-+      label: "environment-data:server:brainstorm:read-asset",
-+      tag: WS_METHODS.brainstormReadAsset,
-+    }),
-+    externalMcpList: createEnvironmentRpcCommand(runtime, {
-+      label: "environment-data:server:external-mcp-list",
-+      tag: WS_METHODS.serverExternalMcpList,
-+    }),
-+    externalMcpStartAuth: createEnvironmentRpcCommand(runtime, {
-+      label: "environment-data:server:external-mcp-start-auth",
-+      tag: WS_METHODS.serverExternalMcpStartAuth,
-+    }),
-+    externalMcpDisconnect: createEnvironmentRpcCommand(runtime, {
-+      label: "environment-data:server:external-mcp-disconnect",
-+      tag: WS_METHODS.serverExternalMcpDisconnect,
-+    }),
-+    externalMcpSetProviderAccess: createEnvironmentRpcCommand(runtime, {
-+      label: "environment-data:server:external-mcp-set-provider-access",
-+      tag: WS_METHODS.serverExternalMcpSetProviderAccess,
-+    }),
-+    externalMcpTest: createEnvironmentRpcCommand(runtime, {
-+      label: "environment-data:server:external-mcp-test",
-+      tag: WS_METHODS.serverExternalMcpTest,
 +    }),
      listTextGeneratorModels: createEnvironmentRpcCommand(runtime, {
        label: "environment-data:server:list-text-generator-models",
@@ -317,29 +223,8 @@ index 93e0e36e4fbd44accb21563995304a7490bcd59b..f1da927c9c3effdc159d0e9dbc03cd5e
  });
  export type AgentSessionImportSource = typeof AgentSessionImportSource.Type;
  
-diff --git a/packages/contracts/src/browserImport.ts b/packages/contracts/src/browserImport.ts
-index f7f0f65e00e137699110d506112e08de9f0ee808..f41042bab0ae012acab4f79204df07b67fd4b0d7 100644
---- a/packages/contracts/src/browserImport.ts
-+++ b/packages/contracts/src/browserImport.ts
-@@ -59,6 +59,8 @@ export const BrowserImportInput = Schema.Struct({
-   sourceId: BrowserImportSourceId,
-   sourceProfileDirectory: TrimmedNonEmptyString,
-   targetProfileId: BrowserProfileId,
-+  /** Optional host-suffix allowlist so feature imports never copy unrelated personal cookies. */
-+  allowedDomains: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
- });
- export type BrowserImportInput = typeof BrowserImportInput.Type;
- 
-@@ -67,6 +69,7 @@ export const DesktopPreviewImportCookiesInputSchema = Schema.Struct({
-   sourceId: BrowserImportSourceId,
-   sourceProfileDirectory: TrimmedNonEmptyString,
-   targetProfileId: BrowserProfileId,
-+  allowedDomains: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
- });
- 
- export const BrowserImportResult = Schema.Struct({
 diff --git a/packages/contracts/src/clientRpcPermissions.ts b/packages/contracts/src/clientRpcPermissions.ts
-index 0b6164871a0ad22f652cb7524d031e913782e2ec..2ed55240f45eb0d4c83142a380af2212c839ccbb 100644
+index 0b6164871a0ad22f652cb7524d031e913782e2ec..02f31455b57674dbb574b2402662ea153a6dc553 100644
 --- a/packages/contracts/src/clientRpcPermissions.ts
 +++ b/packages/contracts/src/clientRpcPermissions.ts
 @@ -1,5 +1,6 @@
@@ -349,20 +234,7 @@ index 0b6164871a0ad22f652cb7524d031e913782e2ec..2ed55240f45eb0d4c83142a380af2212
  import {
    AuthAccessWriteScope,
    AuthEnvironmentMaintainScope,
-@@ -20,6 +21,12 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
-   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
-   [WS_METHODS.previewClose]: AuthPreviewOperateScope,
-   // Stopping a server signals its processes, as closing a terminal does.
-+  [WS_METHODS.testerRead]: AuthOrchestrationReadScope,
-+  [WS_METHODS.testerPreflight]: AuthOrchestrationReadScope,
-+  [WS_METHODS.testerSuggestions]: AuthOrchestrationReadScope,
-+  [WS_METHODS.testerSubscribe]: AuthOrchestrationReadScope,
-+  [WS_METHODS.testerEvidence]: AuthOrchestrationReadScope,
-+  [WS_METHODS.testerCommand]: AuthOrchestrationOperateScope,
-   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
-   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
-   // Restarts the server, as an update does.
-@@ -61,6 +68,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
+@@ -61,6 +62,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
    [WS_METHODS.projectCloneStart]: AuthSourceControlWriteScope,
    [WS_METHODS.projectCloneCancel]: AuthSourceControlWriteScope,
    [WS_METHODS.projectCloneRetry]: AuthSourceControlWriteScope,
@@ -372,7 +244,7 @@ index 0b6164871a0ad22f652cb7524d031e913782e2ec..2ed55240f45eb0d4c83142a380af2212
    [WS_METHODS.vcsPull]: AuthSourceControlWriteScope,
    [WS_METHODS.gitRunStackedAction]: AuthSourceControlWriteScope,
    [WS_METHODS.gitPreparePullRequestThread]: AuthSourceControlWriteScope,
-@@ -71,6 +81,22 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
+@@ -71,6 +75,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
    [WS_METHODS.vcsInit]: AuthSourceControlWriteScope,
  
    // Starts an agent session on this environment that can read its logs and database.
@@ -381,21 +253,10 @@ index 0b6164871a0ad22f652cb7524d031e913782e2ec..2ed55240f45eb0d4c83142a380af2212
 +  [WS_METHODS.serverOpenDesignStudio]: AuthOrchestrationOperateScope,
 +  [WS_METHODS.serverOmnitrixConfigGet]: AuthOrchestrationOperateScope,
 +  [WS_METHODS.serverOmnitrixConfigUpdate]: AuthOrchestrationOperateScope,
-+  [WS_METHODS.serverExternalMcpList]: AuthOrchestrationOperateScope,
-+  [WS_METHODS.serverExternalMcpStartAuth]: AuthProvidersManageScope,
-+  [WS_METHODS.serverExternalMcpDisconnect]: AuthProvidersManageScope,
-+  [WS_METHODS.serverExternalMcpSetProviderAccess]: AuthProvidersManageScope,
-+  [WS_METHODS.serverExternalMcpTest]: AuthOrchestrationOperateScope,
-+  [WS_METHODS.brainstormSubscribe]: AuthOrchestrationReadScope,
-+  [WS_METHODS.brainstormSaveCanvas]: AuthOrchestrationOperateScope,
-+  [WS_METHODS.brainstormSetProjectThread]: AuthOrchestrationOperateScope,
-+  [WS_METHODS.brainstormEditDoc]: AuthOrchestrationOperateScope,
-+  [WS_METHODS.brainstormSaveAsset]: AuthOrchestrationOperateScope,
-+  [WS_METHODS.brainstormReadAsset]: AuthOrchestrationOperateScope,
    [WS_METHODS.serverPrepareTriage]: AuthOrchestrationOperateScope,
    [WS_METHODS.scheduledTasksUpsert]: AuthOrchestrationOperateScope,
    [WS_METHODS.scheduledTasksSetEnabled]: AuthOrchestrationOperateScope,
-@@ -91,11 +117,62 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
+@@ -91,11 +100,29 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
  
  const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
  const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
@@ -407,39 +268,6 @@ index 0b6164871a0ad22f652cb7524d031e913782e2ec..2ed55240f45eb0d4c83142a380af2212
    method: string,
    input: unknown,
  ): readonly AuthEnvironmentScope[] {
-+  if (
-+    method === WS_METHODS.testerCommand &&
-+    typeof input === "object" &&
-+    input !== null &&
-+    "action" in input
-+  ) {
-+    const action = input.action;
-+    if (typeof action === "object" && action !== null && "_tag" in action) {
-+      if (action._tag === "start" && "setup" in action) {
-+        const provider =
-+          typeof action.setup === "object" && action.setup !== null && "provider" in action.setup
-+            ? action.setup.provider
-+            : null;
-+        const usesWorkspaceExec =
-+          provider === "playwright" ||
-+          provider === "combined" ||
-+          provider === "maestro-ad" ||
-+          provider === "mcp-tester" ||
-+          provider === "stagehand" ||
-+          provider === "cloud-journeys";
-+        return [
-+          AuthOrchestrationOperateScope,
-+          usesWorkspaceExec ? AuthTerminalOperateScope : AuthPreviewOperateScope,
-+        ];
-+      }
-+      if (action._tag === "undoFix" || action._tag === "exportRegression") {
-+        return [AuthOrchestrationOperateScope, AuthTerminalOperateScope];
-+      }
-+      if (action._tag === "takeover" || action._tag === "authProfile") {
-+        return [AuthOrchestrationOperateScope, AuthPreviewOperateScope];
-+      }
-+    }
-+  }
 +  if (method === WS_METHODS.providerImportStart && input !== undefined) {
 +    const parsed = decodeProviderImportStart(input);
 +    const hasSuggestions =
@@ -488,30 +316,19 @@ index a7316a9f0482d9ca4bee71beac166341a2e416dd..a1c69c3e8d384553272b0250acc4702e
    desktopAppChannelSwitch: Schema.optionalKey(Schema.Boolean),
    /** Subscribe to command output only when advertised; older servers never send it. */
 diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
-index c005fdd03900df4ef6ee9537ef7f4419209d5b12..2b42495cafa9d586cbda8157a0dee1c75372d6f9 100644
+index c005fdd03900df4ef6ee9537ef7f4419209d5b12..24690f7a13905de6c8c52d0b691ca44d3abe8890 100644
 --- a/packages/contracts/src/index.ts
 +++ b/packages/contracts/src/index.ts
-@@ -55,13 +55,18 @@ export * from "./editor.ts";
+@@ -55,6 +55,7 @@ export * from "./editor.ts";
  export * from "./project.ts";
  export * from "./filesystem.ts";
  export * from "./agentSessions.ts";
 +export * from "./providerImport.ts";
-+export * from "./omnitrixUpdate.ts";
  export * from "./assets.ts";
  export * from "./review.ts";
  export * from "./mcpApps.ts";
-+export * from "./externalMcp.ts";
-+export * from "./brainstorm.ts";
- export * from "./browserImport.ts";
- export * from "./browserProfile.ts";
- export * from "./device.ts";
- export * from "./preview.ts";
-+export * from "./tester.ts";
- export * from "./previewAutomation.ts";
- export * from "./previewCapture.ts";
- export * from "./usage.ts";
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index 77a523c03608f6de2b0b87afbcb5230e53eec38e..4edf9cae26b3d8d8da88cd2d3da0de3ec5863375 100644
+index 77a523c03608f6de2b0b87afbcb5230e53eec38e..fe1abb1eaa850651a46cb9ade3c8bad1565c239e 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
 @@ -1,5 +1,6 @@
@@ -521,20 +338,7 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..4edf9cae26b3d8d8da88cd2d3da0de3e
  
  import { SnapShotSource } from "./chatAttachment.ts";
  import { EnvironmentId, PortSchema, TrimmedNonEmptyString } from "./baseSchemas.ts";
-@@ -1069,6 +1070,12 @@ export const DesktopPreviewArtifactInputSchema = Schema.Struct({
-   path: Schema.String.check(Schema.isTrimmed()).check(Schema.isNonEmpty()),
- });
- 
-+export const DesktopPreviewPasteImageInputSchema = Schema.Struct({
-+  tabId: DesktopPreviewTabIdSchema,
-+  dataUrl: Schema.String.check(Schema.isTrimmed()).check(Schema.isNonEmpty()),
-+});
-+export type DesktopPreviewPasteImageInput = typeof DesktopPreviewPasteImageInputSchema.Type;
-+
- export const DesktopPreviewRecordingSaveInputSchema = Schema.Struct({
-   tabId: DesktopPreviewTabIdSchema,
-   mimeType: Schema.String.check(Schema.isTrimmed()).check(Schema.isNonEmpty()),
-@@ -1222,6 +1229,569 @@ export interface DesktopBridge {
+@@ -1222,6 +1223,539 @@ export interface DesktopBridge {
      onRequest: (listener: (request: DesktopAppActivationRequest) => void) => () => void;
    };
    preview: DesktopPreviewBridge;
@@ -596,8 +400,6 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..4edf9cae26b3d8d8da88cd2d3da0de3e
 +  readonly notchOverviewRecent?: boolean;
 +  /** Height in px of the notch chat's reading area, set by dragging its resize grip. */
 +  readonly notchChatHeight?: number;
-+  /** Clips tab layout: big previews, small previews, or icons only. */
-+  readonly notchClipView?: "grid" | "comfy" | "compact";
 +  readonly dialFileDrop?: boolean;
 +}
 +
@@ -881,24 +683,9 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..4edf9cae26b3d8d8da88cd2d3da0de3e
 +  readonly error?: string;
 +}
 +
-+export interface DesktopOmnitrixEnhancePromptResult {
-+  readonly ok: boolean;
-+  readonly text?: string;
-+  readonly model?: string;
-+  readonly error?: string;
-+}
-+
 +export type DesktopOmnitrixAction =
 +  | { readonly type: "focus-thread"; readonly environmentId: string; readonly threadId: string }
 +  | { readonly type: "select-thread"; readonly environmentId: string; readonly threadId: string }
-+  | {
-+      readonly type: "enhance-prompt";
-+      readonly environmentId: string;
-+      readonly projectId?: string;
-+      readonly threadTitle?: string;
-+      readonly prompt: string;
-+      readonly requestId?: string;
-+    }
 +  | {
 +      readonly type: "send-message";
 +      readonly environmentId: string;
@@ -1019,12 +806,10 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..4edf9cae26b3d8d8da88cd2d3da0de3e
 +  | { readonly type: "mark-thread-seen"; readonly environmentId: string; readonly threadId: string }
 +  | { readonly type: "pin-notch-thread"; readonly key: string; readonly pinned: boolean }
 +  | { readonly type: "set-notch-chat-height"; readonly height: number }
-+  | { readonly type: "set-notch-clip-view"; readonly view: "grid" | "comfy" | "compact" }
 +  | { readonly type: "open-settings" }
 +  | { readonly type: "open-model-settings" }
 +  | { readonly type: "open-new-thread-page" }
 +  | { readonly type: "open-artifacts" }
-+  | { readonly type: "open-brainstorm" }
 +  | { readonly type: "open-screenshots-folder" }
 +  | { readonly type: "disable-watch" }
 +  | { readonly type: "open-external-url"; readonly url: string }
@@ -1060,7 +845,8 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..4edf9cae26b3d8d8da88cd2d3da0de3e
 +    status: () => Promise<DesktopOmnitrixChromastoneResult>;
 +    install: () => Promise<DesktopOmnitrixChromastoneResult>;
 +    reveal: () => Promise<DesktopOmnitrixChromastoneResult>;
-+    openChrome: () => Promise<DesktopOmnitrixChromastoneResult>;
++    /** Opens Chrome on its extensions page, or on the page where shortcuts are changed. */
++    openChrome: (page: "extensions" | "shortcuts") => Promise<DesktopOmnitrixChromastoneResult>;
 +  };
 +  syncConfig: (config: DesktopOmnitrixOverlayConfig) => Promise<DesktopOmnitrixOverlayStatus>;
 +  syncState: (state: DesktopOmnitrixOverlayState) => Promise<void>;
@@ -1077,74 +863,21 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..4edf9cae26b3d8d8da88cd2d3da0de3e
 +  unlinkJetray?: () => Promise<boolean>;
 +  testJetrayLink?: () => Promise<boolean>;
 +  chooseOpenDesignApp?: () => Promise<string | null>;
-+  /**
-+   * Opens the Omnitrix updater's log. Takes no path: the desktop resolves the log itself, so the
-+   * renderer can never ask it to open an arbitrary file.
-+   */
-+  openUpdateLog?: () => Promise<boolean>;
 +  getStatus: () => Promise<DesktopOmnitrixOverlayStatus>;
 +  captureClips?: (
 +    items: ReadonlyArray<DesktopOmnitrixCaptureItem>,
 +  ) => Promise<DesktopOmnitrixCaptureResult>;
 +  readClips?: (ids: ReadonlyArray<string>) => Promise<DesktopOmnitrixClipContents>;
 +  listClips?: () => Promise<ReadonlyArray<DesktopOmnitrixClip>>;
-+  updateClip?: (
-+    action: "copy" | "remove" | "pin" | "unpin" | "restore",
-+    id: string,
-+  ) => Promise<boolean>;
++  updateClip?: (action: "copy" | "remove" | "pin" | "unpin", id: string) => Promise<boolean>;
 +  attachClips?: (
 +    action: Extract<DesktopOmnitrixAction, { type: "attach-clips" }>,
 +  ) => Promise<boolean>;
 +  completeClipAttachment?: (requestId: string, ok: boolean) => void;
-+  completePromptEnhance?: (
-+    requestId: string,
-+    result: DesktopOmnitrixEnhancePromptResult,
-+  ) => void;
 +  onAction: (listener: (action: DesktopOmnitrixAction) => void) => () => void;
  }
  
  /** Renderer callback invoked by Electron with a fresh user gesture before display-media capture. */
-@@ -1353,6 +1923,7 @@ export interface DesktopPreviewBridge {
-     readonly sourceId: BrowserImportSourceId;
-     readonly sourceProfileDirectory: string;
-     readonly targetProfileId: string;
-+    readonly allowedDomains?: ReadonlyArray<string>;
-   }) => Promise<BrowserImportResult>;
-   setAnnotationTheme: (theme: DesktopPreviewAnnotationTheme) => Promise<void>;
-   setAnnotationSendEnabled: (tabId: string, enabled: boolean) => Promise<void>;
-@@ -1373,6 +1944,8 @@ export interface DesktopPreviewBridge {
-   ) => Promise<DesktopPreviewScreenshotArtifact | PreviewCaptureFailureEncoded>;
-   revealArtifact: (path: string) => Promise<void>;
-   copyArtifactToClipboard: (path: string) => Promise<void>;
-+  readArtifactBase64: (path: string) => Promise<string>;
-+  pasteImageToTab: (input: DesktopPreviewPasteImageInput) => Promise<void>;
-   pictureInPicture: {
-     open: (tabId: string) => Promise<void>;
-     close: (tabId: string) => Promise<void>;
-diff --git a/packages/contracts/src/keybindings.ts b/packages/contracts/src/keybindings.ts
-index eda5138b760b9b3d028d89d9b4b7a0c0b7c8075b..791e4d35b131d8814ea1c0bf080fcca51cbfa004 100644
---- a/packages/contracts/src/keybindings.ts
-+++ b/packages/contracts/src/keybindings.ts
-@@ -75,6 +75,11 @@ export const STATIC_KEYBINDING_COMMANDS = [
-   "pullRequest.copyNumber",
-   "diff.toggle",
-   "preview.toggle",
-+  "tester.toggle",
-+  "tester.runDiffSweep",
-+  "tester.takeControl",
-+  "tester.stopLoop",
-+  "brainstorm.toggle",
-   "preview.refresh",
-   "preview.focusUrl",
-   "preview.zoomIn",
-@@ -89,6 +94,7 @@ export const STATIC_KEYBINDING_COMMANDS = [
-   "appearance.cycle",
-   "themeEditor.toggle",
-   "composer.stash",
-+  "composer.enhance",
-   "composer.sendAlternate",
-   "composer.sendBackground",
-   "composer.sendAndNewThread",
 diff --git a/packages/contracts/src/model.ts b/packages/contracts/src/model.ts
 index 1a2a519e1abc714aed1498e7e1e3f7492f964371..88dc4258bd46f4265b113beafd57cd5ceb8a7bdb 100644
 --- a/packages/contracts/src/model.ts
@@ -1185,7 +918,7 @@ index 573607abc7e97450425bae03401b3030516b33c1..7b4d49abee2278e0464bd25eea7f0912
    updatedAt: Schema.DateTimeUtc,
    archivedAt: Schema.NullOr(Schema.DateTimeUtc),
 diff --git a/packages/contracts/src/project.ts b/packages/contracts/src/project.ts
-index 80848ba81f55784bce94210b40d475ce60b80f21..13372e5efb22afc8f802216c8c5b628cd2205a4d 100644
+index 80848ba81f55784bce94210b40d475ce60b80f21..90b33684c315ced1275a1ba9e883f66c7dbd0f72 100644
 --- a/packages/contracts/src/project.ts
 +++ b/packages/contracts/src/project.ts
 @@ -517,9 +517,32 @@ export const ProjectWriteFileInput = Schema.Struct({
@@ -1221,15 +954,6 @@ index 80848ba81f55784bce94210b40d475ce60b80f21..13372e5efb22afc8f802216c8c5b628c
  export const ProjectWriteFileResult = Schema.Struct({
    relativePath: Schema.NonEmptyString,
  });
-@@ -545,6 +568,8 @@ export type ProjectCreateNewResult = typeof ProjectCreateNewResult.Type;
- 
- export const ProjectCreateFromThreadInput = Schema.Struct({
-   threadId: ThreadId,
-+  /** The project's name. Defaults to the thread's title. */
-+  title: Schema.optionalKey(TrimmedNonEmptyString),
- });
- export type ProjectCreateFromThreadInput = typeof ProjectCreateFromThreadInput.Type;
- 
 diff --git a/packages/contracts/src/providerUsageLimits.ts b/packages/contracts/src/providerUsageLimits.ts
 index 446d4f1f318496b5ec0747b1eac33875d557122e..df9669bdcca448de48f451d25620ccadc5af6822 100644
 --- a/packages/contracts/src/providerUsageLimits.ts
@@ -1270,62 +994,10 @@ index 446d4f1f318496b5ec0747b1eac33875d557122e..df9669bdcca448de48f451d25620ccad
  export const ServerProviderResetCreditOption = Schema.Struct({
    creditId: TrimmedNonEmptyString,
 diff --git a/packages/contracts/src/rpc.ts b/packages/contracts/src/rpc.ts
-index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f84462f76 100644
+index 41733dae5641731176842e06382d42ebc9b2644b..0265c157d02f35a62f3fb8550d7043c211f15689 100644
 --- a/packages/contracts/src/rpc.ts
 +++ b/packages/contracts/src/rpc.ts
-@@ -1,3 +1,4 @@
-+import { ServerCustomUpdateInput, ServerCustomUpdateResult } from "./omnitrixUpdate.ts";
- import {
-   OrchestrationV2SearchThreadError,
-   OrchestrationV2SearchThreadInput,
-@@ -6,6 +7,27 @@ import {
-   OrchestrationV2SearchThreadsResult,
- } from "./orchestrationV2.ts";
- import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
-+import {
-+  ExternalMcpDisconnectInput,
-+  ExternalMcpListResult,
-+  ExternalMcpSetProviderAccessInput,
-+  ExternalMcpStartAuthInput,
-+  ExternalMcpStartAuthResult,
-+  ExternalMcpTestInput,
-+  ExternalMcpTestResult,
-+} from "./externalMcp.ts";
-+import {
-+  BrainstormAssetData,
-+  BrainstormEditDocInput,
-+  BrainstormReadAssetInput,
-+  BrainstormSaveAssetInput,
-+  BrainstormSavedAsset,
-+  BrainstormError,
-+  BrainstormProjectInput,
-+  BrainstormSaveCanvasInput,
-+  BrainstormSetProjectThreadInput,
-+  BrainstormSnapshot,
-+} from "./brainstorm.ts";
- import {
-   McpAppCallToolInput,
-   McpAppCallToolResult,
-@@ -34,10 +56,26 @@ import {
-   ChatGptHandoffState,
- } from "./providerSetup.ts";
- import * as Schema from "effect/Schema";
-+import * as Effect from "effect/Effect";
-+import {
-+  TesterCommand,
-+  TesterCommandResult,
-+  TesterError,
-+  TesterEvent,
-+  TesterEvidence,
-+  TesterEvidenceResult,
-+  TesterPreflightInput,
-+  TesterRead,
-+  TesterState,
-+  TesterSubscribeInput,
-+  TesterSuggestionsInput,
-+  TesterSuggestionsResult,
-+  ResolvedRunCapabilities,
-+} from "./tester.ts";
+@@ -37,7 +37,7 @@ import * as Schema from "effect/Schema";
  import * as Rpc from "effect/rpc/Rpc";
  import * as RpcGroup from "effect/rpc/RpcGroup";
  import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
@@ -1334,7 +1006,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
  import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
  import { SecretReference } from "./secretReference.ts";
  import {
-@@ -101,6 +139,21 @@ import {
+@@ -101,6 +101,21 @@ import {
    AgentSessionScanResult,
    AgentSessionScanError,
  } from "./agentSessions.ts";
@@ -1356,7 +1028,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
  import {
    AssetAccessError,
    AssetCreateUrlInput,
-@@ -271,6 +324,8 @@ import {
+@@ -271,6 +286,8 @@ import {
    ProjectListEntriesError,
    ProjectListEntriesInput,
    ProjectListEntriesResult,
@@ -1365,7 +1037,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
    ProjectListIgnoredFilesInput,
    ProjectListIgnoredFilesResult,
    ProjectReadFileError,
-@@ -443,6 +498,7 @@ import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
+@@ -443,6 +460,7 @@ import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
  export const WS_METHODS = {
    projectsListEntries: "projects.listEntries",
    projectsListIgnoredFiles: "projects.listIgnoredFiles",
@@ -1373,7 +1045,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
    projectsReadFile: "projects.readFile",
    projectsSearchContents: "projects.searchContents",
    projectsSearchEntries: "projects.searchEntries",
-@@ -458,6 +514,12 @@ export const WS_METHODS = {
+@@ -458,6 +476,12 @@ export const WS_METHODS = {
    filesystemGetMetadata: "filesystem.getMetadata",
    agentSessionsScan: "agentSessions.scan",
    agentSessionsImport: "agentSessions.import",
@@ -1386,20 +1058,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
    assetsCreateUrl: "assets.createUrl",
    assetsPersistChatAttachments: "assets.persistChatAttachments",
    attachmentsCreateUploadUrl: "attachments.createUploadUrl",
-@@ -518,6 +580,12 @@ export const WS_METHODS = {
-   previewClearProfile: "preview.clearProfile",
-   previewReportProfiles: "preview.reportProfiles",
-   previewReportStatus: "preview.reportStatus",
-+  testerRead: "tester.read",
-+  testerPreflight: "tester.preflight",
-+  testerSuggestions: "tester.suggestions",
-+  testerSubscribe: "tester.subscribe",
-+  testerCommand: "tester.command",
-+  testerEvidence: "tester.evidence",
-   previewStopLocalServer: "preview.stopLocalServer",
- 
-   deviceConfigure: "device.configure",
-@@ -572,6 +640,16 @@ export const WS_METHODS = {
+@@ -572,6 +596,11 @@ export const WS_METHODS = {
    serverRetryResourceTelemetry: "server.retryResourceTelemetry",
    serverCheckOtlpEndpoint: "server.checkOtlpEndpoint",
    serverListTextGeneratorModels: "server.listTextGeneratorModels",
@@ -1408,62 +1067,16 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
 +  serverOpenDesignStudio: "server.openDesignStudio",
 +  serverOmnitrixConfigGet: "server.omnitrixConfigGet",
 +  serverOmnitrixConfigUpdate: "server.omnitrixConfigUpdate",
-+  serverExternalMcpList: "server.externalMcpList",
-+  serverExternalMcpStartAuth: "server.externalMcpStartAuth",
-+  serverExternalMcpDisconnect: "server.externalMcpDisconnect",
-+  serverExternalMcpSetProviderAccess: "server.externalMcpSetProviderAccess",
-+  serverExternalMcpTest: "server.externalMcpTest",
    serverPrepareTriage: "server.prepareTriage",
    serverSignalProcess: "server.signalProcess",
    serverReportClientActivity: "server.reportClientActivity",
-@@ -579,6 +657,13 @@ export const WS_METHODS = {
-   serverRefreshUsageRates: "server.refreshUsageRates",
- 
-   scheduledTasksSubscribe: "scheduledTasks.subscribe",
-+
-+  brainstormSubscribe: "brainstorm.subscribe",
-+  brainstormSaveCanvas: "brainstorm.saveCanvas",
-+  brainstormSetProjectThread: "brainstorm.setProjectThread",
-+  brainstormEditDoc: "brainstorm.editDoc",
-+  brainstormSaveAsset: "brainstorm.saveAsset",
-+  brainstormReadAsset: "brainstorm.readAsset",
-   scheduledTasksUpsert: "scheduledTasks.upsert",
-   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
-   scheduledTasksDelete: "scheduledTasks.delete",
-@@ -1058,6 +1143,620 @@ const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGen
+@@ -1058,6 +1087,510 @@ const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGen
    error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
  });
  
-+const EnhancePromptSnippetSchema = Schema.Struct({
-+  kind: Schema.String.check(Schema.isMaxLength(40)),
-+  label: Schema.String.check(Schema.isMaxLength(200)),
-+  excerpt: Schema.String.check(Schema.isMaxLength(2000)),
-+});
-+
-+const EnhancePromptSelectionSchema = Schema.Struct({
-+  surroundingBefore: Schema.optional(Schema.String.check(Schema.isMaxLength(1500))),
-+  surroundingAfter: Schema.optional(Schema.String.check(Schema.isMaxLength(1500))),
-+});
-+
-+const EnhancePromptDraftShapeSchema = Schema.Literals([
-+  "empty-with-context",
-+  "short",
-+  "standard",
-+  "detailed",
-+  "command-only",
-+]);
-+
-+const EnhancePromptRefinementSchema = Schema.Literals([
-+  "shorter",
-+  "more-specific",
-+  "technical",
-+  "design",
-+  "low-polish",
-+]);
-+
 +const WsServerEnhancePromptRpc = Rpc.make(WS_METHODS.serverEnhancePrompt, {
 +  payload: Schema.Struct({
-+    prompt: Schema.String.check(Schema.isMaxLength(32000)),
++    prompt: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(32000)),
 +    projectId: Schema.optional(ProjectId),
 +    creativity: Schema.optional(Schema.Literals(["low", "medium", "high"])),
 +    style: Schema.optional(Schema.Literals(["default", "concise", "technical", "design"])),
@@ -1471,22 +1084,13 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
 +    preferredInstanceId: Schema.optional(ProviderInstanceId),
 +    preferredModel: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
 +    allowFallback: Schema.optional(Schema.Boolean),
-+    refinement: Schema.optional(EnhancePromptRefinementSchema),
-+    selection: Schema.optional(EnhancePromptSelectionSchema),
-+    includeWorkspaceContext: Schema.optional(Schema.Boolean),
-+    includeClarifications: Schema.optional(Schema.Boolean),
 +    context: Schema.optional(
 +      Schema.Struct({
 +        threadTitle: Schema.optional(Schema.String),
 +        projectName: Schema.optional(Schema.String),
 +        provider: Schema.optional(Schema.String),
-+        targetModel: Schema.optional(Schema.String),
-+        runtimeMode: Schema.optional(Schema.String),
 +        activeOptions: Schema.optional(Schema.Array(Schema.String)),
 +        attachedFiles: Schema.optional(Schema.Array(Schema.String)),
-+        availableSkills: Schema.optional(Schema.Array(Schema.String)),
-+        composerSnippets: Schema.optional(Schema.Array(EnhancePromptSnippetSchema)),
-+        chipOnly: Schema.optional(Schema.Boolean),
 +        recentMessages: Schema.optional(
 +          Schema.Array(
 +            Schema.Struct({
@@ -1498,17 +1102,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
 +      }),
 +    ),
 +  }),
-+  success: Schema.Struct({
-+    text: TrimmedNonEmptyString,
-+    model: Schema.String,
-+    providerLabel: Schema.optional(Schema.String),
-+    fallbackUsed: Schema.optional(Schema.Boolean),
-+    skippedReasons: Schema.optional(Schema.Array(Schema.String)),
-+    draftShape: Schema.optional(EnhancePromptDraftShapeSchema),
-+    clarifications: Schema.optional(Schema.Array(Schema.String)),
-+    notes: Schema.optional(Schema.String),
-+    warnings: Schema.optional(Schema.Array(Schema.String)),
-+  }),
++  success: Schema.Struct({ text: TrimmedNonEmptyString, model: Schema.String }),
 +  error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
 +});
 +
@@ -1544,31 +1138,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
 +  overviewResults: Schema.Boolean,
 +  overviewRecent: Schema.Boolean,
 +  chatHeight: Schema.Number,
-+  clipView: Schema.Literals(["grid", "comfy", "compact"]),
 +  preventMissionControl: Schema.Boolean,
-+});
-+
-+const OmnitrixPromptEnhancerPresetSchema = Schema.Struct({
-+  id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
-+  name: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(80)),
-+  creativity: Schema.Literals(["low", "medium", "high"]),
-+  style: Schema.Literals(["default", "concise", "technical", "design"]),
-+  instructions: Schema.String.check(Schema.isMaxLength(1500)),
-+});
-+
-+const OmnitrixPromptEnhancerPrefsSchema = Schema.Struct({
-+  preferredInstanceId: Schema.NullOr(Schema.String),
-+  preferredModel: Schema.NullOr(Schema.String),
-+  creativity: Schema.Literals(["low", "medium", "high"]),
-+  style: Schema.Literals(["default", "concise", "technical", "design"]),
-+  activePresetId: Schema.NullOr(Schema.String),
-+  presets: Schema.Array(OmnitrixPromptEnhancerPresetSchema),
-+  includeContext: Schema.Boolean,
-+  includeSnippets: Schema.Boolean,
-+  includeWorkspaceContext: Schema.Boolean,
-+  includeClarifications: Schema.Boolean,
-+  allowFallback: Schema.Boolean,
-+  customInstructions: Schema.String,
 +});
 +
 +const OmnitrixServerConfigSchema = Schema.Struct({
@@ -1590,13 +1160,6 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
 +      enabled: Schema.Boolean,
 +      autoStartHeadlessDaemon: Schema.Boolean,
 +    }),
-+    brainstorm: Schema.Struct({ enabled: Schema.Boolean }),
-+    appTester: Schema.Struct({
-+      enabled: Schema.Boolean,
-+      desktopLiveView: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
-+    }).pipe(
-+      Schema.withDecodingDefaultKey(Effect.succeed({ enabled: false, desktopLiveView: true })),
-+    ),
 +    promptEnhancer: Schema.Struct({ enabled: Schema.Boolean }),
 +    previewStudio: Schema.Struct({
 +      enabled: Schema.Boolean,
@@ -1618,7 +1181,6 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
 +  }),
 +  dial: Schema.optional(OmnitrixDialPrefsSchema),
 +  notch: Schema.optional(OmnitrixNotchPrefsSchema),
-+  promptEnhancer: Schema.optional(OmnitrixPromptEnhancerPrefsSchema),
 +  updatedAt: Schema.String,
 +});
 +
@@ -1664,13 +1226,6 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
 +            Schema.Struct({
 +              enabled: Schema.optional(Schema.Boolean),
 +              autoStartHeadlessDaemon: Schema.optional(Schema.Boolean),
-+            }),
-+          ),
-+          brainstorm: Schema.optional(Schema.Struct({ enabled: Schema.optional(Schema.Boolean) })),
-+          appTester: Schema.optional(
-+            Schema.Struct({
-+              enabled: Schema.optional(Schema.Boolean),
-+              desktopLiveView: Schema.optional(Schema.Boolean),
 +            }),
 +          ),
 +          promptEnhancer: Schema.optional(
@@ -1742,24 +1297,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
 +          overviewResults: Schema.optional(Schema.Boolean),
 +          overviewRecent: Schema.optional(Schema.Boolean),
 +          chatHeight: Schema.optional(Schema.Number),
-+          clipView: Schema.optional(Schema.Literals(["grid", "comfy", "compact"])),
 +          preventMissionControl: Schema.optional(Schema.Boolean),
-+        }),
-+      ),
-+      promptEnhancer: Schema.optional(
-+        Schema.Struct({
-+          preferredInstanceId: Schema.optional(Schema.NullOr(Schema.String)),
-+          preferredModel: Schema.optional(Schema.NullOr(Schema.String)),
-+          creativity: Schema.optional(Schema.Literals(["low", "medium", "high"])),
-+          style: Schema.optional(Schema.Literals(["default", "concise", "technical", "design"])),
-+          activePresetId: Schema.optional(Schema.NullOr(Schema.String)),
-+          presets: Schema.optional(Schema.Array(OmnitrixPromptEnhancerPresetSchema)),
-+          includeContext: Schema.optional(Schema.Boolean),
-+          includeSnippets: Schema.optional(Schema.Boolean),
-+          includeWorkspaceContext: Schema.optional(Schema.Boolean),
-+          includeClarifications: Schema.optional(Schema.Boolean),
-+          allowFallback: Schema.optional(Schema.Boolean),
-+          customInstructions: Schema.optional(Schema.String),
 +        }),
 +      ),
 +    }),
@@ -1771,42 +1309,34 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
 +  error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
 +});
 +
-+const WsServerExternalMcpListRpc = Rpc.make(WS_METHODS.serverExternalMcpList, {
-+  payload: Schema.Struct({}),
-+  success: ExternalMcpListResult,
-+  error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
-+});
-+
-+const WsServerExternalMcpStartAuthRpc = Rpc.make(WS_METHODS.serverExternalMcpStartAuth, {
-+  payload: ExternalMcpStartAuthInput,
-+  success: ExternalMcpStartAuthResult,
-+  error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
-+});
-+
-+const WsServerExternalMcpDisconnectRpc = Rpc.make(WS_METHODS.serverExternalMcpDisconnect, {
-+  payload: ExternalMcpDisconnectInput,
-+  success: ExternalMcpListResult,
-+  error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
-+});
-+
-+const WsServerExternalMcpSetProviderAccessRpc = Rpc.make(
-+  WS_METHODS.serverExternalMcpSetProviderAccess,
-+  {
-+    payload: ExternalMcpSetProviderAccessInput,
-+    success: ExternalMcpListResult,
-+    error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
-+  },
-+);
-+
-+const WsServerExternalMcpTestRpc = Rpc.make(WS_METHODS.serverExternalMcpTest, {
-+  payload: ExternalMcpTestInput,
-+  success: ExternalMcpTestResult,
-+  error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
-+});
-+
 +const WsServerCustomUpdateRpc = Rpc.make(WS_METHODS.serverCustomUpdate, {
-+  payload: ServerCustomUpdateInput,
-+  success: ServerCustomUpdateResult,
++  payload: Schema.Struct({
++    /** "check" compares versions; "update" updates official T3 Code and installs the latest Omnitrix release. */
++    action: Schema.Literals(["check", "update", "update-omnitrix"]),
++  }),
++  success: Schema.Struct({
++    officialInstalled: Schema.NullOr(Schema.String),
++    officialLatest: Schema.NullOr(Schema.String),
++    omnitrixInstalledTag: Schema.NullOr(Schema.String),
++    omnitrixInstalledBase: Schema.NullOr(Schema.String),
++    omnitrixLatestTag: Schema.NullOr(Schema.String),
++    omnitrixBuiltFor: Schema.NullOr(Schema.String),
++    releaseRepo: Schema.String,
++    officialRunning: Schema.Boolean,
++    isolatedIdentity: Schema.optional(Schema.Boolean),
++    updateRunning: Schema.Boolean,
++    started: Schema.Boolean,
++    lastUpdate: Schema.NullOr(
++      Schema.Struct({
++        state: Schema.String,
++        finishedAt: Schema.NullOr(Schema.String),
++        summary: Schema.NullOr(Schema.String),
++        error: Schema.NullOr(Schema.String),
++        steps: Schema.Array(Schema.String),
++      }),
++    ),
++    summary: Schema.String,
++  }),
 +  error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
 +});
 +
@@ -2051,7 +1581,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
  const WsServerPrepareTriageRpc = Rpc.make(WS_METHODS.serverPrepareTriage, {
    payload: ServerPrepareTriageInput,
    success: ServerPrepareTriageResult,
-@@ -1540,6 +2239,12 @@ const WsProjectsListIgnoredFilesRpc = Rpc.make(WS_METHODS.projectsListIgnoredFil
+@@ -1540,6 +2073,12 @@ const WsProjectsListIgnoredFilesRpc = Rpc.make(WS_METHODS.projectsListIgnoredFil
    error: Schema.Union([ProjectListEntriesError, EnvironmentAuthorizationError]),
  });
  
@@ -2064,7 +1594,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
  const WsProjectsReadFileRpc = Rpc.make(WS_METHODS.projectsReadFile, {
    payload: ProjectReadFileInput,
    success: ProjectReadFileResult,
-@@ -1610,6 +2315,43 @@ const WsAgentSessionsImportRpc = Rpc.make(WS_METHODS.agentSessionsImport, {
+@@ -1610,6 +2149,43 @@ const WsAgentSessionsImportRpc = Rpc.make(WS_METHODS.agentSessionsImport, {
    ]),
  });
  
@@ -2108,48 +1638,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
  const WsAssetsCreateUrlRpc = Rpc.make(WS_METHODS.assetsCreateUrl, {
    payload: AssetCreateUrlInput,
    success: AssetCreateUrlResult,
-@@ -2173,6 +2915,40 @@ const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe
-   stream: true,
- });
- 
-+const WsBrainstormSubscribeRpc = Rpc.make(WS_METHODS.brainstormSubscribe, {
-+  payload: BrainstormProjectInput,
-+  success: BrainstormSnapshot,
-+  error: Schema.Union([BrainstormError, EnvironmentAuthorizationError]),
-+  stream: true,
-+});
-+
-+const WsBrainstormSaveCanvasRpc = Rpc.make(WS_METHODS.brainstormSaveCanvas, {
-+  payload: BrainstormSaveCanvasInput,
-+  error: Schema.Union([BrainstormError, EnvironmentAuthorizationError]),
-+});
-+
-+const WsBrainstormSetProjectThreadRpc = Rpc.make(WS_METHODS.brainstormSetProjectThread, {
-+  payload: BrainstormSetProjectThreadInput,
-+  error: Schema.Union([BrainstormError, EnvironmentAuthorizationError]),
-+});
-+
-+const WsBrainstormEditDocRpc = Rpc.make(WS_METHODS.brainstormEditDoc, {
-+  payload: BrainstormEditDocInput,
-+  error: Schema.Union([BrainstormError, EnvironmentAuthorizationError]),
-+});
-+
-+const WsBrainstormSaveAssetRpc = Rpc.make(WS_METHODS.brainstormSaveAsset, {
-+  payload: BrainstormSaveAssetInput,
-+  success: BrainstormSavedAsset,
-+  error: Schema.Union([BrainstormError, EnvironmentAuthorizationError]),
-+});
-+
-+const WsBrainstormReadAssetRpc = Rpc.make(WS_METHODS.brainstormReadAsset, {
-+  payload: BrainstormReadAssetInput,
-+  success: BrainstormAssetData,
-+  error: Schema.Union([BrainstormError, EnvironmentAuthorizationError]),
-+});
-+
- const WsScheduledTasksUpsertRpc = Rpc.make(WS_METHODS.scheduledTasksUpsert, {
-   payload: ScheduledTaskUpsertInput,
-   success: ScheduledTaskMutationResult,
-@@ -2326,11 +3102,27 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2326,6 +2902,11 @@ export const WsRpcGroup = RpcGroup.make(
    WsServerRetryResourceTelemetryRpc,
    WsServerCheckOtlpEndpointRpc,
    WsServerListTextGeneratorModelsRpc,
@@ -2158,26 +1647,10 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
 +  WsServerOpenDesignStudioRpc,
 +  WsServerOmnitrixConfigGetRpc,
 +  WsServerOmnitrixConfigUpdateRpc,
-+  WsServerExternalMcpListRpc,
-+  WsServerExternalMcpStartAuthRpc,
-+  WsServerExternalMcpDisconnectRpc,
-+  WsServerExternalMcpSetProviderAccessRpc,
-+  WsServerExternalMcpTestRpc,
    WsServerPrepareTriageRpc,
    WsServerGetUsageSummaryRpc,
    WsServerRefreshUsageRatesRpc,
-   WsServerSignalProcessRpc,
-   WsScheduledTasksSubscribeRpc,
-+  WsBrainstormSubscribeRpc,
-+  WsBrainstormSaveCanvasRpc,
-+  WsBrainstormSetProjectThreadRpc,
-+  WsBrainstormEditDocRpc,
-+  WsBrainstormSaveAssetRpc,
-+  WsBrainstormReadAssetRpc,
-   WsScheduledTasksUpsertRpc,
-   WsScheduledTasksSetEnabledRpc,
-   WsScheduledTasksDeleteRpc,
-@@ -2392,6 +3184,7 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2392,6 +2973,7 @@ export const WsRpcGroup = RpcGroup.make(
    WsSubscribeProjectClonesRpc,
    WsProjectsListEntriesRpc,
    WsProjectsListIgnoredFilesRpc,
@@ -2185,7 +1658,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
    WsProjectsReadFileRpc,
    WsProjectsSearchContentsRpc,
    WsProjectsSearchEntriesRpc,
-@@ -2405,6 +3198,12 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2405,6 +2987,12 @@ export const WsRpcGroup = RpcGroup.make(
    WsFilesystemGetMetadataRpc,
    WsAgentSessionsScanRpc,
    WsAgentSessionsImportRpc,
@@ -2198,44 +1671,6 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
    WsAssetsCreateUrlRpc,
    WsAssetsPersistChatAttachmentsRpc,
    WsAttachmentsCreateUploadUrlRpc,
-@@ -2450,6 +3249,37 @@ export const WsRpcGroup = RpcGroup.make(
-   WsPreviewReportProfilesRpc,
-   WsPreviewReportStatusRpc,
-   WsSubscribePreviewEventsRpc,
-+  Rpc.make(WS_METHODS.testerRead, {
-+    payload: TesterRead,
-+    success: TesterState,
-+    error: Schema.Union([TesterError, EnvironmentAuthorizationError]),
-+  }),
-+  Rpc.make(WS_METHODS.testerPreflight, {
-+    payload: TesterPreflightInput,
-+    success: ResolvedRunCapabilities,
-+    error: Schema.Union([TesterError, EnvironmentAuthorizationError]),
-+  }),
-+  Rpc.make(WS_METHODS.testerSuggestions, {
-+    payload: TesterSuggestionsInput,
-+    success: TesterSuggestionsResult,
-+    error: Schema.Union([TesterError, EnvironmentAuthorizationError]),
-+  }),
-+  Rpc.make(WS_METHODS.testerSubscribe, {
-+    payload: TesterSubscribeInput,
-+    success: TesterEvent,
-+    error: Schema.Union([TesterError, EnvironmentAuthorizationError]),
-+    stream: true,
-+  }),
-+  Rpc.make(WS_METHODS.testerCommand, {
-+    payload: TesterCommand,
-+    success: TesterCommandResult,
-+    error: Schema.Union([TesterError, EnvironmentAuthorizationError]),
-+  }),
-+  Rpc.make(WS_METHODS.testerEvidence, {
-+    payload: TesterEvidence,
-+    success: Schema.NullOr(TesterEvidenceResult),
-+    error: Schema.Union([TesterError, EnvironmentAuthorizationError]),
-+  }),
-   WsPreviewStopLocalServerRpc,
-   WsSubscribeDiscoveredLocalServersRpc,
-   WsDeviceConfigureRpc,
 diff --git a/packages/contracts/src/server.ts b/packages/contracts/src/server.ts
 index f074b8f6a3e4611ba19dd7339ab7e7438a6c1e85..fa76e27ef7e50d24f70b07dad9147e626b60fc93 100644
 --- a/packages/contracts/src/server.ts
@@ -2324,76 +1759,6 @@ index 2346a9c782c766135e188c5a150134fbed45a5a8..9ccc3af5a914fbfdb7e4948530152d95
    create: Effect.fn("AcpRegistryDriver.create")(function* ({
      instanceId,
      displayName,
-diff --git a/packages/provider-acp/src/server/adapter.ts b/packages/provider-acp/src/server/adapter.ts
-index a00ea8625e697f1c3e082759bf1171a7526212e0..c27b97db6fe800fd55975933de58d14257942e91 100644
---- a/packages/provider-acp/src/server/adapter.ts
-+++ b/packages/provider-acp/src/server/adapter.ts
-@@ -1002,6 +1002,23 @@ function acpMcpContext(
-   if (session === undefined) {
-     return { servers: [], acpServers: [], httpServers: [] };
-   }
-+  const extras = session.extraMcpServers ?? [];
-+  const extraStdioServers: ReadonlyArray<EffectAcpSchema.McpServer> = extras.map((extra) => ({
-+    name: extra.name,
-+    command: self.command,
-+    args: [...selfInvocationArgs(self, ["acp-mcp-bridge"])],
-+    env: [
-+      { name: "ELECTRON_RUN_AS_NODE", value: "1" },
-+      { name: "T3_ACP_MCP_ENDPOINT", value: extra.endpoint },
-+      { name: "T3_ACP_MCP_AUTHORIZATION", value: extra.authorizationHeader },
-+    ],
-+  }));
-+  const extraHttpServers: ReadonlyArray<EffectAcpSchema.McpServer> = extras.map((extra) => ({
-+    type: "http" as const,
-+    name: extra.name,
-+    url: extra.endpoint,
-+    headers: [{ name: "Authorization", value: extra.authorizationHeader }],
-+  }));
-   // codex-acp 1.2.0 and pi-acp drop injected HTTP servers, so HTTP is opt-in per flavor.
-   return {
-     servers: [
-@@ -1015,8 +1032,12 @@ function acpMcpContext(
-           { name: "T3_ACP_MCP_AUTHORIZATION", value: session.authorizationHeader },
-         ],
-       },
-+      ...extraStdioServers,
-+    ],
-+    acpServers: [
-+      { type: "acp", name: "t3-code", serverId: "t3-code" },
-+      ...(mcpOverHttp === true ? extraHttpServers : extraStdioServers),
-     ],
--    acpServers: [{ type: "acp", name: "t3-code", serverId: "t3-code" }],
-     httpServers:
-       mcpOverHttp === true
-         ? [
-@@ -1031,6 +1052,7 @@ function acpMcpContext(
-                   : []),
-               ],
-             },
-+            ...extraHttpServers,
-           ]
-         : [],
-     endpoint: session.endpoint,
-@@ -8863,10 +8885,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
-           sessionId: string,
-         ) {
-           const mcpSession = yield* mcpSessions.read(turnInput.threadId);
-+          const extraInstructions = (mcpSession?.extraMcpServers ?? [])
-+            .map((extra) => extra.instructions)
-+            .filter((text): text is string => Boolean(text && text.trim().length > 0));
-           const instructionState = {
-             interactionMode: turnInput.runtimePolicy.interactionMode,
-             hasT3Mcp: mcpSession !== undefined,
-             hasDeviceTools: mcpSession?.capabilities?.has("device") === true,
-+            ...(extraInstructions.length > 0
-+              ? {
-+                  extraInstructionsKey: extraInstructions.join("\n---\n"),
-+                  extraInstructions,
-+                }
-+              : {}),
-           } satisfies T3AcpInstructionState;
-           const userText =
-             flavor.rewriteUserText === undefined
 diff --git a/packages/provider-core/package.json b/packages/provider-core/package.json
 index 66942a0c95824d6fe48d6c1650d4b60e8374966c..9b4f5c31dbbf235b49f6490617461e8fbe0d5f56 100644
 --- a/packages/provider-core/package.json
@@ -2509,181 +1874,6 @@ index cfdb0eb3df9a6a682ba5bf1e9cb86558d9e3fc1d..6199275fee0cf609db98c811048bc632
  /**
   * The curated message of a domain error in a failure's cause chain, if any.
   * Callers that pass their own `message` to `makeProviderFailure` check it
-diff --git a/packages/provider-core/src/server/mcpSession.ts b/packages/provider-core/src/server/mcpSession.ts
-index 20d17df610fd7886c858be775e9e80baf1278f21..984d8fa76eff0199c9a52b141d24e6d7cb763c2f 100644
---- a/packages/provider-core/src/server/mcpSession.ts
-+++ b/packages/provider-core/src/server/mcpSession.ts
-@@ -7,6 +7,14 @@ import type * as Effect from "effect/Effect";
-  */
- export const MCP_TOOL_EXPOSURE_HEADER = "t3-tool-exposure";
- 
-+export interface ExternalMcpServerSessionConfig {
-+  readonly id: string;
-+  readonly name: string;
-+  readonly endpoint: string;
-+  readonly authorizationHeader: string;
-+  readonly instructions?: string;
-+}
-+
- export interface McpProviderSessionConfig {
-   readonly environmentId: EnvironmentId;
-   readonly threadId: ThreadId;
-@@ -20,6 +28,8 @@ export interface McpProviderSessionConfig {
-   readonly agentDeviceEnvironment?: Readonly<Record<string, string>>;
-   /** True while a delegated task this thread started will wake it with its result. */
-   readonly hasPendingWake?: Effect.Effect<boolean>;
-+  /** Connected external MCP servers proxied per-session by T3 Omnitrix (e.g. MagicPath). */
-+  readonly extraMcpServers?: ReadonlyArray<ExternalMcpServerSessionConfig>;
- }
- 
- export function withAgentDeviceEnvironment(
-diff --git a/packages/provider-core/src/server/orchestrationInstructions.test.ts b/packages/provider-core/src/server/orchestrationInstructions.test.ts
-index c8dd21cc02634912afd730b0d559ababec54fe57..bdb3d79d0084e6fc6f74ed40371ae53044bc39cc 100644
---- a/packages/provider-core/src/server/orchestrationInstructions.test.ts
-+++ b/packages/provider-core/src/server/orchestrationInstructions.test.ts
-@@ -82,4 +82,39 @@ describe("T3 device instructions", () => {
-     );
-     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "## T3 Code devices");
-   });
-+
-+  it("injects external MCP instructions for ACP and prompt-based agents and updates on change", () => {
-+    const mpNote = "## MagicPath Brainstorm\nUse get_context first.";
-+    const baseState = { interactionMode: "default", hasT3Mcp: true, hasDeviceTools: false } as const;
-+    const withMpState = {
-+      ...baseState,
-+      extraInstructionsKey: mpNote,
-+      extraInstructions: [mpNote],
-+    } as const;
-+
-+    const acpWithMp = t3AcpPromptWithInstructions({
-+      prompt: "Redesign the header",
-+      state: withMpState,
-+      previousState: baseState,
-+    });
-+    assert.include(acpWithMp, mpNote);
-+    assert.equal(
-+      t3AcpPromptWithInstructions({
-+        prompt: "Next edit",
-+        state: withMpState,
-+        previousState: withMpState,
-+      }),
-+      "Next edit",
-+    );
-+
-+    const cursorWithMp = t3OrchestrationPrompt({
-+      prompt: "Redesign the header",
-+      hasT3Mcp: true,
-+      hasDeviceTools: false,
-+      orchestrationDelivered: false,
-+      deviceInstructionsDelivered: false,
-+      extraInstructions: [mpNote],
-+    });
-+    assert.include(cursorWithMp, mpNote);
-+  });
- });
-diff --git a/packages/provider-core/src/server/orchestrationInstructions.ts b/packages/provider-core/src/server/orchestrationInstructions.ts
-index 4ce08d71119fe466b8424e8bf57ca623566caf49..5afda193113d51fb468db41b961e185f8b9db815 100644
---- a/packages/provider-core/src/server/orchestrationInstructions.ts
-+++ b/packages/provider-core/src/server/orchestrationInstructions.ts
-@@ -71,6 +71,8 @@ export interface T3AcpInstructionState {
-   readonly interactionMode: ProviderInteractionMode;
-   readonly hasT3Mcp: boolean;
-   readonly hasDeviceTools: boolean;
-+  readonly extraInstructionsKey?: string;
-+  readonly extraInstructions?: ReadonlyArray<string>;
- }
- 
- /** ACP lacks system/developer fields; inject context on first prompt and tool/mode changes. */
-@@ -84,10 +86,14 @@ export function t3AcpPromptWithInstructions(input: {
-   if (
-     input.previousState?.interactionMode === input.state.interactionMode &&
-     input.previousState.hasT3Mcp === input.state.hasT3Mcp &&
--    input.previousState.hasDeviceTools === input.state.hasDeviceTools
-+    input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
-+    (input.previousState.extraInstructionsKey ?? "") === (input.state.extraInstructionsKey ?? "")
-   ) {
-     return input.prompt;
-   }
-+  const extraNotes = (input.state.extraInstructions ?? [])
-+    .map((text) => text.trim())
-+    .filter((text) => text.length > 0);
-   const instructions = [
-     input.state.interactionMode === "plan"
-       ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
-@@ -98,6 +104,7 @@ export function t3AcpPromptWithInstructions(input: {
-           ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
-           T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
-           T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
-+          ...extraNotes,
-         ]
-       : []),
-   ];
-@@ -120,12 +127,18 @@ export function t3OrchestrationPrompt(input: {
-   readonly hasDeviceTools: boolean;
-   readonly orchestrationDelivered: boolean;
-   readonly deviceInstructionsDelivered: boolean;
-+  readonly extraInstructions?: ReadonlyArray<string>;
- }): string {
-   if (!input.hasT3Mcp) return input.prompt;
-+  const extraBlock = (input.extraInstructions ?? [])
-+    .map((text) => text.trim())
-+    .filter((text) => text.length > 0)
-+    .join("\n\n");
-   if (!input.orchestrationDelivered) {
-+    const base = orchestrationInstructions(input.hasDeviceTools);
-     return prependT3OrchestrationInstructions(
-       input.prompt,
--      orchestrationInstructions(input.hasDeviceTools),
-+      extraBlock ? `${base}\n\n${extraBlock}` : base,
-     );
-   }
-   return input.hasDeviceTools && !input.deviceInstructionsDelivered
-diff --git a/packages/provider-core/src/server/textGeneration.ts b/packages/provider-core/src/server/textGeneration.ts
-index f35081c6493e6e66ce477243e8961d97a5590620..26da22871dd95a12c680a6ad034777af5b7d7cee 100644
---- a/packages/provider-core/src/server/textGeneration.ts
-+++ b/packages/provider-core/src/server/textGeneration.ts
-@@ -108,6 +108,8 @@ export interface TranscriptionPostProcessingInput {
-   cwd: string;
-   prompt: string;
-   modelSelection: ModelSelection;
-+  /** Pictures for the model, stored as attachments. Drivers that can't send them ignore this. */
-+  attachments?: ReadonlyArray<ChatAttachment> | undefined;
- }
- 
- export interface TranscriptionPostProcessingResult {
-diff --git a/packages/provider-core/src/server/textGenerationOperations.ts b/packages/provider-core/src/server/textGenerationOperations.ts
-index 60204a2d82c18f6e495443a3c0d9db4a1b3c2d8e..5fc816a4a2bcd1598f00d7c21033c77da468017f 100644
---- a/packages/provider-core/src/server/textGenerationOperations.ts
-+++ b/packages/provider-core/src/server/textGenerationOperations.ts
-@@ -23,6 +23,11 @@ export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription:
- 
- export type Operation = keyof ProviderTextGeneration;
- 
-+export interface InlineImage {
-+  readonly mimeType: string;
-+  readonly base64: string;
-+}
-+
- export interface Request<S extends Schema.Top> {
-   readonly operation: Operation;
-   readonly cwd: string;
-@@ -30,6 +35,8 @@ export interface Request<S extends Schema.Top> {
-   readonly outputSchema: S;
-   readonly modelSelection: ModelSelection;
-   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
-+  /** Pictures sent in the request itself, for model APIs that can't read attachment files. */
-+  readonly inlineImages?: ReadonlyArray<InlineImage> | undefined;
-   /** Investigate cwd with read-only tools across turns; fail if the runner cannot guarantee read-only access. */
-   readonly investigate?: { readonly timeoutMs: number } | undefined;
- }
-@@ -179,6 +186,7 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
-         prompt: input.prompt,
-         outputSchema: TranscriptionPostProcessingOutput,
-         modelSelection: input.modelSelection,
-+        attachments: input.attachments,
-       });
-     });
- 
 diff --git a/packages/provider-core/src/server/usageLimits.test.ts b/packages/provider-core/src/server/usageLimits.test.ts
 index 2acdb0ba15d797790caf77add90bc5540ab67272..3f151ee3b18a454c40d9300ff84fdd8f3ea69226 100644
 --- a/packages/provider-core/src/server/usageLimits.test.ts
@@ -2834,55 +2024,6 @@ index 7d1f6e6a910e9afa15e52ecdf5c3de9f861cc678..9c360efd23496e88b8e3da781c4a6230
    }
    return probed;
  }
-diff --git a/packages/provider-cursor/src/server/adapter.ts b/packages/provider-cursor/src/server/adapter.ts
-index c2786c994797359b67ab4493a7ee98ecb94b11ec..a25f494b77c3b457e33b85cd5ea7a0ff31f36dd4 100644
---- a/packages/provider-cursor/src/server/adapter.ts
-+++ b/packages/provider-cursor/src/server/adapter.ts
-@@ -224,6 +224,18 @@ export function cursorMcpServers(
-         Authorization: session.authorizationHeader,
-       },
-     },
-+    ...Object.fromEntries(
-+      (session.extraMcpServers ?? []).map((extra) => [
-+        extra.name,
-+        {
-+          type: "http" as const,
-+          url: extra.endpoint,
-+          headers: {
-+            Authorization: extra.authorizationHeader,
-+          },
-+        },
-+      ]),
-+    ),
-   };
- }
- 
-@@ -2625,6 +2637,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
-           hasDeviceTools: boolean,
-           delivered: { readonly orchestration: boolean; readonly device: boolean },
-           interrupted: string | undefined,
-+          extraInstructions?: ReadonlyArray<string>,
-         ) {
-           const rawText = turnInput.message.text;
-           if (rawText.trim() === "/compress" && turnInput.message.attachments.length === 0) {
-@@ -2644,6 +2657,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
-             hasDeviceTools,
-             orchestrationDelivered: delivered.orchestration,
-             deviceInstructionsDelivered: delivered.device,
-+            ...(extraInstructions && extraInstructions.length > 0 ? { extraInstructions } : {}),
-           });
-           const userText =
-             interrupted === undefined
-@@ -2760,6 +2774,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
-                       hasDeviceTools,
-                       delivered,
-                       dropped?.text,
-+                      (mcpSession?.extraMcpServers ?? [])
-+                        .map((extra) => extra.instructions)
-+                        .filter((text): text is string => Boolean(text && text.trim().length > 0)),
-                     );
-             const compacted = resume === undefined && prompt === undefined;
-             const pendingUpdates: Array<InteractionUpdate> = [];
 diff --git a/packages/provider-cursor/src/server/driver.ts b/packages/provider-cursor/src/server/driver.ts
 index ebd981330bf4ae62e3afa25814fc167d68a27fc9..aafc09f499329faf2addcfcc60f93a4635b7676a 100644
 --- a/packages/provider-cursor/src/server/driver.ts
@@ -2984,7 +2125,7 @@ index 37cedde2e9a183592c07b338e0b1d1f5057b9e0e..5fd682343d14f065e33e7c5c6f497325
      instanceId,
      displayName,
 diff --git a/packages/provider-opencode/src/server/v2/adapter.ts b/packages/provider-opencode/src/server/v2/adapter.ts
-index 9815a3caa96bf8ef5ac229dd87466d9ca4191a11..4d7c3f153e4eb736fa88fe9ca66d2fa2aa1cf536 100644
+index 9815a3caa96bf8ef5ac229dd87466d9ca4191a11..dcee90ec05685b4d9fd5491c25fddcba376509ef 100644
 --- a/packages/provider-opencode/src/server/v2/adapter.ts
 +++ b/packages/provider-opencode/src/server/v2/adapter.ts
 @@ -41,6 +41,7 @@ import {
@@ -2995,112 +2136,7 @@ index 9815a3caa96bf8ef5ac229dd87466d9ca4191a11..4d7c3f153e4eb736fa88fe9ca66d2fa2
    type RunId,
    type RuntimeRequestId,
  } from "@t3tools/contracts";
-@@ -390,6 +391,7 @@ interface ThreadState {
-   mcp:
-     | { readonly name: string; readonly directory: string; readonly credential: string }
-     | undefined;
-+  extraMcps: ReadonlyArray<{ readonly name: string; readonly directory: string }>;
-   instructions: string | undefined;
- }
- 
-@@ -943,6 +945,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
-       strandedSteers: new Set(),
-       externalPrompts: new Map(),
-       mcp: undefined,
-+      extraMcps: [],
-       instructions: undefined,
-     });
- 
-@@ -3877,6 +3880,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
-       // The gap may have started a pending prompt unseen, so none may set a later wake's boundary.
-       for (const state of threads.values()) {
-         state.mcp = undefined;
-+        state.extraMcps = [];
-         state.goalFresh = false;
-         state.goalRefreshing = false;
-         state.goalRevision += 1;
-@@ -4358,7 +4362,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
- 
-     yield* Effect.addFinalizer(() =>
-       Effect.forEach(
--        [...threads.values()].flatMap((state) => (state.mcp === undefined ? [] : [state.mcp])),
-+        [...threads.values()].flatMap((state) => [
-+          ...(state.mcp === undefined ? [] : [state.mcp]),
-+          ...state.extraMcps,
-+        ]),
-         removeMcp,
-         { concurrency: 8, discard: true },
-       ),
-@@ -4386,6 +4393,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
-         yield* removeMcp(state.mcp);
-         state.mcp = undefined;
-       }
-+      if (wanted === undefined && state.extraMcps.length > 0) {
-+        for (const stale of state.extraMcps) {
-+          yield* removeMcp(stale);
-+        }
-+        state.extraMcps = [];
-+      }
-       // Idle Location eviction drops runtime MCP servers without clearing T3's cache.
-       // Re-adding an unchanged config keeps its existing connection.
-       let mcpAvailable = false;
-@@ -4412,17 +4425,55 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
-             ),
-           );
-         if (mcpAvailable) state.mcp = wanted;
-+        // Register connected Omnitrix external MCP servers (e.g. MagicPath) per session,
-+        // and remove any previously registered external server that was disconnected or disabled.
-+        const wantedExtras = mcpSession?.extraMcpServers ?? [];
-+        const wantedExtraKeys = new Set(wantedExtras.map((extra) => `${extra.name}\0${directory}`));
-+        for (const stale of state.extraMcps) {
-+          if (!wantedExtraKeys.has(`${stale.name}\0${stale.directory}`)) {
-+            yield* removeMcp(stale);
-+          }
-+        }
-+        const registeredExtras: Array<{ readonly name: string; readonly directory: string }> = [];
-+        for (const extra of wantedExtras) {
-+          const added = yield* client.mcp
-+            .add({
-+              server: extra.name,
-+              location: { directory },
-+              config: new Mcp.RemoteConfig({
-+                type: "remote",
-+                url: extra.endpoint,
-+                headers: { Authorization: extra.authorizationHeader },
-+                oauth: false,
-+              }),
-+            })
-+            .pipe(
-+              Effect.timeout(INVENTORY_TIMEOUT),
-+              Effect.as(true),
-+              Effect.catchCause((cause) =>
-+                Effect.logWarning(`Could not add external MCP server ${extra.name} to OpenCode.`, cause).pipe(
-+                  Effect.as(false),
-+                ),
-+              ),
-+            );
-+          if (added) registeredExtras.push({ name: extra.name, directory });
-+        }
-+        state.extraMcps = registeredExtras;
-         // Before 2.2.6, OpenCode loads a new server's tools 100 ms after it connects, and a prompt sent sooner lacks them.
-         if (mcpAvailable && fresh && compareSemverVersions(connection.version, "2.2.6") < 0) {
-           yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
-         }
-       }
-+      const extraInstructions = (mcpSession?.extraMcpServers ?? [])
-+        .map((extra) => extra.instructions)
-+        .filter((text): text is string => Boolean(text && text.trim().length > 0));
-       const instructions = [
-         buildRuntimeInstructions({ harness: "OpenCode", model: turnInput.modelSelection.model }),
-         t3OrchestrationSystemPrompt(mcpAvailable, mcpSession?.capabilities?.has("device") === true),
-         mcpAvailable
-           ? "To wait for a background shell you started (tests, a build), call `t3_background_wait` with its shell ID before you end your turn. Do not mark work you leave running, or PRs."
-           : undefined,
-+        ...extraInstructions,
-       ]
-         .filter((part) => part !== undefined && part.length > 0)
-         .join("\n\n");
-@@ -4742,7 +4793,29 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
+@@ -4742,7 +4743,29 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
              ? {}
              : { skills: skills.map((id) => ({ id: Skill.ID.make(id) })) }),
          })
@@ -3152,20 +2188,16 @@ index 6a9e07bc60fc2b22a8f7070aac3dca7364e1c955..70fcafc3d0bb20e1578d6fd419bd352e
    defaultConfig: (): PiSettings => decodePiSettings({}),
    create: Effect.fn("PiDriver.create")(function* ({
 diff --git a/packages/shared/package.json b/packages/shared/package.json
-index 1a32540b920c8b22181ea4b9617fc8c224b567bb..22a618933ec455788c9146bd84f493deabe82d90 100644
+index 1a32540b920c8b22181ea4b9617fc8c224b567bb..7456d9385c4d08941adc946718ed77040fa2c19a 100644
 --- a/packages/shared/package.json
 +++ b/packages/shared/package.json
-@@ -3,6 +3,26 @@
+@@ -3,6 +3,18 @@
    "private": true,
    "type": "module",
    "exports": {
 +    "./openDesignAgents": {
 +      "types": "./src/openDesignAgents.ts",
 +      "import": "./src/openDesignAgents.ts"
-+    },
-+    "./brainstormBoard": {
-+      "types": "./src/brainstormBoard.ts",
-+      "import": "./src/brainstormBoard.ts"
 +    },
 +    "./omnitrixDrop": {
 +      "types": "./src/omnitrixDrop.ts",
@@ -3175,14 +2207,10 @@ index 1a32540b920c8b22181ea4b9617fc8c224b567bb..22a618933ec455788c9146bd84f493de
 +      "types": "./src/omnitrixPaths.ts",
 +      "import": "./src/omnitrixPaths.ts"
 +    },
-+    "./enhancePromptTokens": {
-+      "types": "./src/enhancePromptTokens.ts",
-+      "import": "./src/enhancePromptTokens.ts"
-+    },
      "./png": {
        "types": "./src/png.ts",
        "import": "./src/png.ts"
-@@ -339,6 +359,10 @@
+@@ -339,6 +351,10 @@
        "types": "./src/mediaPreview.ts",
        "import": "./src/mediaPreview.ts"
      },
@@ -3193,27 +2221,6 @@ index 1a32540b920c8b22181ea4b9617fc8c224b567bb..22a618933ec455788c9146bd84f493de
      "./filePreview": {
        "types": "./src/filePreview.ts",
        "import": "./src/filePreview.ts"
-diff --git a/packages/shared/src/keybindings.ts b/packages/shared/src/keybindings.ts
-index 9a67264d8bd1fb2a3e315bd33acefe8f8e915af8..113612eec93e670b7b627f1a9402e905c77d5fa1 100644
---- a/packages/shared/src/keybindings.ts
-+++ b/packages/shared/src/keybindings.ts
-@@ -76,6 +76,8 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
-   { key: "mod+shift+t", command: "view.reopenClosed" },
-   { key: "mod+d", command: "diff.toggle", when: "!terminalFocus" },
-   { key: "mod+shift+j", command: "preview.toggle" },
-+  { key: "mod+alt+y", command: "tester.toggle", when: "!terminalFocus" },
-+  { key: "mod+alt+m", command: "brainstorm.toggle" },
-   { key: "mod+r", command: "preview.refresh", when: "previewFocus" },
-   { key: "mod+l", command: "preview.focusUrl", when: "previewFocus" },
-   { key: "mod+=", command: "preview.zoomIn", when: "previewFocus" },
-@@ -117,6 +119,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
-   { key: "mod+shift+m", command: "modelPicker.toggle", when: "!terminalFocus" },
-   { key: "mod+shift+h", command: "composer.host", when: "!terminalFocus" },
-   { key: "mod+shift+e", command: "composer.effort", when: "!terminalFocus" },
-+  { key: "mod+shift+e", command: "composer.enhance", when: "composerFocus" },
-   { key: "mod+shift+a", command: "composer.mode", when: "!terminalFocus" },
-   { key: "mod+shift+x", command: "composer.workspace", when: "!terminalFocus" },
-   { key: "mod+shift+g", command: "composer.branch", when: "!terminalFocus" },
 diff --git a/packages/shared/src/serverSettings.ts b/packages/shared/src/serverSettings.ts
 index 023c6eb74333e5d5b73cf4900b490f81c377615a..10a9a0347bd5f706699a7e4e38b45c54139058b6 100644
 --- a/packages/shared/src/serverSettings.ts
@@ -3682,7 +2689,7 @@ index 693d82b956971d751bb640eda5c821bf53e5ea67..903e3be0e63ebd7daec33e6819e8cc27
        });
      }
 diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
-index 08a6a213597b0b7b996c2c76277ce05504fdf1ef..a310cd644dbc29f622c5ac4243fab12a0526f5a2 100644
+index 08a6a213597b0b7b996c2c76277ce05504fdf1ef..5fb01fab41613765a3b855365175221faeb6fd48 100644
 --- a/pnpm-lock.yaml
 +++ b/pnpm-lock.yaml
 @@ -904,6 +904,9 @@ importers:
@@ -3695,17 +2702,7 @@ index 08a6a213597b0b7b996c2c76277ce05504fdf1ef..a310cd644dbc29f622c5ac4243fab12a
        '@t3tools/provider-opencode':
          specifier: workspace:*
          version: link:../../packages/provider-opencode
-@@ -1178,6 +1181,9 @@ importers:
-       '@tiptap/starter-kit':
-         specifier: ^3.31.3
-         version: 3.31.3
-+      '@xyflow/react':
-+        specifier: ^12.12.1
-+        version: 12.12.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
-       canvas-confetti:
-         specifier: 1.9.4
-         version: 1.9.4
-@@ -1549,6 +1555,9 @@ importers:
+@@ -1549,6 +1552,9 @@ importers:
        '@t3tools/provider-muse':
          specifier: workspace:*
          version: link:../provider-muse
@@ -3715,7 +2712,7 @@ index 08a6a213597b0b7b996c2c76277ce05504fdf1ef..a310cd644dbc29f622c5ac4243fab12a
        '@t3tools/provider-opencode':
          specifier: workspace:*
          version: link:../provider-opencode
-@@ -1971,6 +1980,28 @@ importers:
+@@ -1971,6 +1977,28 @@ importers:
          specifier: 1.4.0
          version: 1.4.0(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(@volar/typescript@2.4.28(typescript@6.0.3))(bufferutil@4.1.0)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(utf-8-validate@6.0.6)(yaml@2.9.0)
  
@@ -3744,254 +2741,3 @@ index 08a6a213597b0b7b996c2c76277ce05504fdf1ef..a310cd644dbc29f622c5ac4243fab12a
    packages/provider-opencode:
      dependencies:
        '@opencode-ai/sdk':
-@@ -7357,6 +7388,24 @@ packages:
-   '@types/culori@4.0.1':
-     resolution: {integrity: sha512-43M51r/22CjhbOXyGT361GZ9vncSVQ39u62x5eJdBQFviI8zWp2X5jzqg7k4M6PVgDQAClpy2bUe2dtwEgEDVQ==}
- 
-+  '@types/d3-color@3.1.3':
-+    resolution: {integrity: sha512-iO90scth9WAbmgv7ogoq57O9YpKmFBbmoEoCHDB2xMBY0+/KVrqAaCDyCE16dUspeOvIxFFRI+0sEtqDqy2b4A==}
-+
-+  '@types/d3-drag@3.0.7':
-+    resolution: {integrity: sha512-HE3jVKlzU9AaMazNufooRJ5ZpWmLIoc90A37WU2JMmeq28w1FQqCZswHZ3xR+SuxYftzHq6WU6KJHvqxKzTxxQ==}
-+
-+  '@types/d3-interpolate@3.0.4':
-+    resolution: {integrity: sha512-mgLPETlrpVV1YRJIglr4Ez47g7Yxjl1lj7YKsiMCb27VJH9W8NVM6Bb9d8kkpG/uAQS5AmbA48q2IAolKKo1MA==}
-+
-+  '@types/d3-selection@3.0.14':
-+    resolution: {integrity: sha512-MNPlh+N6rSlRKvFXYpjof2vI5jplJcKrupkztVPbILLXHGTuP1UruCpAwEFZcfDuV4WBy86dENp6tEhQcfwSEg==}
-+
-+  '@types/d3-transition@3.0.9':
-+    resolution: {integrity: sha512-uZS5shfxzO3rGlu0cC3bjmMFKsXv+SmZZcgp0KD22ts4uGXp5EVYGzu/0YdwZeKmddhcAccYtREJKkPfXkZuCg==}
-+
-+  '@types/d3-zoom@3.0.9':
-+    resolution: {integrity: sha512-0sE1406XBYJGiqD3AusTl9ZqC//2mIXix51tbom25gDCA8ri4xnSZg28CaSE8Srl6FClqABUKfsn0qghgdepMA==}
-+
-   '@types/debug@4.1.13':
-     resolution: {integrity: sha512-KSVgmQmzMwPlmtljOomayoR89W4FynCAi3E8PPs7vmDVPe84hT+vGPKkJfThkmXs0x0jAaa9U8uW8bbfyS2fWw==}
- 
-@@ -7749,6 +7798,22 @@ packages:
-     resolution: {integrity: sha512-5AXjrcMClTryPe9LgZrygpB1lj7s0S9E0+W+AHaVKAVyHanafK86iPSvG5xHVSp/jC+VH1UXu0TAEmY279xH7A==}
-     engines: {node: '>=14.6'}
- 
-+  '@xyflow/react@12.12.1':
-+    resolution: {integrity: sha512-g41OHmP+GL5wDBQKpgYt8AF6RlB4CrABtiStXhCMqdItK6gPdSpsuDk8V0YtdyvIvMPTjDJvkuLkz0JbSYu5Cw==}
-+    peerDependencies:
-+      '@types/react': '>=17'
-+      '@types/react-dom': '>=17'
-+      react: '>=17'
-+      react-dom: '>=17'
-+    peerDependenciesMeta:
-+      '@types/react':
-+        optional: true
-+      '@types/react-dom':
-+        optional: true
-+
-+  '@xyflow/system@0.0.84':
-+    resolution: {integrity: sha512-96zfGFjH3oZ3T0MRdH4gJ0SlXuCIxbBuHVevZ4xry5UTxqjzjt010+LRdholgepq7jhrcaz1JNtzrETscwnkEA==}
-+
-   '@yuku-core/binding-android-arm64@0.19.0':
-     resolution: {integrity: sha512-wdL2XmTiZixAOaHk9Z0JJZ8u9Qm8d333Zjpc6gaxXFX+UR5BlsfxZ7a2+2Rm71pamppsPYGUGFq2oVLbh6DISw==}
-     cpu: [arm64]
-@@ -8388,6 +8453,9 @@ packages:
-   class-variance-authority@0.7.1:
-     resolution: {integrity: sha512-Ka+9Trutv7G8M6WT6SeiRWz792K5qEqIGEGzXKhAE6xOWAY6pPH8U+9IY3oCMv6kqTmLsv7Xh/2w2RigkePMsg==}
- 
-+  classcat@5.0.5:
-+    resolution: {integrity: sha512-JhZUT7JFcQy/EzW605k/ktHtncoo9vnyW/2GspNYwFlN1C/WmjuV/xtS04e9SOkL2sTdw0VAZ2UGCcQ9lR6p6w==}
-+
-   cli-cursor@2.1.0:
-     resolution: {integrity: sha512-8lgKz8LmCRYZZQDpRyT2m5rKJ08TnU4tR9FFFW2rxpxR1FzWi4PQ/NfyODchAatHaUgnSPVcx/R5w6NuTBzFiw==}
-     engines: {node: '>=4'}
-@@ -8637,6 +8705,44 @@ packages:
-     resolution: {integrity: sha512-1+BhOB8ahCn4O0cep0Sh2l9KCOfOdY+BXJnKMHFFzDEouSr/el18QwXEMRlOj9UY5nCeA8UN3a/82rUWRBeyBw==}
-     engines: {node: ^12.20.0 || ^14.13.1 || >=16.0.0}
- 
-+  d3-color@3.1.1:
-+    resolution: {integrity: sha512-lfab8x0Bj0UO7SNsY8dZSbNIA6ipbkE3X0NG9nqjCu6CfCHZseuDnOSJY7hidKrjpP++i1M2qT+FlAdPKYRilA==}
-+    engines: {node: '>=12'}
-+
-+  d3-dispatch@3.0.2:
-+    resolution: {integrity: sha512-sAzH4Y4nsLo8eSqw5jKiZt+LU2wZmL/qS+OkxQGjhwazB/D7TY34R/QK1eshfGr7cZEKymKZ/Haem7m+lu98Sg==}
-+    engines: {node: '>=12'}
-+
-+  d3-drag@3.0.1:
-+    resolution: {integrity: sha512-OWeoayCq8J69hUIjvL+Mb6Q6Oaj/fyHV5XaXByEUAG+JUjIfTGDnk3qGpcXrD3VmQ3BSV96fcbM6fqq7C0tbPA==}
-+    engines: {node: '>=12'}
-+
-+  d3-ease@3.0.2:
-+    resolution: {integrity: sha512-B5znKqRmKROAN4oHWQ50W/qisVjA9GXh2WMsVKdFVp4DxWmcrOsweqgUOUVsv5th96kwaZlokU6SlV4J3gak1w==}
-+    engines: {node: '>=12'}
-+
-+  d3-interpolate@3.0.2:
-+    resolution: {integrity: sha512-IRzGU62DtxhvsnSTWMQIdnoZ6gA+BCWwBon1EJI6SjoN595799b6z/QRBzXfFhE8iupUPp3042yBNo0STPqnzQ==}
-+    engines: {node: '>=12'}
-+
-+  d3-selection@3.0.1:
-+    resolution: {integrity: sha512-ODSf35vqCrlCfp7hrm0eZjvOosSXSYLjqvIlhMBV9q9VOx7EBJG6pc+uXBswEZNJgCGJ+qnKYcWutbZDIxe/Xg==}
-+    engines: {node: '>=12'}
-+
-+  d3-timer@3.0.2:
-+    resolution: {integrity: sha512-1Il1aliroVSErrv5aulRBxAY+7+DnaoLIWGd1C6SsBTWDeobWiP/V69vwb8vT6abR1kKwaNe1196pmaQ1fK90A==}
-+    engines: {node: '>=12'}
-+
-+  d3-transition@3.0.2:
-+    resolution: {integrity: sha512-RcjCsdFgyFoDB+QXLC5m60ZkTN0k9zH+ovoLlTdJnDS1AbfbcuowiM4pCKSTOclNibS4f4J4cbv2m7O7y8NTOQ==}
-+    engines: {node: '>=12'}
-+    peerDependencies:
-+      d3-selection: 2 - 3
-+
-+  d3-zoom@3.0.1:
-+    resolution: {integrity: sha512-kfjD3BDQu/FOatpZ6JdMSyIoDwTxIpI29ySTI2J5ZlDaH1WbuJGQJ2Q9oJkWTEZEW98j6idezoomSD3Cn2zwiw==}
-+    engines: {node: '>=12'}
-+
-   data-urls@7.0.0:
-     resolution: {integrity: sha512-23XHcCF+coGYevirZceTVD7NdJOqVn+49IHyxgszm+JIiHLoB2TkmPtsYkNWT1pvRSGkc35L6NHs0yHkN2SumA==}
-     engines: {node: ^20.19.0 || ^22.12.0 || >=24.0.0}
-@@ -13115,6 +13221,21 @@ packages:
-   zod@4.6.7:
-     resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
- 
-+  zustand@4.5.7:
-+    resolution: {integrity: sha512-CHOUy7mu3lbD6o6LJLfllpjkzhHXSBlX8B9+qPddUsIfeF5S/UZ5q0kmCsnRqT1UHFQZchNFDDzMbQsuesHWlw==}
-+    engines: {node: '>=12.7.0'}
-+    peerDependencies:
-+      '@types/react': '>=16.8'
-+      immer: '>=9.0.6'
-+      react: '>=16.8'
-+    peerDependenciesMeta:
-+      '@types/react':
-+        optional: true
-+      immer:
-+        optional: true
-+      react:
-+        optional: true
-+
-   zustand@5.0.14:
-     resolution: {integrity: sha512-/8tAspM5LMPr28b3fwLYrtdj77ECpfZviaP75CMTnwO8ISyaE4GDIG/9rDDYq/cH9D2Xw2A2RXglLInmVBQB/g==}
-     engines: {node: '>=12.20.0'}
-@@ -17406,6 +17527,27 @@ snapshots:
- 
-   '@types/culori@4.0.1': {}
- 
-+  '@types/d3-color@3.1.3': {}
-+
-+  '@types/d3-drag@3.0.7':
-+    dependencies:
-+      '@types/d3-selection': 3.0.14
-+
-+  '@types/d3-interpolate@3.0.4':
-+    dependencies:
-+      '@types/d3-color': 3.1.3
-+
-+  '@types/d3-selection@3.0.14': {}
-+
-+  '@types/d3-transition@3.0.9':
-+    dependencies:
-+      '@types/d3-selection': 3.0.14
-+
-+  '@types/d3-zoom@3.0.9':
-+    dependencies:
-+      '@types/d3-interpolate': 3.0.4
-+      '@types/d3-selection': 3.0.14
-+
-   '@types/debug@4.1.13':
-     dependencies:
-       '@types/ms': 2.1.0
-@@ -17883,6 +18025,31 @@ snapshots:
- 
-   '@xmldom/xmldom@0.9.12': {}
- 
-+  '@xyflow/react@12.12.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
-+    dependencies:
-+      '@xyflow/system': 0.0.84
-+      classcat: 5.0.5
-+      react: 19.3.0
-+      react-dom: 19.3.0(react@19.3.0)
-+      zustand: 4.5.7(@types/react@19.3.0)(react@19.3.0)
-+    optionalDependencies:
-+      '@types/react': 19.3.0
-+      '@types/react-dom': 19.3.0(@types/react@19.3.0)
-+    transitivePeerDependencies:
-+      - immer
-+
-+  '@xyflow/system@0.0.84':
-+    dependencies:
-+      '@types/d3-drag': 3.0.7
-+      '@types/d3-interpolate': 3.0.4
-+      '@types/d3-selection': 3.0.14
-+      '@types/d3-transition': 3.0.9
-+      '@types/d3-zoom': 3.0.9
-+      d3-drag: 3.0.1
-+      d3-interpolate: 3.0.2
-+      d3-selection: 3.0.1
-+      d3-zoom: 3.0.1
-+
-   '@yuku-core/binding-android-arm64@0.19.0':
-     optional: true
- 
-@@ -18604,6 +18771,8 @@ snapshots:
-     dependencies:
-       clsx: 2.1.1
- 
-+  classcat@5.0.5: {}
-+
-   cli-cursor@2.1.0:
-     dependencies:
-       restore-cursor: 2.0.0
-@@ -18834,6 +19003,42 @@ snapshots:
- 
-   culori@4.0.2: {}
- 
-+  d3-color@3.1.1: {}
-+
-+  d3-dispatch@3.0.2: {}
-+
-+  d3-drag@3.0.1:
-+    dependencies:
-+      d3-dispatch: 3.0.2
-+      d3-selection: 3.0.1
-+
-+  d3-ease@3.0.2: {}
-+
-+  d3-interpolate@3.0.2:
-+    dependencies:
-+      d3-color: 3.1.1
-+
-+  d3-selection@3.0.1: {}
-+
-+  d3-timer@3.0.2: {}
-+
-+  d3-transition@3.0.2(d3-selection@3.0.1):
-+    dependencies:
-+      d3-color: 3.1.1
-+      d3-dispatch: 3.0.2
-+      d3-ease: 3.0.2
-+      d3-interpolate: 3.0.2
-+      d3-selection: 3.0.1
-+      d3-timer: 3.0.2
-+
-+  d3-zoom@3.0.1:
-+    dependencies:
-+      d3-dispatch: 3.0.2
-+      d3-drag: 3.0.1
-+      d3-interpolate: 3.0.2
-+      d3-selection: 3.0.1
-+      d3-transition: 3.0.2(d3-selection@3.0.1)
-+
-   data-urls@7.0.0(@noble/hashes@1.8.0):
-     dependencies:
-       whatwg-mimetype: 5.0.0
-@@ -24246,6 +24451,13 @@ snapshots:
- 
-   zod@4.6.7: {}
- 
-+  zustand@4.5.7(@types/react@19.3.0)(react@19.3.0):
-+    dependencies:
-+      use-sync-external-store: 1.6.0(react@19.3.0)
-+    optionalDependencies:
-+      '@types/react': 19.3.0
-+      react: 19.3.0
-+
-   zustand@5.0.14(@types/react@19.3.0)(react@19.3.0)(use-sync-external-store@1.6.0(react@19.3.0)):
-     optionalDependencies:
-       '@types/react': 19.3.0
