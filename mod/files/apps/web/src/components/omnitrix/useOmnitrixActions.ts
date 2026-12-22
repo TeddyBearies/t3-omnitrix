@@ -39,6 +39,9 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
+import { readOmnitrixConfig } from "~/omnitrixConfig";
+import { useRightPanelStore } from "~/rightPanelStore";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useLowestQuotaPercent } from "../usage/UsageHoverPreview";
 import { usageReserveEntries, usageReserveEnvironmentsAtom } from "../usage/usageReserveState";
 import {
@@ -464,6 +467,21 @@ export function useOmnitrixActions(params: UseOmnitrixActionsParams) {
       ...(shownThreadRef
         ? { openBrainstorm: () => openBrainstormForThread(shownThreadRef) }
         : {}),
+      openTester: readOmnitrixConfig().modules.appTester.enabled
+        ? () => {
+            if (activeThread) {
+              useRightPanelStore
+                .getState()
+                .open(
+                  scopeThreadRef(
+                    activeThread.environmentId as EnvironmentId,
+                    activeThread.threadId as ThreadId,
+                  ),
+                  "tester",
+                );
+            }
+          }
+        : undefined,
       openUsage: (manage) => {
         void navigate({
           to: "/usage",

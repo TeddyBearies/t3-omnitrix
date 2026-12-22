@@ -37,6 +37,7 @@ import {
 import { OmnitrixBrainstormSection } from "./omnitrix/OmnitrixBrainstormSection";
 import { OmnitrixJetrayLinkButton, OmnitrixJetraySection } from "./omnitrix/OmnitrixJetraySection";
 import { OmnitrixOpenDesignSection } from "./omnitrix/OmnitrixOpenDesignSection";
+import { OmnitrixTesterSection } from "./omnitrix/OmnitrixTesterSection";
 import { omnitrixPageLabel, OmnitrixSettingsRail } from "./omnitrix/OmnitrixSettingsRail";
 import { OmnitrixNotchPreview, OmnitrixWatchPreview } from "./omnitrix/OmnitrixSurfacePreview";
 import {
@@ -552,6 +553,9 @@ function FeaturesPage({ controller }: { readonly controller: OmnitrixSettingsCon
               .filter((feature) => feature.group === group)
               .map((feature) => (
                 <FeatureCard key={feature.id} controller={controller} feature={feature}>
+                  {feature.id === "testerCore" && isFeatureEnabled(feature, controller.state) ? (
+                    <OmnitrixTesterSection />
+                  ) : null}
                   {feature.id === "pooledUsage" ? (
                     <div className="flex flex-wrap gap-2">
                       <Button

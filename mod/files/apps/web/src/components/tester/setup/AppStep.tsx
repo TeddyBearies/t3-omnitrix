@@ -1,0 +1,269 @@
+import type { TesterAuthProfile, TesterSetup, TesterTargetDescriptor } from "@t3tools/contracts";
+import { useGT } from "gt-react";
+import {
+  AppWindowIcon,
+  GlobeIcon,
+  type LucideIcon,
+  RefreshCwIcon,
+  SmartphoneIcon,
+} from "lucide-react";
+import { useState } from "react";
+
+import { Alert, AlertAction, AlertDescription } from "~/components/ui/alert";
+import { Button } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select";
+import type { TesterAnswer, TesterSetupPatch } from "~/testerPreferencesStore";
+import { CardChoices, ChoiceCard, Field, Group, Segments } from "../parts";
+import { hasAddress, isDevice, outsideSite, targetPatch } from "./setupFlow.logic";
+
+const OWN_ADDRESS = "own-address";
+const MAX_UNRELATED = 2;
+const SIGNED_OUT = "signed-out";
+
+function targetIcon(target: TesterTargetDescriptor): LucideIcon {
+  if (isDevice(target.kind)) return SmartphoneIcon;
+  return target.kind === "web" || target.kind === "mobile-web" ? GlobeIcon : AppWindowIcon;
+}
+
+export function AppStep(props: {
+  readonly setup: TesterSetup;
+  readonly targets: ReadonlyArray<TesterTargetDescriptor>;
+  readonly signIns: ReadonlyArray<TesterAuthProfile>;
+  readonly busy: boolean;
+  readonly onAnswer: (patch: TesterSetupPatch, chosen: ReadonlyArray<TesterAnswer>) => void;
+  readonly onLookAgain: () => void;
+  readonly onAskAgentToStartApp: (() => void) | null;
+  readonly onOpenDevices: () => void;
+  readonly onSignIn: () => void;
+}) {
+  const gt = useGT();
+  const { setup, targets, onAnswer } = props;
+  const listed = targets.find((target) => target.id === setup.targetId && target.available);
+  const selected = listed?.id ?? OWN_ADDRESS;
+  const site = outsideSite(setup);
+  // Apps with no tie to this project are mostly other people's servers, so they start folded.
+  const isUnrelated = (target: TesterTargetDescriptor) =>
+    target.source === "configured" && target.id !== selected;
+  const unrelated = targets.filter(isUnrelated);
+  const [showAll, setShowAll] = useState(false);
+  const folded = !showAll && unrelated.length > MAX_UNRELATED;
+  const shown = folded ? targets.filter((target) => !isUnrelated(target)) : targets;
+
+  const nothingRunning =
+    !setup.url.trim() && !targets.some((target) => target.available && !isUnrelated(target));
+
+  const choose = (id: string) => {
+    const target = targets.find((candidate) => candidate.id === id);
+    if (target) {
+      onAnswer(targetPatch(target), ["app"]);
+      return;
+    }
+    onAnswer(
+      {
+        surfaceKind: "web",
+        targetId: undefined,
+        deviceId: undefined,
+        deviceHostId: undefined,
+        ...(hasAddress(setup.surfaceKind) ? {} : { url: "" }),
+      },
+      ["app"],
+    );
+  };
+
+  return (
+    <div className="space-y-5">
+      {nothingRunning ? (
+        <Alert>
+          <AppWindowIcon />
+          <AlertDescription>
+            {props.onAskAgentToStartApp
+              ? gt(
+                  "This project's app isn't running yet. Your coding agent can start it: send the message, then choose Look again.",
+                )
+              : gt("This project's app isn't running yet. Start it, then choose Look again.")}
+          </AlertDescription>
+          {props.onAskAgentToStartApp ? (
+            <AlertAction>
+              <Button size="xs" variant="outline" onClick={props.onAskAgentToStartApp}>
+                {gt("Write the message")}
+              </Button>
+            </AlertAction>
+          ) : null}
+        </Alert>
+      ) : null}
+      <CardChoices label={gt("App")} value={selected} onChange={choose}>
+        {shown.map((target) => (
+          <ChoiceCard
+            key={target.id}
+            value={target.id}
+            title={target.label}
+            detail={target.available ? target.detail : (target.setupHint ?? target.detail)}
+            icon={targetIcon(target)}
+            disabled={!target.available}
+            {...(target.available
+              ? {}
+              : { status: { tone: "attention" as const, text: gt("Not running") } })}
+          />
+        ))}
+        <ChoiceCard
+          value={OWN_ADDRESS}
+          title={gt("Another address")}
+          detail={gt("Any website, or an app on this computer")}
+          icon={GlobeIcon}
+        />
+      </CardChoices>
+
+      {selected === OWN_ADDRESS ? (
+        <Field label={gt("Address")}>
+          {({ id }) => (
+            <Input
+              id={id}
+              value={setup.url}
+              inputMode="url"
+              autoCapitalize="off"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="localhost:3000"
+              onChange={(event) =>
+                onAnswer({ surfaceKind: "web", targetId: undefined, url: event.target.value }, [
+                  "app",
+                ])
+              }
+            />
+          )}
+        </Field>
+      ) : null}
+
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" onClick={props.onLookAgain}>
+          <RefreshCwIcon />
+          {gt("Look again")}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={props.onOpenDevices}>
+          <SmartphoneIcon />
+          {gt("Start a phone simulator")}
+        </Button>
+        {folded ? (
+          <Button
+            size="sm"
+            variant="ghost-muted"
+            className="-ms-2.5"
+            onClick={() => setShowAll(true)}
+          >
+            {gt("Show {count} other running apps", { count: unrelated.length })}
+          </Button>
+        ) : null}
+      </div>
+
+      {site ? (
+        <Group
+          title={gt("{site} isn't on this computer", { site: new URL(site).host })}
+          help={gt("Only test sites you're allowed to. Buttons there may do real things.")}
+        >
+          <CardChoices
+            label={gt("What Juryrigg may do on this site")}
+            value={
+              setup.observationOnly ? "look" : setup.allowedOrigins.includes(site) ? "use" : null
+            }
+            onChange={(value) =>
+              onAnswer(
+                value === "look"
+                  ? { observationOnly: true }
+                  : {
+                      observationOnly: false,
+                      allowedOrigins: [...new Set([...setup.allowedOrigins, site])],
+                    },
+                [],
+              )
+            }
+          >
+            <ChoiceCard
+              value="look"
+              title={gt("Look only")}
+              detail={gt("No clicks or typing. It checks what's already on screen")}
+            />
+            <ChoiceCard
+              value="use"
+              title={gt("Use the site normally")}
+              detail={gt("It can click, type and submit")}
+            />
+          </CardChoices>
+        </Group>
+      ) : null}
+
+      {hasAddress(setup.surfaceKind) ? (
+        <>
+          <Group title={gt("Screen size")}>
+            <Segments
+              label={gt("Screen size")}
+              value={setup.viewport}
+              onChange={(viewport) => onAnswer({ viewport }, ["screen"])}
+              options={[
+                { value: "desktop", label: gt("Desktop") },
+                { value: "mobile-web", label: gt("Phone") },
+                { value: "both", label: gt("Both") },
+              ]}
+            />
+          </Group>
+          <Group
+            title={gt("Sign-in")}
+            help={gt(
+              "Sign in once yourself and Juryrigg starts from there. No AI sees your password.",
+            )}
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              {props.signIns.length > 0 ? (
+                <Select
+                  value={setup.authProfileId ?? SIGNED_OUT}
+                  onValueChange={(value) =>
+                    onAnswer(
+                      {
+                        authProfileId:
+                          value === SIGNED_OUT || value === null ? null : String(value),
+                      },
+                      [],
+                    )
+                  }
+                >
+                  <SelectTrigger size="sm" className="w-auto" aria-label={gt("Sign-in")}>
+                    <SelectValue>
+                      {(value: string) =>
+                        props.signIns.find((profile) => profile.id === value)?.name ??
+                        gt("Start signed out")
+                      }
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup>
+                    <SelectItem value={SIGNED_OUT}>{gt("Start signed out")}</SelectItem>
+                    {props.signIns.map((profile) => (
+                      <SelectItem key={profile.id} value={profile.id}>
+                        {profile.name}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              ) : (
+                <span className="text-foreground text-sm">{gt("Start signed out")}</span>
+              )}
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={props.busy || !setup.url.trim()}
+                onClick={props.onSignIn}
+              >
+                {props.signIns.length > 0 ? gt("Add a sign-in") : gt("Sign in now")}
+              </Button>
+            </div>
+          </Group>
+        </>
+      ) : null}
+    </div>
+  );
+}

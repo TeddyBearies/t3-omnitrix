@@ -8,6 +8,7 @@ import {
   dockWatchAnchor,
   dragWatchAnchor,
   isOpeningClick,
+  liftWatchAnchor,
   resolveWatchAlertState,
   watchHoverHint,
   yieldedWatchChip,
@@ -103,5 +104,20 @@ describe("isOpeningClick", () => {
     expect(isOpeningClick(1000, 1000 + WATCH_OPEN_CLICK_GUARD_MS + 1)).toBe(false);
     expect(isOpeningClick(0, 100)).toBe(false);
     expect(isOpeningClick(1000, 900)).toBe(false);
+  });
+});
+
+describe("liftWatchAnchor", () => {
+  const corner = { right: WATCH_CLOSED_MARGIN, bottom: WATCH_CLOSED_MARGIN };
+  const bar = { left: 900, right: 1280, top: 740, bottom: 800 };
+
+  it("sits above a bar of buttons it would cover, and nowhere else", () => {
+    expect(liftWatchAnchor(corner, viewport, [bar])).toEqual({
+      right: WATCH_CLOSED_MARGIN,
+      bottom: 60 + WATCH_CLOSED_MARGIN,
+    });
+    expect(liftWatchAnchor(corner, viewport, [])).toBe(corner);
+    const elsewhere = { right: 1000, bottom: WATCH_CLOSED_MARGIN };
+    expect(liftWatchAnchor(elsewhere, viewport, [bar])).toBe(elsewhere);
   });
 });

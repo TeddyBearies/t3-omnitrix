@@ -175,6 +175,23 @@ export const OMNITRIX_FEATURE_SPECS: readonly FeatureCheckSpec[] = [
     },
   },
   {
+    id: "appTester",
+    name: "App Tester",
+    files: [
+      "packages/contracts/src/tester.ts",
+      "apps/server/src/tester/TesterService.ts",
+      "apps/server/src/tester/OracleSidecar.ts",
+      "apps/server/src/tester/LoopController.ts",
+      "apps/server/src/tester/vision/OmnitrixVisionAgent.ts",
+      "apps/server/src/tester/providers/PlaywrightProvider.ts",
+      "apps/web/src/components/tester/TesterPanel.tsx",
+    ],
+    marker: {
+      file: "apps/server/src/tester/TesterService.ts",
+      pattern: "class TesterService",
+    },
+  },
+  {
     id: "usageReserves",
     name: "Usage Reserves & Quota Guardrails",
     files: [

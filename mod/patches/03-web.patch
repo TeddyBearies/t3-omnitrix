@@ -104,11 +104,37 @@ index b6f422c5d68f4dd5bbcd95b1cd66812745957462..3e4313493c19da38da4ef5b38b6cf011
 +    ? import("./omnitrixDialMain").then(({ startup }) => startup)
 +    : import("./main").then(({ startup }) => startup)
 +).catch(showBootError);
+diff --git a/apps/web/src/browser/ServerBrowserSurface.tsx b/apps/web/src/browser/ServerBrowserSurface.tsx
+index 868da347164ab460430c7d37ee55f6819e31bc07..0c9e530df2093bdbad91f680687adc7cbacb97c0 100644
+--- a/apps/web/src/browser/ServerBrowserSurface.tsx
++++ b/apps/web/src/browser/ServerBrowserSurface.tsx
+@@ -51,6 +51,8 @@ export interface ServerBrowserHandle {
+   readonly reload: (options?: { readonly ignoreCache?: boolean }) => void;
+   readonly stopLoading: () => void;
+   readonly viewport: (setting: PreviewViewportSetting) => void;
++  readonly takeControl: () => void;
++  readonly releaseControl: () => void;
+   readonly canvas: () => HTMLCanvasElement | null;
+ }
+ 
+@@ -325,6 +327,8 @@ export function ServerBrowserSurface(props: {
+         send({ type: "reload", ...(options?.ignoreCache ? { ignoreCache: true } : {}) }),
+       stopLoading: () => send({ type: "stopLoading" }),
+       viewport: (setting) => send({ type: "viewport", setting }),
++      takeControl: () => send({ type: "takeControl" }),
++      releaseControl: () => send({ type: "releaseControl" }),
+       canvas: () => (!pdfUrl && hasFrameRef.current ? canvasRef.current : null),
+     }),
+     [pdfUrl, send],
 diff --git a/apps/web/src/closedViewStore.ts b/apps/web/src/closedViewStore.ts
-index 2578922db3d1187e29106e29e20d19129d23c8d1..7ccf6fa367faf20435bdafcf3823b1e098404f3c 100644
+index 2578922db3d1187e29106e29e20d19129d23c8d1..a01a3e4325e95ab94b5047bd6de0b276a7c88041 100644
 --- a/apps/web/src/closedViewStore.ts
 +++ b/apps/web/src/closedViewStore.ts
-@@ -63,6 +63,7 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
+@@ -60,9 +60,11 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
+   const surface = view.surface;
+   if (!surface || typeof surface.id !== "string") return false;
+   switch (surface.kind) {
++    case "tester":
      case "diff":
      case "files":
      case "pull-requests":
@@ -575,7 +601,7 @@ index f6062475ac25b09d5adc5ff71b6bec1872b6f2ef..9d4b646d9f6be63ed6ad8dcb0ec9618e
        chip
      ) : (
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..9f0c68b3983ba3e03346c64b38099f257a59790b 100644
+index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..6f2b686a381797910613066b128ef610b0efd700 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
 @@ -1,3 +1,5 @@
@@ -608,7 +634,16 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..9f0c68b3983ba3e03346c64b38099f25
  import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
  import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
  import {
-@@ -2418,8 +2423,10 @@ export default function ChatView(props: ChatViewProps) {
+@@ -312,6 +317,8 @@ import { useSideChat } from "./chat/useSideChat";
+ import { useRemoteOpenState } from "~/remoteOpen";
+ import { shouldShowOpenInPicker } from "./chat/OpenInPicker.logic";
+ import { useOpenFavoriteEditorShortcut } from "./chat/OpenInPickerShortcut";
++import { TesterHeaderButton } from "./tester/TesterHeaderButton";
++import { useOmnitrixConfig } from "~/omnitrixConfig";
+ import {
+   PanelLayoutControls,
+   type PanelLayoutControlsProps,
+@@ -2418,9 +2425,13 @@ export default function ChatView(props: ChatViewProps) {
          branchPullRequest: activeThreadShell?.branchPullRequest ?? activeThread.branchPullRequest,
        })
      : null;
@@ -617,9 +652,12 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..9f0c68b3983ba3e03346c64b38099f25
      activateRightPanelSurfaceStable,
 +    addBrainstormSurfaceStable,
      addDeviceSurfaceStable,
++    addTesterSurfaceStable,
++    toggleTesterPanelStable,
      addDiffSurfaceStable,
      addFilesSurfaceStable,
-@@ -3247,37 +3254,50 @@ export default function ChatView(props: ChatViewProps) {
+     addPullRequestSurfaceStable,
+@@ -3247,37 +3258,50 @@ export default function ChatView(props: ChatViewProps) {
      );
  
    const pendingSidebarFileDrops = useSidebarPendingFileDropStore((state) => state.pending);
@@ -684,7 +722,33 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..9f0c68b3983ba3e03346c64b38099f25
    ]);
  
    const addDroppedFilesToComposer = useStableCallback(
-@@ -3438,12 +3458,32 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3366,11 +3390,21 @@ export default function ChatView(props: ChatViewProps) {
+     onToggleThreadPanel: toggleThreadPanelStable,
+     onToggleRightPanel: toggleRightPanelStable,
+   } satisfies PanelLayoutControlsProps;
++  const omnitrixConfig = useOmnitrixConfig();
++  const testerEnabled = omnitrixConfig.modules.appTester.enabled;
+   const panelToggleControls = (
+-    <PanelLayoutControls
+-      {...panelToggleControlProps}
+-      showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
+-    />
++    <div className="flex h-full shrink-0 items-center gap-1">
++      <TesterHeaderButton
++        threadRef={activeThreadRef}
++        open={rightPanelOpen && activeRightPanelSurface?.kind === "tester"}
++        shortcutLabel={shortcutLabelForCommand(keybindings, "tester.toggle")}
++        onToggle={toggleTesterPanelStable}
++      />
++      <PanelLayoutControls
++        {...panelToggleControlProps}
++        showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
++      />
++    </div>
+   );
+   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
+   const panelLayoutControls = (
+@@ -3438,12 +3472,32 @@ export default function ChatView(props: ChatViewProps) {
              ) : null}
              {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
              {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
@@ -717,7 +781,7 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..9f0c68b3983ba3e03346c64b38099f25
                activeProject={activeProject ?? null}
                parentThreadLink={headerParentThreadLink}
                onOpenThread={onOpenRelatedThreadStable}
-@@ -3697,6 +3737,13 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3697,6 +3751,13 @@ export default function ChatView(props: ChatViewProps) {
                                  }
                                />
                              ) : null}
@@ -731,21 +795,38 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..9f0c68b3983ba3e03346c64b38099f25
                              {!composerMounted ? null : (
                                <ChatComposer
                                  canOperateThread={canOperateThread}
-@@ -4108,6 +4155,9 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4108,6 +4169,10 @@ export default function ChatView(props: ChatViewProps) {
            onAddPullRequest={addPullRequestSurfaceStable}
            onAddPullRequests={addPullRequestsSurfaceStable}
            onAddDevice={addDeviceSurfaceStable}
++          onAddTester={testerEnabled ? addTesterSurfaceStable : undefined}
 +          onAddBrainstorm={
 +            omnitrixConfig.modules.brainstorm.enabled ? addBrainstormSurfaceStable : undefined
 +          }
            onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
            browserAvailable={canOperatePreview && browserAvailable}
            terminalAvailable={activeProject !== null && canOperateTerminal}
+@@ -4116,6 +4181,7 @@ export default function ChatView(props: ChatViewProps) {
+           pullRequestAvailable={pullRequestSurfaceAvailable}
+           pullRequestsAvailable={linkedItemsSurfaceAvailable}
+           deviceAvailable={activeThreadRef !== null}
++          testerAvailable={testerEnabled && activeThreadRef !== null}
+           sideChatAvailable={sideChat.available}
+           sideChatDisabledReason={sideChatDisabledReason}
+         >
 diff --git a/apps/web/src/components/CommandPalette.tsx b/apps/web/src/components/CommandPalette.tsx
-index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..f127dfa2682db97407689fb3af1a5e75cbafa7f9 100644
+index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..cdc891f25b797b4807682f3c6ee00afc264b3c3e 100644
 --- a/apps/web/src/components/CommandPalette.tsx
 +++ b/apps/web/src/components/CommandPalette.tsx
-@@ -61,11 +61,13 @@ import {
+@@ -1,6 +1,7 @@
+ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+ import { decodeMsg, msg, T, useGT, useMessages, Var } from "gt-react";
+ import { m, type MessageResolver } from "../i18n/messages";
++import { useOmnitrixConfig } from "~/omnitrixConfig";
+ import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
+ import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
+ import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
+@@ -61,11 +62,13 @@ import {
  import { useLocation, useNavigate } from "@tanstack/react-router";
  import {
    ArrowLeftIcon,
@@ -759,7 +840,15 @@ index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..f127dfa2682db97407689fb3af1a5e75
    FileSearchIcon,
    FolderGit2Icon,
    FolderIcon,
-@@ -98,7 +100,7 @@ import {
+@@ -84,6 +87,7 @@ import {
+   TextSearchIcon,
+   UserPlusIcon,
+ } from "lucide-react";
++import { JuryriggIcon } from "./tester/Juryrigg";
+ import { openThreadFind } from "./chat/threadFindStore";
+ import { dispatchPreviewAction } from "./preview/previewActionBus";
+ import { previewBridge } from "./preview/previewBridge";
+@@ -98,7 +102,7 @@ import {
    type ReactNode,
  } from "react";
  import type { LegendListRef } from "@legendapp/list/react";
@@ -768,7 +857,7 @@ index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..f127dfa2682db97407689fb3af1a5e75
  
  import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
  import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
-@@ -115,12 +117,14 @@ import {
+@@ -115,12 +119,14 @@ import {
    promptLinkRepositoryOf,
  } from "./promptLinks/copyPromptLink";
  import { useClientSettings } from "../hooks/useSettings";
@@ -783,7 +872,7 @@ index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..f127dfa2682db97407689fb3af1a5e75
  import { useEnvironmentQuery } from "../state/query";
  import { serverEnvironment } from "../state/server";
  import { threadEnvironment } from "../state/threads";
-@@ -292,6 +296,7 @@ import { readIssueListPreferences } from "~/components/issue/issueListPreference
+@@ -292,6 +298,7 @@ import { readIssueListPreferences } from "~/components/issue/issueListPreference
  import { IssueGlyph } from "~/components/issue/issuePresentation";
  import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
  import { threadRecentUse } from "@t3tools/shared/paletteSearch";
@@ -791,7 +880,15 @@ index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..f127dfa2682db97407689fb3af1a5e75
  
  const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
  const ADD_PROJECT_ENTRY_GROUP = "add-project";
-@@ -724,6 +729,7 @@ function OpenCommandPaletteDialog(props: {
+@@ -497,6 +504,7 @@ function OpenCommandPaletteDialog(props: {
+     reportFailure: false,
+   });
+   const { environments } = useEnvironments();
++  const omnitrixConfig = useOmnitrixConfig();
+   const desktopLocalBootstraps = useDesktopLocalBootstraps();
+   const primaryEnvironmentId = usePrimaryEnvironmentId();
+   const availableSettingsSearchItems = useAvailableSettingsSearchItems();
+@@ -724,6 +732,7 @@ function OpenCommandPaletteDialog(props: {
      : activeDraftThread
        ? scopeThreadRef(activeDraftThread.environmentId, activeDraftThread.threadId)
        : null;
@@ -799,7 +896,7 @@ index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..f127dfa2682db97407689fb3af1a5e75
    const activeThreadPreviewOpen = useRightPanelStore(
      (state) => selectActiveRightPanel(state.byThreadKey, previewPanelThreadRef) === "preview",
    );
-@@ -748,6 +754,26 @@ function OpenCommandPaletteDialog(props: {
+@@ -748,6 +757,26 @@ function OpenCommandPaletteDialog(props: {
    const canTriage =
      useAtomValue(serverEnvironment.prepareTriage.permissionAtom(triageEnvironmentId)) &&
      supportsTriage(triageEnvironmentId);
@@ -826,7 +923,7 @@ index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..f127dfa2682db97407689fb3af1a5e75
    const currentProject = resolveCommandPaletteProject(
      projectByKey,
      currentProjectEnvironmentId,
-@@ -1405,6 +1431,33 @@ function OpenCommandPaletteDialog(props: {
+@@ -1405,6 +1434,33 @@ function OpenCommandPaletteDialog(props: {
      });
    }
  
@@ -860,7 +957,7 @@ index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..f127dfa2682db97407689fb3af1a5e75
    if (activeThreadKey !== null && supportsThreadFind) {
      actionItems.push({
        kind: "action",
-@@ -1433,6 +1486,20 @@ function OpenCommandPaletteDialog(props: {
+@@ -1433,6 +1489,20 @@ function OpenCommandPaletteDialog(props: {
      });
    }
  
@@ -881,6 +978,40 @@ index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..f127dfa2682db97407689fb3af1a5e75
    if (portForwardItem) actionItems.push(portForwardItem);
  
    const promptLinkTarget = paletteRouteTarget
+@@ -1548,6 +1618,33 @@ function OpenCommandPaletteDialog(props: {
+     });
+   }
+ 
++  if (activeThread !== null && omnitrixConfig.modules.appTester.enabled) {
++    const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
++    actionItems.push({
++      kind: "action",
++      value: "action:open-app-tester",
++      searchTerms: [
++        "juryrigg",
++        "jury rigg",
++        "app tester",
++        "tester",
++        "test",
++        "playwright",
++        "vision",
++        "qa",
++        "bugs",
++        "e2e",
++        "loop",
++      ],
++      title: gt("Open Juryrigg Tester"),
++      shortcutCommand: "tester.toggle",
++      icon: <JuryriggIcon className={ITEM_ICON_CLASS} />,
++      run: async () => {
++        useRightPanelStore.getState().open(threadRef, "tester");
++      },
++    });
++  }
++
+   if (activeThread !== null) {
+     const thread = activeThread;
+     actionItems.push({
 diff --git a/apps/web/src/components/NoActiveThreadState.tsx b/apps/web/src/components/NoActiveThreadState.tsx
 index 00838ac76e2c101949613c6da4c567f82370cb77..2c09b7801ed2c0319129367bfb74b9faf53a8589 100644
 --- a/apps/web/src/components/NoActiveThreadState.tsx
@@ -934,7 +1065,7 @@ index 0ecc4ece2d0c22889694e468f5221a92d4b279aa..b63df4a964972ee1913f3dad8ecef225
          <span className="flex pointer-fine:invisible pointer-fine:in-data-highlighted:visible">
            {props.settings}
 diff --git a/apps/web/src/components/RightPanelTabs.tsx b/apps/web/src/components/RightPanelTabs.tsx
-index 2ce8f22f63f5e88da3858d49f1aa088d88da84d9..5cc7adc866f735dbaaa14db1a4b3a7d6a97843e0 100644
+index 2ce8f22f63f5e88da3858d49f1aa088d88da84d9..3c37dff5604e5558b854423cc5b99645a0adb7c8 100644
 --- a/apps/web/src/components/RightPanelTabs.tsx
 +++ b/apps/web/src/components/RightPanelTabs.tsx
 @@ -39,6 +39,7 @@ import { restrictToFirstScrollableAncestor, restrictToHorizontalAxis } from "@dn
@@ -945,28 +1076,83 @@ index 2ce8f22f63f5e88da3858d49f1aa088d88da84d9..5cc7adc866f735dbaaa14db1a4b3a7d6
    CircleDotIcon,
    Smartphone,
    ChevronDown,
-@@ -149,6 +150,8 @@ export interface RightPanelTabsProps {
+@@ -53,6 +54,7 @@ import {
+   Volume2Icon,
+   VolumeOffIcon,
+ } from "lucide-react";
++import { JuryriggIcon } from "./tester/Juryrigg";
+ import {
+   type KeyboardEvent as ReactKeyboardEvent,
+   type MouseEvent as ReactMouseEvent,
+@@ -149,6 +151,9 @@ export interface RightPanelTabsProps {
    onAddPullRequest: () => void;
    onAddPullRequests: () => void;
    onAddDevice: () => void;
++  onAddTester?: (() => void) | undefined;
 +  /** Absent when Brainstorm is turned off in Omnitrix settings. */
 +  onAddBrainstorm?: (() => void) | undefined;
    /** Absent where side chats are not offered. */
    onAddSideChat?: (() => void) | undefined;
    browserAvailable: boolean;
-@@ -333,6 +336,8 @@ function RightPanelEmptyState(props: {
+@@ -158,6 +163,7 @@ export interface RightPanelTabsProps {
+   pullRequestAvailable: boolean;
+   pullRequestsAvailable: boolean;
+   deviceAvailable: boolean;
++  testerAvailable?: boolean | undefined;
+   sideChatAvailable?: boolean;
+   /** Overrides the default reason while side chats are available but cannot start. */
+   sideChatDisabledReason?: string | null;
+@@ -187,6 +193,7 @@ const SURFACE_DISABLED_REASONS = {
+   pullRequest: msg("This thread's branch has no pull request yet."),
+   pullRequests: msg("This thread has no linked items."),
+   device: msg("Devices are only available from a thread."),
++  tester: msg("Enable Juryrigg Tester in Omnitrix settings to run tests."),
+   sideChat: msg("Side chats start after the first message."),
+ } as const;
+ 
+@@ -212,6 +219,7 @@ const SURFACE_UNAVAILABLE_HINTS = {
+   pullRequest: msg("No pull request on this branch yet."),
+   pullRequests: msg("No linked items available."),
+   device: msg("Available from a thread."),
++  tester: msg("Enable Juryrigg Tester in Omnitrix settings."),
+   sideChat: msg("Available after the first message."),
+ } as const;
+ 
+@@ -333,6 +341,9 @@ function RightPanelEmptyState(props: {
    onAddPullRequest: () => void;
    onAddPullRequests: () => void;
    onAddDevice: () => void;
++  onAddTester?: (() => void) | undefined;
 +  /** Absent when Brainstorm is turned off in Omnitrix settings. */
 +  onAddBrainstorm?: (() => void) | undefined;
    /** Absent where side chats are not offered. */
    onAddSideChat?: (() => void) | undefined;
    browserAvailable: boolean;
-@@ -407,6 +412,19 @@ function RightPanelEmptyState(props: {
+@@ -342,6 +353,7 @@ function RightPanelEmptyState(props: {
+   pullRequestAvailable: boolean;
+   pullRequestsAvailable: boolean;
+   deviceAvailable: boolean;
++  testerAvailable?: boolean | undefined;
+   sideChatAvailable: boolean;
+   sideChatDisabledReason: string | null;
+ }) {
+@@ -407,6 +419,32 @@ function RightPanelEmptyState(props: {
        disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
        onClick: props.onAddDevice,
      },
++    ...(props.onAddTester
++      ? [
++          {
++            label: msg("Juryrigg Tester"),
++            description: msg("Test the app you're building and fix the bugs it finds."),
++            icon: JuryriggIcon,
++            shortcut: "Y",
++            available: props.testerAvailable === true,
++            disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.tester),
++            onClick: props.onAddTester,
++          },
++        ]
++      : []),
 +    ...(props.onAddBrainstorm
 +      ? [
 +          {
@@ -983,7 +1169,16 @@ index 2ce8f22f63f5e88da3858d49f1aa088d88da84d9..5cc7adc866f735dbaaa14db1a4b3a7d6
      ...(props.onAddSideChat
        ? [
            {
-@@ -614,6 +632,8 @@ function surfaceTitle(
+@@ -590,6 +628,8 @@ function surfaceTitle(
+   resolve: MessageResolver = m,
+ ): string {
+   switch (surface.kind) {
++    case "tester":
++      return resolve(msg("Juryrigg Tester"));
+     case "diff":
+       return resolve(msg("Diff"));
+     case "files":
+@@ -614,6 +654,8 @@ function surfaceTitle(
        return surface.title ?? surface.target?.name ?? resolve(msg("Device"));
      case "side-chat":
        return resolve(msg("Side chat"));
@@ -992,7 +1187,16 @@ index 2ce8f22f63f5e88da3858d49f1aa088d88da84d9..5cc7adc866f735dbaaa14db1a4b3a7d6
      case "preview": {
        const snapshot = surface.resourceId ? sessions[surface.resourceId] : null;
        if (!snapshot || snapshot.navStatus._tag === "Idle") return resolve(msg("Browser"));
-@@ -706,6 +726,8 @@ function SurfaceIcon({
+@@ -677,6 +719,8 @@ function SurfaceIcon({
+   switch (surface.kind) {
+     case "preview":
+       return <PreviewFavicon capturedUrl={previewCapturedUrl} url={previewUrl} />;
++    case "tester":
++      return <JuryriggIcon className="size-3 shrink-0" />;
+     case "diff":
+       return <FileDiff className="size-3 shrink-0" />;
+     case "files":
+@@ -706,6 +750,8 @@ function SurfaceIcon({
        return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
      case "side-chat":
        return <SideChatTabIcon environmentId={environmentId} threadId={surface.threadId} />;
@@ -1001,10 +1205,22 @@ index 2ce8f22f63f5e88da3858d49f1aa088d88da84d9..5cc7adc866f735dbaaa14db1a4b3a7d6
      case "device":
        return surface.target?.platform === "ios" ? (
          <AppleIcon className="size-3 shrink-0" />
-@@ -1225,6 +1247,18 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
+@@ -1225,6 +1271,30 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
        disabledReason: messages(SURFACE_DISABLED_REASONS.device),
        onClick: props.onAddDevice,
      },
++    ...(props.onAddTester
++      ? [
++          {
++            label: msg("Juryrigg Tester"),
++            icon: JuryriggIcon,
++            shortcut: "Y",
++            available: props.testerAvailable === true,
++            disabledReason: messages(SURFACE_DISABLED_REASONS.tester),
++            onClick: props.onAddTester,
++          },
++        ]
++      : []),
 +    ...(props.onAddBrainstorm
 +      ? [
 +          {
@@ -1020,14 +1236,23 @@ index 2ce8f22f63f5e88da3858d49f1aa088d88da84d9..5cc7adc866f735dbaaa14db1a4b3a7d6
      ...(props.onAddSideChat
        ? [
            {
-@@ -1642,6 +1676,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
+@@ -1642,6 +1712,8 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
              onAddPullRequest={props.onAddPullRequest}
              onAddPullRequests={props.onAddPullRequests}
              onAddDevice={props.onAddDevice}
++            onAddTester={props.onAddTester}
 +            onAddBrainstorm={props.onAddBrainstorm}
              onAddSideChat={props.onAddSideChat}
              browserAvailable={props.browserAvailable}
              terminalAvailable={props.terminalAvailable}
+@@ -1650,6 +1722,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
+             pullRequestAvailable={props.pullRequestAvailable}
+             pullRequestsAvailable={props.pullRequestsAvailable}
+             deviceAvailable={props.deviceAvailable}
++            testerAvailable={props.testerAvailable === true}
+             sideChatAvailable={props.sideChatAvailable === true}
+             sideChatDisabledReason={props.sideChatDisabledReason ?? null}
+           />
 diff --git a/apps/web/src/components/Sidebar.browser.test.tsx b/apps/web/src/components/Sidebar.browser.test.tsx
 index b99591c92b1127071d98f8d60d1f61d0fbce4904..36c2e4dc9ad9e19379e10f583af5e00e551ce2e3 100644
 --- a/apps/web/src/components/Sidebar.browser.test.tsx
@@ -5128,20 +5353,34 @@ index 254b1ffeac9370d02ca64816bfdb24093a556b20..a2d30d70d6632b9450839d893882cd4b
                      if (event.key !== "ArrowLeft" || event.altKey || event.ctrlKey || event.metaKey)
                        return;
 diff --git a/apps/web/src/components/chat/RightPanelSurfaceContent.tsx b/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
-index 80f27c8dce5689c8171a9e53c55359a777f86178..e6a029f9187e93e229927cb262f7231d5af9bd9f 100644
+index 80f27c8dce5689c8171a9e53c55359a777f86178..0220c47a20bda7f28141a4e0c77cabf810655796 100644
 --- a/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
 +++ b/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
-@@ -31,6 +31,9 @@ import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel"
+@@ -31,6 +31,10 @@ import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel"
  const PreviewPanel = lazy(() =>
    import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
  );
 +const BrainstormSurface = lazy(() =>
 +  import("../brainstorm/BrainstormSurface").then((module) => ({ default: module.BrainstormSurface })),
 +);
++const TesterPanel = lazy(() => import("../tester/TesterPanel"));
  const DiffPanel = lazy(() => import("../DiffPanel"));
  const DevicePanel = lazy(() =>
    import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
-@@ -101,6 +104,18 @@ export function RightPanelSurfaceContent(props: {
+@@ -88,6 +92,12 @@ export function RightPanelSurfaceContent(props: {
+   const gt = useGT();
+   if (surface === null) return null;
+   switch (surface.kind) {
++    case "tester":
++      return (
++        <Suspense fallback={null}>
++          <TesterPanel threadRef={threadRef} visible={visible} />
++        </Suspense>
++      );
+     case "preview":
+       return (
+         <Suspense fallback={null}>
+@@ -101,6 +111,18 @@ export function RightPanelSurfaceContent(props: {
            />
          </Suspense>
        );
@@ -5497,10 +5736,16 @@ index f0e429415d0bd3b0f37a7c500f66c7045d27e6d1..8240a76f73f3741ea3b28a1c4870b9f2
    };
  
 diff --git a/apps/web/src/components/chat/useRightPanelActions.ts b/apps/web/src/components/chat/useRightPanelActions.ts
-index c2da4e2f6dd5b6f02c1ec74f95bf97288304d313..35de2c7e0408dfb90263464c74dbb4456720bc3e 100644
+index c2da4e2f6dd5b6f02c1ec74f95bf97288304d313..2ccdde3ac055be5f45000246b658bdfb3504eea1 100644
 --- a/apps/web/src/components/chat/useRightPanelActions.ts
 +++ b/apps/web/src/components/chat/useRightPanelActions.ts
-@@ -16,6 +16,7 @@ import {
+@@ -1,4 +1,5 @@
+ import { msg } from "gt-react";
++import { pressTesterShortcut, type TesterShortcut } from "../tester/testerShortcuts";
+ import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
+ import { m } from "~/i18n/messages";
+ import type { ToolCallDiffTarget } from "../../diffPanelStore";
+@@ -16,6 +17,7 @@ import {
  } from "@t3tools/client-runtime/state/runtime";
  import { useDiffPanelStore } from "../../diffPanelStore";
  import { type ThreadPanelPresentation } from "../../rightPanelLayout";
@@ -5508,7 +5753,7 @@ index c2da4e2f6dd5b6f02c1ec74f95bf97288304d313..35de2c7e0408dfb90263464c74dbb445
  import {
    selectThreadPanelOpen,
    type RightPanelSurface,
-@@ -36,6 +37,7 @@ import { openDeviceSetupDialog } from "./ChatOverlayHosts";
+@@ -36,6 +38,7 @@ import { openDeviceSetupDialog } from "./ChatOverlayHosts";
  import { previewEnvironment } from "../../state/preview";
  import { useAtomCommand } from "../../state/use-atom-command";
  import type { ChatShortcutCommands } from "./useChatShortcuts";
@@ -5516,7 +5761,7 @@ index c2da4e2f6dd5b6f02c1ec74f95bf97288304d313..35de2c7e0408dfb90263464c74dbb445
  interface RightPanelActionsInput {
    readonly activeThreadRef: ScopedThreadRef | null;
    readonly activeProject: EnvironmentProject | null;
-@@ -160,6 +162,15 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
+@@ -160,6 +163,32 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
      useRightPanelStore.getState().open(activeThreadRef, "device");
    };
    const addDeviceSurfaceStable = useStableCallback(addDeviceSurface);
@@ -5529,13 +5774,34 @@ index c2da4e2f6dd5b6f02c1ec74f95bf97288304d313..35de2c7e0408dfb90263464c74dbb445
 +    if (!activeThreadRef || !readOmnitrixConfig().modules.brainstorm.enabled) return;
 +    toggleBrainstormForThread(activeThreadRef);
 +  };
++  const addTesterSurface = () => {
++    if (!activeThreadRef) return;
++    useRightPanelStore.getState().open(activeThreadRef, "tester");
++  };
++  const addTesterSurfaceStable = useStableCallback(addTesterSurface);
++  const toggleTesterPanel = () => {
++    if (!activeThreadRef) return;
++    if (rightPanelOpen && activeRightPanelSurface?.kind === "tester") {
++      useRightPanelStore.getState().close(activeThreadRef);
++      return;
++    }
++    useRightPanelStore.getState().open(activeThreadRef, "tester");
++  };
++  const testerShortcut = (event: KeyboardEvent, shortcut: TesterShortcut) => {
++    if (activeThreadRef && !event.repeat) pressTesterShortcut(activeThreadRef, shortcut);
++  };
++  const toggleTesterPanelStable = useStableCallback(toggleTesterPanel);
    const openFileSurface = (relativePath: string) => {
      if (!activeThreadRef || !activeProject) return;
      useRightPanelStore.getState().openFile(activeThreadRef, relativePath);
-@@ -323,11 +334,13 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
+@@ -323,12 +352,20 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
        if (!event.repeat) closeRightPanelSurface(activeRightPanelSurface);
      },
      "diff.toggle": () => onToggleDiff(),
++    "tester.toggle": () => toggleTesterPanel(),
++    "tester.runDiffSweep": ({ event }) => testerShortcut(event, "test-changes"),
++    "tester.takeControl": ({ event }) => testerShortcut(event, "take-control"),
++    "tester.stopLoop": ({ event }) => testerShortcut(event, "stop"),
 +    "brainstorm.toggle": () => toggleBrainstormSurface(),
    } satisfies ChatShortcutCommands;
  
@@ -5544,8 +5810,11 @@ index c2da4e2f6dd5b6f02c1ec74f95bf97288304d313..35de2c7e0408dfb90263464c74dbb445
      activateRightPanelSurfaceStable,
 +    addBrainstormSurfaceStable,
      addDeviceSurfaceStable,
++    addTesterSurfaceStable,
++    toggleTesterPanelStable,
      addDiffSurfaceStable,
      addFilesSurfaceStable,
+     addPullRequestSurfaceStable,
 diff --git a/apps/web/src/components/onboarding/WelcomePage.tsx b/apps/web/src/components/onboarding/WelcomePage.tsx
 index 5c1b4218117fc538b60ea0d9a37f08220f6212f9..d525b7efc43adf155eb0a31d06971bb8b480e933 100644
 --- a/apps/web/src/components/onboarding/WelcomePage.tsx
@@ -5992,18 +6261,22 @@ index cd2edf604458a00e6efddf89f944c272df5205bb..2259e01e686cb0e86d90483f79a2bc90
        setCreatedInstanceId(brandedId);
        setIsSaving(false);
 diff --git a/apps/web/src/components/settings/KeybindingsSettings.logic.ts b/apps/web/src/components/settings/KeybindingsSettings.logic.ts
-index e90f58d7566beb358a6befbfe08984f91067fb4d..e41f0ee60104917fbeb457760026a1da54e8255e 100644
+index e90f58d7566beb358a6befbfe08984f91067fb4d..5e1573befbea81e20ecff9784d48d85c2ad92a81 100644
 --- a/apps/web/src/components/settings/KeybindingsSettings.logic.ts
 +++ b/apps/web/src/components/settings/KeybindingsSettings.logic.ts
-@@ -430,6 +430,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
+@@ -430,6 +430,11 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
    "pullRequest.copyNumber": msg("Pull Request: Copy Number"),
    "diff.toggle": msg("Diff: Toggle"),
    "preview.toggle": msg("Preview: Toggle"),
++  "tester.toggle": msg("Juryrigg Tester: Toggle"),
++  "tester.runDiffSweep": msg("Juryrigg Tester: Test What I Just Changed"),
++  "tester.takeControl": msg("Juryrigg Tester: Take Control"),
++  "tester.stopLoop": msg("Juryrigg Tester: Stop the Test"),
 +  "brainstorm.toggle": msg("Brainstorm: Toggle"),
    "preview.refresh": msg("Preview: Refresh"),
    "preview.zoomIn": msg("Preview: Zoom In"),
    "preview.zoomOut": msg("Preview: Zoom Out"),
-@@ -442,6 +443,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
+@@ -442,6 +447,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
    "appearance.cycle": msg("Appearance: Cycle"),
    "themeEditor.toggle": msg("Theme Editor: Toggle"),
    "composer.stash": msg("Composer: Stash"),
@@ -6613,10 +6886,10 @@ index 9b8b388044f55d67c1bfd6d80c77f02f666975ce..3364207f0bafc1446d3df7b3b7a0f943
      return <DesktopUpdateDownloadingIcon percent={downloadPercent ?? null} />;
    }
 diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
-index 1dbc9b9fc6366629630f13742cf4ef9954692c81..8bdebd6ad8e1eec9f705e39719f02bf71aed8d6f 100644
+index 1dbc9b9fc6366629630f13742cf4ef9954692c81..0e7202f790aa94d37f2695566a69935a58db2b5c 100644
 --- a/apps/web/src/components/sidebar/SidebarChrome.tsx
 +++ b/apps/web/src/components/sidebar/SidebarChrome.tsx
-@@ -1,4 +1,10 @@
+@@ -1,4 +1,11 @@
 -import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
 +import {
 +  ArrowLeftIcon,
@@ -6625,10 +6898,11 @@ index 1dbc9b9fc6366629630f13742cf4ef9954692c81..8bdebd6ad8e1eec9f705e39719f02bf7
 +  ChartNoAxesColumnIcon,
 +  SettingsIcon,
 +} from "lucide-react";
++import { JuryriggIcon } from "../tester/Juryrigg";
  import type { ReactNode } from "react";
  import { T, useGT } from "gt-react";
  import { memo } from "react";
-@@ -33,6 +39,8 @@ import {
+@@ -33,6 +40,8 @@ import {
    useSidebar,
  } from "../ui/sidebar";
  import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -6637,10 +6911,12 @@ index 1dbc9b9fc6366629630f13742cf4ef9954692c81..8bdebd6ad8e1eec9f705e39719f02bf7
  import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
  import { readIssueListPreferences } from "../issue/issueListPreferences";
  import { IssueGlyph } from "../issue/issuePresentation";
-@@ -41,6 +49,10 @@ import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
+@@ -41,6 +50,12 @@ import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
  import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
  import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
  import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
++import { useOmnitrixConfig } from "~/omnitrixConfig";
++import { useTotalTesterOpenBugs } from "~/state/testerAtoms";
 +import { useOmnitrixConfig } from "~/omnitrixConfig";
 +import { openBrainstorm } from "~/components/brainstorm/brainstormPopupStore";
 +import { readProjects, readThreadShells } from "~/state/entities";
@@ -6648,7 +6924,7 @@ index 1dbc9b9fc6366629630f13742cf4ef9954692c81..8bdebd6ad8e1eec9f705e39719f02bf7
  import { observeResize } from "~/lib/observeResize";
  
  export const SidebarChromeHeader = memo(function SidebarChromeHeader({
-@@ -225,6 +237,47 @@ function SidebarUtilityItem({
+@@ -225,6 +240,47 @@ function SidebarUtilityItem({
    );
  }
  
@@ -6696,7 +6972,7 @@ index 1dbc9b9fc6366629630f13742cf4ef9954692c81..8bdebd6ad8e1eec9f705e39719f02bf7
  const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
    const navigate = useNavigate();
    const navigateToMainApp = useNavigateToMainApp();
-@@ -251,6 +304,25 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+@@ -251,6 +307,25 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
      closeMobileSidebar();
      void navigate({ to: "/issues", search: readIssueListPreferences() });
    };
@@ -6722,7 +6998,7 @@ index 1dbc9b9fc6366629630f13742cf4ef9954692c81..8bdebd6ad8e1eec9f705e39719f02bf7
    const handleSettingsClick = () => {
      closeMobileSidebar();
      void navigate({ to: "/settings" });
-@@ -286,6 +358,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+@@ -286,6 +361,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
              label={gt("Settings")}
              onClick={handleSettingsClick}
            />
@@ -6736,7 +7012,7 @@ index 1dbc9b9fc6366629630f13742cf4ef9954692c81..8bdebd6ad8e1eec9f705e39719f02bf7
            {pullRequestsSupported ? (
              <SidebarUtilityItem
                icon={<PullRequestGlyph.pullRequest />}
-@@ -300,11 +379,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+@@ -300,11 +382,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
                onClick={handleIssuesClick}
              />
            ) : null}
@@ -6746,9 +7022,46 @@ index 1dbc9b9fc6366629630f13742cf4ef9954692c81..8bdebd6ad8e1eec9f705e39719f02bf7
 -            onClick={handleUsageClick}
 -          />
 +          <SidebarUsageUtilityItem onClick={handleUsageClick} />
++          <SidebarTesterBugBadge />
          </>
        )}
        <SidebarThreadUndoNotice />
+@@ -322,3 +401,35 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
+     </SidebarFooter>
+   );
+ });
++
++function SidebarTesterBugBadge() {
++  const gt = useGT();
++  const config = useOmnitrixConfig();
++  const openBugs = useTotalTesterOpenBugs();
++  if (!config.modules.appTester.enabled || openBugs <= 0) return null;
++  return (
++    <SidebarMenuItem>
++      <Tooltip>
++        <TooltipTrigger
++          render={
++            <span
++              className="inline-flex h-7 items-center gap-1 rounded-md border border-destructive/35 bg-destructive/12 px-1.5 font-mono text-2xs font-semibold text-destructive-foreground"
++              aria-label={gt(
++                "{count, plural, one {# open bug} other {# open bugs}} found by Juryrigg Tester",
++                { count: openBugs },
++              )}
++            >
++              <JuryriggIcon className="size-3" />
++              <span>{openBugs}</span>
++            </span>
++          }
++        />
++        <TooltipPopup side="top">
++          {gt("{count, plural, one {# open bug} other {# open bugs}} found by Juryrigg Tester", {
++            count: openBugs,
++          })}
++        </TooltipPopup>
++      </Tooltip>
++    </SidebarMenuItem>
++  );
++}
 diff --git a/apps/web/src/components/sidebar/SidebarProjectFolderHeader.tsx b/apps/web/src/components/sidebar/SidebarProjectFolderHeader.tsx
 index 7ebda48e5b89af1af91ad0c438155fc35fef10f1..067d5545fe38fb13095811b12ee8233be1098817 100644
 --- a/apps/web/src/components/sidebar/SidebarProjectFolderHeader.tsx
@@ -33714,10 +34027,15 @@ index d68f9d8590f03d00833ad875366ac386ade78cb3..feaf843db6225e521f960ad50b51b60e
  
  // The server also rejects monograms longer than two graphemes (ProjectCommands.ts).
 diff --git a/apps/web/src/rightPanelStore.ts b/apps/web/src/rightPanelStore.ts
-index da7ca64e01ce674813d9de294b1b397bea45f9ee..c6b1711aca20a7794db58b80ce0682a59ed2b0b9 100644
+index da7ca64e01ce674813d9de294b1b397bea45f9ee..47f82e03e0bc0db4371b030e9e4d4e5be7fe355b 100644
 --- a/apps/web/src/rightPanelStore.ts
 +++ b/apps/web/src/rightPanelStore.ts
-@@ -19,6 +19,7 @@ const RIGHT_PANEL_KINDS = [
+@@ -15,10 +15,12 @@ import type { ThreadPanelPresentation } from "./rightPanelLayout";
+ import type { ChatFileAttachment } from "./types";
+ 
+ const RIGHT_PANEL_KINDS = [
++  "tester",
+   "diff",
    "files",
    "file",
    "preview",
@@ -33725,7 +34043,7 @@ index da7ca64e01ce674813d9de294b1b397bea45f9ee..c6b1711aca20a7794db58b80ce0682a5
    "device",
    "terminal",
    "pull-request",
-@@ -40,6 +41,7 @@ export interface DeviceTabTarget {
+@@ -40,6 +42,7 @@ export interface DeviceTabTarget {
  export type RightPanelSurface =
    | { id: `browser:${string}`; kind: "preview"; resourceId: string }
    | { id: "browser:new"; kind: "preview"; resourceId: null }
@@ -33733,7 +34051,23 @@ index da7ca64e01ce674813d9de294b1b397bea45f9ee..c6b1711aca20a7794db58b80ce0682a5
    | { id: "device" | `device:${string}`; kind: "device"; target?: DeviceTabTarget; title?: string }
    | {
        id: `terminal:${string}`;
-@@ -258,6 +260,8 @@ const singletonSurface = (
+@@ -49,6 +52,7 @@ export type RightPanelSurface =
+       activeTerminalId: string;
+       splitDirection?: "horizontal" | "vertical";
+     }
++  | { id: "tester"; kind: "tester" }
+   | { id: "diff"; kind: "diff" }
+   | {
+       id: "files";
+@@ -250,6 +254,7 @@ const singletonSurface = (
+   >,
+ ): RightPanelSurface => {
+   switch (kind) {
++    case "tester": return {id:"tester",kind};
+     case "diff":
+       return { id: "diff", kind };
+     case "files":
+@@ -258,6 +263,8 @@ const singletonSurface = (
        return { id: "pull-requests", kind };
      case "device":
        return { id: "device", kind };

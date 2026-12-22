@@ -23,6 +23,10 @@ export interface OmnitrixServerModules {
     readonly autoStartHeadlessDaemon: boolean;
   };
   readonly brainstorm: { readonly enabled: boolean };
+  readonly appTester: {
+    readonly enabled: boolean;
+    readonly desktopLiveView: boolean;
+  };
   readonly promptEnhancer: { readonly enabled: boolean };
   readonly previewStudio: {
     readonly enabled: boolean;
@@ -206,6 +210,7 @@ export type OmnitrixServerConfigPatch = {
             }
           | undefined;
         readonly brainstorm?: { readonly enabled?: boolean | undefined } | undefined;
+        readonly appTester?: { readonly enabled?:boolean | undefined } | undefined;
         readonly promptEnhancer?: { readonly enabled?: boolean | undefined } | undefined;
         readonly previewStudio?:
           | {
@@ -260,6 +265,7 @@ export function createDefaultOmnitrixServerConfig(
       quickChat: { enabled: mod, hotkey: "Alt+Space", screenShareStealth: false },
       openDesignStudio: { enabled: power, autoStartHeadlessDaemon: power },
       brainstorm: { enabled: power },
+      appTester: { enabled: power, desktopLiveView: power },
       promptEnhancer: { enabled: mod },
       previewStudio: { enabled: mod, autoApplyLiveCode: false },
       inlineMediaAndReasoning: { enabled: mod },
@@ -518,6 +524,13 @@ function normalizeOmnitrixServerConfig(raw: unknown): OmnitrixServerConfig {
       brainstorm: {
         enabled: asBool(bs["enabled"], def.modules.brainstorm.enabled),
       },
+      appTester: {
+        enabled: asBool(asObj(m.appTester).enabled, def.modules.appTester.enabled),
+        desktopLiveView: asBool(
+          asObj(m.appTester).desktopLiveView,
+          def.modules.appTester.desktopLiveView,
+        ),
+      },
       promptEnhancer: { enabled: asBool(pe["enabled"], def.modules.promptEnhancer.enabled) },
       previewStudio: {
         enabled: asBool(ps["enabled"], def.modules.previewStudio.enabled),
@@ -647,6 +660,12 @@ export function updateOmnitrixServerConfig(
             },
             brainstorm: {
               enabled: patch.modules?.brainstorm?.enabled ?? current.modules.brainstorm.enabled,
+            },
+            appTester: {
+              enabled: patch.modules?.appTester?.enabled ?? current.modules.appTester.enabled,
+              desktopLiveView:
+                patch.modules?.appTester?.desktopLiveView ??
+                current.modules.appTester.desktopLiveView,
             },
             promptEnhancer: {
               enabled:

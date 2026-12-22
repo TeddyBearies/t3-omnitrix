@@ -272,6 +272,8 @@ export type OmnitrixFeatureId =
   | "artifactsExplorer"
   | "previewStudio"
   | "inlineMedia"
+  | "testerCore"
+  | "testerLiveView"
   | "promptEnhancer"
   | "modelPicker"
   | "pooledUsage"
@@ -757,6 +759,44 @@ export const OMNITRIX_FEATURES: ReadonlyArray<OmnitrixFeature> = [
     options: [],
   },
   {
+    id: "testerCore",
+    name: "Juryrigg Tester",
+    description:
+      "Have an AI, Playwright or your own command test the app you're building. Watch it beside chat, review the bugs, and let your coding agent fix and re-test them.",
+    page: "features",
+    group: "previews",
+    icon: "preview",
+    keywords: [
+      "juryrigg",
+      "jury rigg",
+      "app tester",
+      "test",
+      "tester",
+      "playwright",
+      "vision",
+      "qa",
+      "bugs",
+      "browser",
+      "loop",
+    ],
+    enabled: moduleBinding("appTester", "enabled"),
+    options: [],
+  },
+  {
+    id: "testerLiveView",
+    name: "Desktop App Attachment (Electron & Tauri)",
+    description:
+      "Attach Juryrigg directly to local Electron CDP and owned Tauri desktop app windows.",
+    page: "features",
+    group: "previews",
+    icon: "preview",
+    desktopOnly: true,
+    needs: ["testerCore"],
+    enabled: moduleBinding("appTester", "desktopLiveView"),
+    keywords: ["electron", "tauri", "desktop", "tester", "live"],
+    options: [],
+  },
+  {
     id: "promptEnhancer",
     name: "Prompt enhancer",
     description: "Rewrite a rough prompt into a clear one with one click.",
@@ -1052,6 +1092,7 @@ const PRESET_FEATURES: ReadonlyArray<OmnitrixFeatureId> = [
   "artifactsExplorer",
   "previewStudio",
   "inlineMedia",
+  "testerCore",
   "promptEnhancer",
   "modelPicker",
   "pooledUsage",
@@ -1074,6 +1115,7 @@ function presetValue(
     case "notch":
     case "quickChat":
     case "pooledUsage":
+    case "testerCore":
     case "openDesign":
     case "brainstorm":
       return false;

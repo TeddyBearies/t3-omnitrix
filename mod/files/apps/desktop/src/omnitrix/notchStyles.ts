@@ -44,6 +44,17 @@ export function buildNotchStyles(input: {
     --dur-fast: 110ms;
   }
   [hidden] { display: none !important; }
+  @keyframes omniTesterPulse {
+    0% { opacity: 0.72; transform: scale(0.985); }
+    50% { opacity: 1; transform: scale(1.015); }
+    100% { opacity: 1; transform: scale(1); }
+  }
+  .tester-pulse {
+    animation: omniTesterPulse 350ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tester-pulse { animation: none; }
+  }
   .drop-landing {
     display: none; align-items: center; justify-content: center; gap: 8px;
     position: absolute; z-index: 5; inset: var(--notch-h) 0 auto;

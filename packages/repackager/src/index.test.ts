@@ -37,6 +37,7 @@ describe("repackager", () => {
       "omnitrixControlCenter",
       "clipsAndDrops",
       "unifiedProviderImport",
+      "appTester",
       "usageReserves",
       "brainstorm",
     ]);

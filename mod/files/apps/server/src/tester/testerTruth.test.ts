@@ -1,0 +1,567 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { inflateSync } from "node:zlib";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  createDefaultTesterSetup,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  type ModelSelection,
+  type TesterSetup,
+} from "@t3tools/contracts";
+import { openOnceBrowserIsInstalled } from "./browserInstall.ts";
+import { localAppAnswers } from "./LoopController.ts";
+import {
+  answersVisionQuestion,
+  createVisionQuestion,
+  drawDigitsPng,
+  TesterModelError,
+} from "./modelRoute.ts";
+import { playwrightFilters } from "./providers/PlaywrightProvider.ts";
+import { isInside, processFolders } from "./processFolders.ts";
+import { shortTitle } from "./vision/planningProtocol.ts";
+import { findSavedTests } from "./savedTests.ts";
+import { createDefaultTesterRegistry, TesterService } from "./TesterService.ts";
+import type {
+  AdapterProbeContext,
+  AtomicObservation,
+  TargetSurface,
+  TesterHostBridge,
+  VlmMessageRequest,
+} from "./types.ts";
+import { askForChecks, suggestChecksForFiles } from "./vision/checkSuggestions.ts";
+import { synthesizeRunFlows } from "./vision/planningProtocol.ts";
+import { createWsTesterHostBridge, type WsTesterBridgeDeps } from "./wsHostBridge.ts";
+
+const threadId = ThreadId.make("thread-1");
+const claude: ModelSelection = { instanceId: ProviderInstanceId.make("claude"), model: "opus" };
+const codex: ModelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt" };
+const FRAME = Buffer.from("a picture of the app").toString("base64");
+
+let dir = "";
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "tester-truth-"));
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+describe("seeing", () => {
+  it("draws a readable picture and only accepts the digits that are in it", () => {
+    const png = drawDigitsPng("71");
+    expect(png.subarray(1, 4).toString()).toBe("PNG");
+    const width = png.readUInt32BE(16);
+    const pixels = inflateSync(png.subarray(png.indexOf("IDAT") + 4, png.length - 16));
+    expect(pixels.length).toBe((width + 1) * png.readUInt32BE(20));
+    expect(pixels.includes(0, 1)).toBe(true);
+
+    const question = createVisionQuestion();
+    expect(question.request.userPrompt + question.request.systemPrompt).not.toContain(
+      question.digits,
+    );
+    expect(answersVisionQuestion(`{"digits":"${question.digits}"}`, question.digits)).toBe(true);
+    expect(answersVisionQuestion('{"digits":""}', question.digits)).toBe(false);
+  });
+});
+
+describe("the model route", () => {
+  const makeBridge = (overrides: Partial<Record<keyof WsTesterBridgeDeps, unknown>>) =>
+    createWsTesterHostBridge({
+      cwd: dir,
+      workspaceRoot: dir,
+      worktreePath: null,
+      projectId: ProjectId.make("project-1"),
+      threadId,
+      modelSelection: claude,
+      attachmentsDir: join(dir, "attachments"),
+      checkpointStore: Option.none(),
+      serverSettings: {
+        getSettings: Effect.succeed({ providerInstances: {}, projectSettingsOverrides: {} }),
+      },
+      textGenerators: { runner: () => Effect.succeed(undefined) },
+      providerInstances: { getInstance: () => Effect.succeed(undefined) },
+      runEffect: (eff: Effect.Effect<unknown>) => Effect.runPromise(eff),
+      ...overrides,
+    } as unknown as WsTesterBridgeDeps);
+  const request: VlmMessageRequest = {
+    systemPrompt: "Look",
+    userPrompt: "What is this?",
+    imageBase64: FRAME,
+    imageMime: "image/jpeg",
+    modelSelection: codex,
+  };
+  const signal = new AbortController().signal;
+
+  it("hands a coding agent the picture as a file, and removes it after the answer", async () => {
+    let path = "";
+    const generate = vi.fn(
+      (input: { attachments: Array<{ id: string }>; modelSelection: unknown }) =>
+        Effect.sync(() => {
+          path = join(dir, "attachments", `${input.attachments[0]!.id}.jpg`);
+          expect(readFileSync(path).toString("base64")).toBe(FRAME);
+          expect(input.modelSelection).toEqual(codex);
+          return { transcription: '{"type":"done"}' };
+        }),
+    );
+    const bridge = makeBridge({
+      providerInstances: {
+        getInstance: () =>
+          Effect.succeed({
+            enabled: true,
+            textGeneration: { generateTranscriptionPostProcessing: generate },
+          }),
+      },
+    });
+    const reply = await bridge.askModel(request, signal);
+    expect(reply).toMatchObject({ text: '{"type":"done"}', usedVision: true });
+    expect(path).not.toBe("");
+    expect(existsSync(path)).toBe(false);
+
+    const textOnly = await bridge
+      .askModel({ ...request, imageBase64: null }, signal)
+      .catch(() => null);
+    expect(textOnly).toBeNull(); // the assertion on attachments throws: none were passed
+    expect(generate.mock.calls[1]![0]).not.toHaveProperty("attachments");
+  });
+
+  it("puts the picture in the request for a model API", async () => {
+    const run = vi.fn((_request: unknown) => Effect.succeed({ type: "done" }));
+    const bridge = makeBridge({ textGenerators: { runner: () => Effect.succeed(run) } });
+    expect((await bridge.askModel(request, signal)).text).toBe('{"type":"done"}');
+    expect(run.mock.calls[0]![0]).toMatchObject({
+      modelSelection: codex,
+      inlineImages: [{ mimeType: "image/jpeg", base64: FRAME }],
+    });
+  });
+
+  it("reports a missing model instead of using another one", async () => {
+    await expect(makeBridge({}).askModel(request, signal)).rejects.toMatchObject({
+      name: "TesterModelError",
+      kind: "missing",
+    });
+  });
+});
+
+/** Runs the real AI tester against a made-up screen. */
+async function runVision(input: {
+  readonly setup: Partial<TesterSetup>;
+  readonly replies: (request: VlmMessageRequest) => string | Promise<string>;
+  readonly during?: (service: TesterService, host: TesterHostBridge) => Promise<void>;
+  readonly route?: () => string;
+}) {
+  const registry = createDefaultTesterRegistry(dir);
+  const actions: string[] = [];
+  const observe = async (): Promise<AtomicObservation> => ({
+    observationId: "obs",
+    targetId: "web",
+    generation: 1,
+    screenshotBase64: FRAME,
+    mime: "image/jpeg",
+    shotSize: { width: 1280, height: 800 },
+    logicalSize: { width: 1280, height: 800 },
+    devicePixelRatio: 1,
+    zoom: 1,
+    orientation: "landscape",
+    urlOrScreen: input.route?.() ?? "http://localhost:3000/",
+    title: "Shop",
+    sensitiveVisible: false,
+    capturePausedReason: null,
+    capturedAt: Date.now(),
+  });
+  const web = registry.getSurface("web")!;
+  registry.registerSurface({
+    ...web,
+    open: async (): Promise<TargetSurface> => ({
+      id: "web",
+      kind: "web",
+      tabId: "tab",
+      capabilities: web.capabilities,
+      getGeneration: () => 1,
+      observe,
+      click: async () => void actions.push("click"),
+      type: async () => void actions.push("type"),
+      keyPress: async () => void actions.push("press"),
+      scroll: async () => void actions.push("scroll"),
+      resetSessionState: async () => {},
+      close: async () => {},
+    }),
+  });
+
+  const requests: VlmMessageRequest[] = [];
+  const probe: AdapterProbeContext = {
+    cwd: dir,
+    projectId: "project-1",
+    threadId,
+    platform: process.platform,
+    desktopLiveAvailable: true,
+    discoveredPorts: [],
+    bootedDevices: [],
+  };
+  const host = {
+    cwd: dir,
+    projectId: "project-1",
+    threadId,
+    askModel: async (request: VlmMessageRequest) => {
+      requests.push(request);
+      const text = await input.replies(request);
+      return {
+        text,
+        estimatedCostUsd: 0,
+        approxTokens: 100_000,
+        usedVision: !!request.imageBase64,
+      };
+    },
+    probeContext: async () => probe,
+    getKnownSecrets: () => [],
+  } as unknown as TesterHostBridge;
+
+  const service = new TesterService(dir, () => true, registry);
+  await service.command(
+    {
+      threadId,
+      action: {
+        _tag: "start",
+        id: "run-1",
+        setup: {
+          ...createDefaultTesterSetup("http://localhost:3000"),
+          testerModel: claude,
+          ...input.setup,
+        },
+      },
+    },
+    host,
+  );
+  await input.during?.(service, host);
+  const read = async () => (await service.readState(threadId, "project-1", probe)).runs[0]!;
+  await vi.waitFor(async () => expect((await read()).finishedAt).not.toBeNull(), {
+    timeout: 8_000,
+  });
+  return { run: await read(), requests, actions, service };
+}
+
+describe("an AI run", () => {
+  it("shows the model the screen, and runs each check on each screen size", async () => {
+    const { run, requests } = await runVision({
+      setup: { checks: ["Apply a coupon", "Empty the cart"], viewport: "both", saveFrames: false },
+      replies: () => '{"type":"done","summary":"works","rationale":""}',
+    });
+    expect(requests.every((r) => r.imageBase64 === FRAME)).toBe(true);
+    expect(run).toMatchObject({ outcome: "passed", modelCalls: 4, modelCallsWithImage: 4 });
+    expect(run.checks?.map((c) => `${c.title}: ${c.result}`)).toEqual([
+      "Apply a coupon (desktop): passed",
+      "Apply a coupon (phone): passed",
+      "Empty the cart (desktop): passed",
+      "Empty the cart (phone): passed",
+    ]);
+    // Not keeping screenshots only affects replay.
+    expect(run.steps.some((s) => s.hasAfterFrame)).toBe(false);
+  });
+
+  it("sends no picture when the user chose text only", async () => {
+    const { requests } = await runVision({
+      setup: { checks: ["Apply a coupon"], textOnly: true },
+      replies: () => '{"type":"done","summary":"works","rationale":""}',
+    });
+    expect(requests.every((r) => r.imageBase64 === null)).toBe(true);
+  });
+
+  it("refuses to click, type or press when it may only look", async () => {
+    const replies = [
+      '{"type":"click","targetPrompt":"Delete account","rationale":""}',
+      '{"type":"type","targetPrompt":"Name","text":"x","rationale":""}',
+      '{"type":"press","key":"Enter","rationale":""}',
+      '{"type":"scroll","direction":"down","amountPx":400,"rationale":""}',
+      '{"type":"done","summary":"looked","rationale":""}',
+    ];
+    const { actions, requests } = await runVision({
+      setup: { checks: ["Look at the page"], observationOnly: true },
+      replies: () => replies.shift()!,
+    });
+    expect(actions).toEqual(["scroll"]);
+    expect(requests[0]!.systemPrompt).not.toContain('"type":"click"');
+  });
+
+  it.each([
+    {
+      name: "running out of steps",
+      setup: { stepLimit: 2 },
+      reason: /Used all 2 steps/,
+    },
+    {
+      name: "the spending limit",
+      setup: { pricePerMillionTokens: 10, maxCostUsd: 1 },
+      reason: /\$1\.00 spending limit/,
+    },
+    {
+      name: "leaving the allowed site",
+      setup: {},
+      route: "https://elsewhere.example/",
+      reason: /Sites it may visit/,
+    },
+  ])("$name is unfinished, not a pass and not a bug", async ({ setup, reason, route }) => {
+    const { run } = await runVision({
+      setup: { checks: ["Apply a coupon"], ...setup },
+      replies: () => '{"type":"scroll","direction":"down","amountPx":400,"rationale":""}',
+      ...(route ? { route: () => route } : {}),
+    });
+    expect(run.outcome).toBe("incomplete");
+    expect(run.phaseDetail).toMatch(reason);
+    expect(run.tickets).toEqual([]);
+    expect(run.checks?.[0]?.result).toBe("blocked");
+  });
+
+  it("stops at the testing time limit and says so", async () => {
+    // Each answer takes "five seconds" by the clock the run reads.
+    const realNow = Date.now;
+    let offset = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + offset);
+    const { run } = await runVision({
+      setup: { checks: ["Apply a coupon", "Empty the cart"], timeoutMs: 10_000 },
+      replies: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        offset += 5_000;
+        return '{"type":"scroll","direction":"down","amountPx":400,"rationale":""}';
+      },
+    });
+    clock.mockRestore();
+    expect(run).toMatchObject({
+      outcome: "incomplete",
+      phaseDetail: "Stopped at your 10-second limit.",
+    });
+    expect(run.checks?.map((c) => c.result)).toEqual(["not-reached", "not-reached"]);
+  });
+
+  it("pauses when the model gives out, and goes on only with the model the user picks", async () => {
+    const { run, requests } = await runVision({
+      setup: { checks: ["Apply a coupon"] },
+      replies: (request) => {
+        if (request.modelSelection?.instanceId === claude.instanceId) {
+          throw new TesterModelError("Claude usage limit reached until 4:10 PM");
+        }
+        return '{"type":"done","summary":"works","rationale":""}';
+      },
+      during: async (service, host) => {
+        await vi.waitFor(async () => {
+          const run = (await service.readState(threadId, "project-1")).runs[0]!;
+          expect(run.takeover).toMatchObject({
+            reason: "model_unavailable",
+            message: "Claude usage limit reached until 4:10 PM",
+          });
+        });
+        await service.command(
+          {
+            threadId,
+            action: { _tag: "control", runId: "run-1", mode: "resume", modelSelection: codex },
+          },
+          host,
+        );
+      },
+    });
+    expect(requests.map((r) => r.modelSelection)).toEqual([claude, codex]);
+    expect(run).toMatchObject({ outcome: "passed", tickets: [], setup: { testerModel: codex } });
+  });
+
+  it("remembers whether a model can see", async () => {
+    const service = new TesterService(dir, () => true);
+    const ask = (text: string) =>
+      ({
+        projectId: "project-1",
+        probeContext: async () => undefined,
+        askModel: async () => ({ text, estimatedCostUsd: 0, usedVision: true }),
+      }) as unknown as TesterHostBridge;
+    const result = await service.command(
+      { threadId, action: { _tag: "checkModel", modelSelection: claude } },
+      ask('{"digits":""}'),
+    );
+    expect(result.modelCheck?.result).toBe("text-only");
+    expect(new TesterService(dir, () => true).store.readModelChecks()).toMatchObject([
+      { instanceId: "claude", model: "opus", result: "text-only" },
+    ]);
+  });
+});
+
+describe("the first test on a computer", () => {
+  const installing = new Error(
+    "T3 is installing its headless browser (79 of 105 MB downloaded). Try again in a minute.",
+  );
+
+  it("waits for the browser download and says so", async () => {
+    const messages: string[] = [];
+    let tries = 0;
+    const opened = await openOnceBrowserIsInstalled({
+      open: async () => {
+        if (++tries === 1) throw installing;
+        return "surface";
+      },
+      signal: new AbortController().signal,
+      onWaiting: (message) => messages.push(message),
+    });
+    expect(opened).toBe("surface");
+    expect(messages).toEqual([
+      "Getting the test browser: 79 of 105 MB downloaded. This only happens once.",
+    ]);
+  });
+
+  it("stops when the person does, and passes on every other failure", async () => {
+    const stopped = new AbortController();
+    const run = (error: Error, signal: AbortSignal) =>
+      openOnceBrowserIsInstalled({
+        open: () => Promise.reject(error),
+        signal,
+        onWaiting: () => stopped.abort(new Error("Stopped")),
+      });
+    await expect(run(installing, stopped.signal)).rejects.toThrow("Stopped");
+    await expect(run(new Error("No network"), new AbortController().signal)).rejects.toThrow(
+      "No network",
+    );
+  });
+});
+
+describe("titles", () => {
+  it("keeps a normal goal whole and marks a longer one as cut", () => {
+    const goal =
+      "Enter the coupon WRONG, press Apply coupon, and check that the page says the coupon isn't valid";
+    expect(shortTitle(goal)).toBe(goal);
+    expect(shortTitle("Check that it isn't valid", 21)).toBe("Check that it isn't…");
+  });
+});
+
+describe("what to check", () => {
+  it("turns changed files into checks, ignoring tests and config", () => {
+    expect(
+      suggestChecksForFiles([
+        "src/checkout/CouponForm.tsx",
+        "src/checkout/CouponForm.test.tsx",
+        "server/api/coupon.ts",
+        "package.json",
+      ]),
+    ).toEqual([
+      "Find the coupon form and use everything in it",
+      "Do something that uses coupon, with valid and invalid input",
+      "Open the app and check that it loads without errors",
+    ]);
+    expect(suggestChecksForFiles(["README.md"])).toEqual([]);
+    expect(suggestChecksForFiles(["index.html", "src/App.tsx"])).toEqual([
+      "Use everything on the home page",
+      "Open the app and check that it loads without errors",
+    ]);
+  });
+
+  it("asks the model for checks and keeps only usable lines", async () => {
+    const checks = await askForChecks({
+      goal: "",
+      diff: { diffText: "", touchedFiles: ["a.tsx"] },
+      ask: async () => ({
+        text: '{"checks":[" Apply SAVE20 ",3,""]}',
+        estimatedCostUsd: 0,
+        usedVision: false,
+      }),
+    });
+    expect(checks).toEqual(["Apply SAVE20"]);
+  });
+
+  it("only lets expected text prove a single check", () => {
+    const setup = { ...createDefaultTesterSetup(), expectedText: "Saved" };
+    expect(synthesizeRunFlows({ ...setup, checks: ["One"] })[0]).toMatchObject({
+      expectedText: "Saved",
+      requiresAction: true,
+    });
+    expect(synthesizeRunFlows({ ...setup, checks: ["One", "Two"] })[0]).not.toHaveProperty(
+      "expectedText",
+    );
+  });
+
+  it("finds saved tests and turns picked files into exact Playwright filters", () => {
+    for (const [path, text] of [
+      ["e2e/cart [new].spec.ts", ""],
+      ["src/math.test.ts", 'import { it } from "vitest"'],
+      ["src/login.test.ts", 'import { test } from "@playwright/test"'],
+      [".maestro/buy.yaml", ""],
+      ["node_modules/x/e2e/a.spec.ts", ""],
+    ] as const) {
+      mkdirSync(join(dir, path, ".."), { recursive: true });
+      writeFileSync(join(dir, path), text);
+    }
+    expect(findSavedTests(dir).map((t) => `${t.provider} ${t.path}`)).toEqual([
+      "maestro-ad .maestro/buy.yaml",
+      "playwright e2e/cart [new].spec.ts",
+      "playwright src/login.test.ts",
+    ]);
+    expect(playwrightFilters("e2e/cart [new].spec.ts\nsrc/login.test.ts", dir)).toEqual([
+      "e2e/cart \\[new\\]\\.spec\\.ts",
+      "src/login\\.test\\.ts",
+    ]);
+    expect(playwrightFilters("checkout --config=evil.ts", dir)).toEqual(["checkout"]);
+  });
+});
+
+describe("the list of testers", () => {
+  it("describes itself, and never offers one that can't do a real run", async () => {
+    const registry = createDefaultTesterRegistry(dir);
+    const probe = {
+      cwd: dir,
+      platform: process.platform,
+      desktopLiveAvailable: true,
+      discoveredPorts: [],
+      bootedDevices: [],
+    } as unknown as AdapterProbeContext;
+    const adapters = await registry.describeAdapters(probe);
+    const status = Object.fromEntries(
+      adapters.filter((a) => a.kind === "provider").map((a) => [a.id, a.status]),
+    );
+    expect(status).toEqual({
+      "omnitrix-vision": "ready",
+      playwright: "needs-setup",
+      combined: "needs-setup",
+      "maestro-ad": "needs-setup",
+      "mcp-tester": "needs-setup",
+      stagehand: "coming-next",
+      "cloud-firebase": "needs-setup",
+      "cloud-journeys": "needs-setup",
+    });
+    expect(adapters.filter((a) => a.kind === "provider").every((a) => a.summary)).toBe(true);
+    expect(adapters.find((a) => a.id === "desktop")?.available).toBe(false);
+
+    const setup = createDefaultTesterSetup("http://localhost:3000");
+    const command = { ...setup, provider: "mcp-tester" as const };
+    expect((await registry.resolveCapabilities(command, probe)).ready).toBe(false);
+    expect(
+      (
+        await registry.resolveCapabilities(
+          { ...command, providerOptions: { mcpCommand: "npm test" } },
+          probe,
+        )
+      ).ready,
+    ).toBe(true);
+    expect(
+      (await registry.resolveCapabilities({ ...setup, provider: "stagehand" }, probe)).ready,
+    ).toBe(false);
+  });
+});
+
+describe("looking for the app", () => {
+  it("notices a local app that stopped, and leaves other sites to the browser", async () => {
+    const app = createServer((_request, response) => response.writeHead(500).end());
+    await new Promise<void>((resolve) => app.listen(0, "127.0.0.1", resolve));
+    const url = `http://127.0.0.1:${(app.address() as AddressInfo).port}/`;
+    // An app that answers with an error is still there to be tested.
+    expect(await localAppAnswers(url)).toBe(true);
+    await new Promise((resolve) => app.close(resolve));
+    expect(await localAppAnswers(url)).toBe(false);
+    expect(await localAppAnswers("https://example.invalid/")).toBe(true);
+  });
+
+  it("knows which project a running app belongs to", () => {
+    const own = processFolders([process.pid]).get(process.pid);
+    expect(own).toBeDefined();
+    expect(isInside(process.cwd(), own!)).toBe(true);
+    mkdirSync(join(dir, "shop/web"), { recursive: true });
+    mkdirSync(join(dir, "shop-old"));
+    expect(isInside(join(dir, "shop"), join(dir, "shop/web"))).toBe(true);
+    expect(isInside(join(dir, "shop"), join(dir, "shop-old"))).toBe(false);
+  });
+});
