@@ -24,6 +24,7 @@ import { Fragment, type ReactNode } from "react";
 import { cn } from "~/lib/utils";
 import { Button } from "../../ui/button";
 import { Switch } from "../../ui/switch";
+import chromastoneLogo from "./chromastone.svg";
 import {
   createDefaultOmnitrixFeatureState,
   formatAccelerator,
@@ -44,7 +45,7 @@ import {
   type OmnitrixSurface,
 } from "./omnitrixFeatures";
 
-const ICONS: Readonly<Record<OmnitrixFeatureIcon, LucideIcon>> = {
+const ICONS: Readonly<Record<Exclude<OmnitrixFeatureIcon, "chromastone">, LucideIcon>> = {
   watch: Disc3Icon,
   notch: PanelTopIcon,
   chat: MessageSquareIcon,
@@ -70,6 +71,23 @@ export function OmnitrixFeatureIconTile({
   readonly enabled: boolean;
   readonly size?: "sm" | "md";
 }) {
+  if (icon === "chromastone") {
+    return (
+      <span
+        className={cn(
+          "flex shrink-0 items-center justify-center rounded-lg border border-chromastone/30 bg-chromastone/10",
+          size === "sm" ? "size-7" : "size-9",
+        )}
+      >
+        {/* The view fragment crops to the artwork. The pale glow lifts its dark armour off dark themes. */}
+        <img
+          src={`${chromastoneLogo}#svgView(viewBox(297,126,808,808))`}
+          alt=""
+          className={cn("dark:drop-shadow-chromastone", size === "sm" ? "size-5.5" : "size-7.5")}
+        />
+      </span>
+    );
+  }
   const Icon = ICONS[icon];
   return (
     <span
@@ -150,7 +168,9 @@ export function OmnitrixFeatureCard({
         "rounded-xl border bg-card transition-colors",
         feature.id === "jetray"
           ? "border-rose-500/30 bg-gradient-to-br from-rose-500/8 to-card"
-          : "border-border/80",
+          : feature.id === "chromastone"
+            ? "border-chromastone/30 bg-gradient-to-br from-chromastone/8 to-card"
+            : "border-border/80",
       )}
     >
       <div className="flex items-start gap-3 p-3.5">

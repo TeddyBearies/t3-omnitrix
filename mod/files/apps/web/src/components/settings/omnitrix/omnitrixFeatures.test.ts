@@ -51,7 +51,7 @@ describe("omnitrix feature registry", () => {
 
   it("gives every feature an off switch except action-based connections", () => {
     const withoutSwitch = OMNITRIX_FEATURES.filter((feature) => feature.enabled === null);
-    expect(withoutSwitch.map((feature) => feature.id)).toEqual(["jetray"]);
+    expect(withoutSwitch.map((feature) => feature.id)).toEqual(["jetray", "chromastone"]);
   });
 
   it("round-trips every binding: writing a value reads it back", () => {

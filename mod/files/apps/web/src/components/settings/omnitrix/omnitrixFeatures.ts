@@ -197,7 +197,9 @@ export type OmnitrixFeatureIcon =
   | "models"
   | "gauge"
   | "palette"
-  | "zap";
+  | "zap"
+  /** The Chromastone extension's own logo, not a line icon. */
+  | "chromastone";
 
 export type OmnitrixHotkeyStatusKey = "quickChat" | "dial" | "drawer";
 
@@ -273,7 +275,8 @@ export type OmnitrixFeatureId =
   | "modelPicker"
   | "pooledUsage"
   | "openDesign"
-  | "jetray";
+  | "jetray"
+  | "chromastone";
 
 export interface OmnitrixFeature {
   readonly id: OmnitrixFeatureId;
@@ -824,6 +827,19 @@ export const OMNITRIX_FEATURES: ReadonlyArray<OmnitrixFeature> = [
     keywords: ["jetray", "raycast", "link", "token", "extension"],
     privacy:
       "Linking writes a local access token to a file only you can read. Unlinking deletes it.",
+    enabled: null,
+    desktopOnly: true,
+    options: [],
+  },
+  {
+    id: "chromastone",
+    name: "Chromastone for Chrome",
+    description: "Groups, names and cleans up your Chrome tabs. A separate Chrome extension.",
+    page: "connections",
+    group: "connections",
+    icon: "chromastone",
+    keywords: ["chromastone", "goop", "chrome", "tabs", "extension", "install"],
+    privacy: "Runs inside Chrome. Your tab titles and addresses never leave your Mac.",
     enabled: null,
     desktopOnly: true,
     options: [],

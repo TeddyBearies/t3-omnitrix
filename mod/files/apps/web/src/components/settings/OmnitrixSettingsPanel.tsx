@@ -13,6 +13,7 @@ import { useProjects } from "../../state/entities";
 import { OMNITRIX_ANIMATION_CSS } from "../omnitrix/OmnitrixGlyphs";
 import { Button } from "../ui/button";
 import { CustomUpdateSection } from "./CustomUpdateSection";
+import { OmnitrixChromastoneSection } from "./omnitrix/OmnitrixChromastoneSection";
 import { OmnitrixFeatureCard, OmnitrixFeatureIconTile } from "./omnitrix/OmnitrixFeatureCard";
 import {
   changedPages as computeChangedPages,
@@ -624,6 +625,7 @@ function ConnectionsPage({ controller }: { readonly controller: OmnitrixSettings
   };
   const openDesign = getOmnitrixFeature("openDesign");
   const jetray = getOmnitrixFeature("jetray");
+  const chromastone = getOmnitrixFeature("chromastone");
   return (
     <div className="space-y-4">
       <PageHeader
@@ -666,6 +668,9 @@ function ConnectionsPage({ controller }: { readonly controller: OmnitrixSettings
           overlayStatus={overlayStatus}
           onCheckRaycast={controller.recheckRaycast}
         />
+      </FeatureCard>
+      <FeatureCard controller={controller} feature={chromastone}>
+        <OmnitrixChromastoneSection />
       </FeatureCard>
     </div>
   );
