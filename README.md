@@ -14,13 +14,21 @@
 <br />
 <br />
 
-<b><a href="#stay-in-the-loop">Surfaces</a> · <a href="#install">Install</a> · <a href="#pick-a-setup">Setups</a> · <a href="#everything-inside">Features</a> · <a href="#jetray-for-raycast">Raycast</a> · <a href="#chromastone-for-chrome">Chromastone</a> · <a href="#build-from-source">Build from source</a></b>
+<b><a href="#new-in-v033">New</a> · <a href="#stay-in-the-loop">Surfaces</a> · <a href="#install">Install</a> · <a href="#pick-a-setup">Setups</a> · <a href="#everything-inside">Features</a> · <a href="#jetray-for-raycast">Raycast</a> · <a href="#chromastone-for-chrome">Chromastone</a> · <a href="#build-from-source">Build from source</a></b>
 
 <br />
 
 <img src="./assets/readme/divider.svg" width="900" alt="" />
 
 </div>
+
+## New in v0.3.3
+
+<p align="center">
+  <img src="./assets/readme/whats-new.svg" width="900" alt="New in v0.3.3. Juryrigg opens faster, remembers each chat and shows where the agent clicks. Clips is built to keep screenshot access after updates. Brainstorm has a tidier MagicPath board. Prompt Enhancer shows a clearer review. Chromastone has new art and Big Chill. Turn chats into projects and update with one button." />
+</p>
+
+<sub>Brainstorm sign-in, and the Clips changes through a real update and on Windows, have not been tried yet. <a href="https://github.com/TeddyBearies/t3-omnitrix/releases/latest">Full release notes</a></sub>
 
 ## Stay in the loop
 
