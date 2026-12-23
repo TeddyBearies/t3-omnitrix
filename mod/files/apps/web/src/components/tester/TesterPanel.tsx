@@ -155,11 +155,7 @@ function TesterWorkspace({ threadRef, visible }: TesterPanelProps) {
   const projectKey = testerProjectKey(environmentId, projectId ?? "");
 
   const store = useTesterPreferencesStore();
-  const preferences = resolveTesterPreferences(
-    store.byProject,
-    projectKey,
-    store.newProjectSetups,
-  );
+  const preferences = resolveTesterPreferences(store.byProject, projectKey, store.newProjectSetups);
   const defaultModel = store.defaultModels[environmentId];
 
   const session = useTesterSession(threadRef);

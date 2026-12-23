@@ -64,12 +64,25 @@ function xcodeApp(cwd: string) {
     : null;
 }
 
+/** Unity keeps each platform's id in its project settings. Building it is left to the person. */
+function unityApp(cwd: string, platform: "ios" | "android") {
+  const text = read(NodePath.join(cwd, "ProjectSettings", "ProjectSettings.asset"));
+  const ids = text?.match(/\n {2}applicationIdentifier:((?:\r?\n {4}.*)+)/)?.[1];
+  const appId = ids?.match(
+    platform === "ios" ? /\n {4}iPhone:\s*([\w.-]+)/ : /\n {4}Android:\s*([\w.-]+)/,
+  )?.[1];
+  return appId ? { appId } : null;
+}
+
 /** The app this project builds for a platform, read from its own files. Never a guess. */
 export function suggestPhoneApp(
   cwd: string,
   platform: "ios" | "android",
 ): { readonly suggestedAppId?: string; readonly suggestedBuildCommand?: string } {
-  const found = expoApp(cwd, platform) ?? (platform === "android" ? gradleApp(cwd) : xcodeApp(cwd));
+  const found =
+    expoApp(cwd, platform) ??
+    unityApp(cwd, platform) ??
+    (platform === "android" ? gradleApp(cwd) : xcodeApp(cwd));
   if (!found) return {};
   return {
     suggestedAppId: found.appId,

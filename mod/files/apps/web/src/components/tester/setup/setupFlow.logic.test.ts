@@ -323,4 +323,20 @@ describe("an app on a phone", () => {
     expect(nextField("app", setup, facts, PASS)).toBe("phoneApp");
     expect(stepIssue("app", { ...setup, appId: "com.tiny.shop" }, facts, PASS)).toBeNull();
   });
+
+  it("takes the first phone that starts after Phone app was chosen", () => {
+    const answers = {
+      setup: patchTesterSetup(DEFAULTS.setup, { surfaceKind: "android", url: "" }),
+      chosen: ["app" as const],
+    };
+    const waiting = { ...FACTS, targets: [] };
+    expect(stepIssue("app", resolveSetup(answers, waiting), waiting, PASS)?.message).toBe(
+      "Get a phone ready first.",
+    );
+    expect(resolveSetup(answers, facts)).toMatchObject({
+      surfaceKind: "ios",
+      deviceId: "sim-1",
+      appId: "com.tiny.shop",
+    });
+  });
 });

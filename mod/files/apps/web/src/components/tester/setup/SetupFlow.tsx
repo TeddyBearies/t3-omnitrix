@@ -255,6 +255,7 @@ export function SetupFlow(props: SetupFlowProps) {
   const body: Record<SetupStepId, ReactNode> = {
     app: (
       <AppStep
+        environmentId={props.environmentId}
         setup={setup}
         targets={facts.targets}
         signIns={state.authProfiles}

@@ -120,6 +120,17 @@ describe("testing on a phone", () => {
         'applicationId "com.tiny.shop"',
       );
       expect(suggestPhoneApp(dir, "android").suggestedAppId).toBe("com.tiny.shop");
+      NodeFS.mkdirSync(NodePath.join(dir, "game", "ProjectSettings"), { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(dir, "game", "ProjectSettings", "ProjectSettings.asset"),
+        "PlayerSettings:\n  applicationIdentifier:\n    Android: com.tiny.game\n    iPhone: com.tiny.gameios\n  buildNumber:\n",
+      );
+      expect(suggestPhoneApp(NodePath.join(dir, "game"), "android")).toEqual({
+        suggestedAppId: "com.tiny.game",
+      });
+      expect(suggestPhoneApp(NodePath.join(dir, "game"), "ios")).toEqual({
+        suggestedAppId: "com.tiny.gameios",
+      });
       NodeFS.writeFileSync(
         NodePath.join(dir, "app.json"),
         JSON.stringify({ expo: { ios: { bundleIdentifier: "com.tiny.ios" } } }),

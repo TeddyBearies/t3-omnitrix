@@ -1,4 +1,9 @@
-import type { TesterAuthProfile, TesterSetup, TesterTargetDescriptor } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  TesterAuthProfile,
+  TesterSetup,
+  TesterTargetDescriptor,
+} from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import {
   AppWindowIcon,
@@ -25,6 +30,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { cn } from "~/lib/utils";
 import type { TesterAnswer, TesterSetupPatch } from "~/testerPreferencesStore";
 import { CardChoices, ChoiceCard, Field, Group, NextUp, Segments } from "../parts";
+import { PhoneChecklist } from "./PhoneChecklist";
 import {
   type NextField,
   hasAddress,
@@ -35,6 +41,7 @@ import {
 } from "./setupFlow.logic";
 
 const OWN_ADDRESS = "own-address";
+const PHONE_APP = "phone-app";
 const MAX_UNRELATED = 2;
 const SIGNED_OUT = "signed-out";
 
@@ -44,6 +51,7 @@ function targetIcon(target: TesterTargetDescriptor): LucideIcon {
 }
 
 export function AppStep(props: {
+  readonly environmentId: EnvironmentId;
   readonly setup: TesterSetup;
   readonly targets: ReadonlyArray<TesterTargetDescriptor>;
   readonly signIns: ReadonlyArray<TesterAuthProfile>;
@@ -63,7 +71,16 @@ export function AppStep(props: {
   const gt = useGT();
   const { setup, targets, problem, onAnswer } = props;
   const listed = targets.find((target) => target.id === setup.targetId && target.available);
-  const selected = listed?.id ?? (hasAddress(setup.surfaceKind) ? OWN_ADDRESS : null);
+  // A running phone has its own card. Without one, "Phone app" leads to what is still missing.
+  const runningPhone = targets.some((target) => isDevice(target.kind) && target.available);
+  const selected =
+    listed?.id ??
+    (hasAddress(setup.surfaceKind)
+      ? OWN_ADDRESS
+      : isDevice(setup.surfaceKind) && !runningPhone
+        ? PHONE_APP
+        : null);
+  const gettingPhone = selected === PHONE_APP;
   const site = outsideSite(setup);
   // Apps with no tie to this project are mostly other people's servers, so they start folded.
   const isUnrelated = (target: TesterTargetDescriptor) =>
@@ -91,6 +108,20 @@ export function AppStep(props: {
     !hasUrl && !targets.some((target) => target.available && !isUnrelated(target));
 
   const choose = (id: string) => {
+    if (id === PHONE_APP) {
+      // Which platform it is follows whichever phone starts.
+      onAnswer(
+        {
+          surfaceKind: "android",
+          url: "",
+          targetId: undefined,
+          deviceId: undefined,
+          deviceHostId: undefined,
+        },
+        ["app"],
+      );
+      return;
+    }
     const target = targets.find((candidate) => candidate.id === id);
     if (target) {
       onAnswer(targetPatch(target), ["app"]);
@@ -115,7 +146,7 @@ export function AppStep(props: {
           <Spinner size="md" />
           {gt("Looking for your app. You can already answer the rest.")}
         </p>
-      ) : nothingRunning ? (
+      ) : nothingRunning && !isDevice(setup.surfaceKind) ? (
         // In a narrow panel the button gets its own line, so the text keeps its width.
         <Alert
           className={
@@ -141,7 +172,7 @@ export function AppStep(props: {
           ) : null}
         </Alert>
       ) : null}
-      <NextUp active={props.next === "app"}>
+      <NextUp active={props.next === "app" && !gettingPhone}>
         <CardChoices label={gt("App")} value={selected} onChange={choose}>
           {shown.map((target) => (
             <ChoiceCard
@@ -167,8 +198,27 @@ export function AppStep(props: {
               addressInput.current?.focus();
             }}
           />
+          {runningPhone ? null : (
+            <ChoiceCard
+              value={PHONE_APP}
+              title={gt("Phone app")}
+              detail={gt("An iPhone or Android app, on a simulator or emulator")}
+              icon={SmartphoneIcon}
+              badge={gt("Early")}
+            />
+          )}
         </CardChoices>
       </NextUp>
+
+      {gettingPhone ? (
+        <NextUp active={props.next === "app"}>
+          <PhoneChecklist
+            environmentId={props.environmentId}
+            onOpenDevices={props.onOpenDevices}
+            onLookAgain={props.onLookAgain}
+          />
+        </NextUp>
+      ) : null}
 
       {selected === OWN_ADDRESS ? (
         <NextUp active={props.next === "address" && !props.searching}>
@@ -304,7 +354,7 @@ export function AppStep(props: {
         </NextUp>
       ) : null}
 
-      {problem && !needsAddress && !site ? (
+      {problem && !needsAddress && !site && !gettingPhone ? (
         <p role="status" className="text-muted-foreground text-sm">
           {problem}
         </p>
@@ -331,10 +381,12 @@ export function AppStep(props: {
           {looking ? <Spinner /> : <RefreshCwIcon />}
           {gt("Look again")}
         </Button>
-        <Button size="sm" variant="ghost-muted" onClick={props.onOpenDevices}>
-          <SmartphoneIcon />
-          {gt("Start a phone simulator")}
-        </Button>
+        {gettingPhone ? null : (
+          <Button size="sm" variant="ghost-muted" onClick={props.onOpenDevices}>
+            <SmartphoneIcon />
+            {gt("Start a phone simulator")}
+          </Button>
+        )}
       </div>
 
       {hasAddress(setup.surfaceKind) ? (

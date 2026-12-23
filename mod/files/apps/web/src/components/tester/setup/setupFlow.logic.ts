@@ -190,6 +190,13 @@ export function resolveSetup(
     if (target) Object.assign(next, targetPatch(target));
     else if (!setup.targetId) next.url = "";
   }
+  // "Phone app" was chosen before a phone was running: take the first one that comes up.
+  if (isDevice(setup.surfaceKind) && !setup.deviceId) {
+    const phone = facts.targets.find((target) => isDevice(target.kind) && target.available);
+    if (phone) {
+      Object.assign(next, targetPatch(phone), setup.appId ? { appId: setup.appId } : {});
+    }
+  }
   if (!hasAddress(setup.surfaceKind)) next.viewport = "desktop";
   else if (!chosen.has("screen"))
     next.viewport = suggestions?.touchesInterface ? "both" : "desktop";
@@ -278,7 +285,15 @@ export function stepIssue(
         const running = facts.targets.some(
           (target) => target.kind === setup.surfaceKind && target.available,
         );
-        if (!running) return answer(resolve(msg("That device isn't running anymore.")));
+        if (!running) {
+          return answer(
+            resolve(
+              setup.deviceId
+                ? msg("That device isn't running anymore.")
+                : msg("Get a phone ready first."),
+            ),
+          );
+        }
         if (isDevice(setup.surfaceKind) && !setup.appId?.trim()) {
           return answer(resolve(msg("Say which app on the phone to test.")));
         }

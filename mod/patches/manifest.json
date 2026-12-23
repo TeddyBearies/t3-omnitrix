@@ -3,7 +3,7 @@
   "t3Version": "0.1.11",
   "baseCommit": "59651c1761f6c63e9b6056839067066968e6a406",
   "sourceRef": "working-tree",
-  "addedFileCount": 394,
+  "addedFileCount": 395,
   "modifiedFileCount": 237,
   "excludedPaths": [
     "apps/web/src/components/omnitrix/.omni-shot-collapsed.png",
@@ -826,13 +826,13 @@
     },
     {
       "path": "apps/server/src/tester/surfaces/phone.test.ts",
-      "sha256": "d52a1f57ff685914f371a8a48b38a6f37513ef05f3cbd2ad34419066ddd5f5b6",
-      "bytes": 5189
+      "sha256": "28728e20e1619bac5f7b0c2f3abb9004df93f2994306490a1d8d58df5f7dbb41",
+      "bytes": 5786
     },
     {
       "path": "apps/server/src/tester/surfaces/phoneApps.ts",
-      "sha256": "e9f587dc6eb0b0580ed2eaa2bdfd219a8e295ba56ea3ea5fccb9c6556016e35e",
-      "bytes": 2720
+      "sha256": "06e717f1df9004a4da64dc507b3a0adf873b4da32bbc042ccda4b8ff0d2724c7",
+      "bytes": 3247
     },
     {
       "path": "apps/server/src/tester/surfaces/phoneScreen.ts",
@@ -1691,8 +1691,8 @@
     },
     {
       "path": "apps/web/src/components/tester/TesterPanel.tsx",
-      "sha256": "a14c0dc25791f87d8345e516b5e7688b47d92905f8f0f4f3a802e7fe17d8ca09",
-      "bytes": 27122
+      "sha256": "4a3cc922c2a211228f30c03e081546e0ffbdad9e2de561da11671b64ddab9e97",
+      "bytes": 27105
     },
     {
       "path": "apps/web/src/components/tester/TesterSignIn.tsx",
@@ -1736,8 +1736,8 @@
     },
     {
       "path": "apps/web/src/components/tester/setup/AppStep.tsx",
-      "sha256": "bb957cc6282d943935e022a961bb599fa7212ab1b4da2793709e747a310a5e35",
-      "bytes": 14755
+      "sha256": "26f7cce1ef37f86c02d24784360bb6cdad0e3ef4a9b7d16d4a89ebd860a2b024",
+      "bytes": 16267
     },
     {
       "path": "apps/web/src/components/tester/setup/FixerChoice.tsx",
@@ -1748,6 +1748,11 @@
       "path": "apps/web/src/components/tester/setup/GoalStep.tsx",
       "sha256": "ead087ba93298cfe0ad210a8796fb6f75a441e9006e332ef6b43c7f2d9213a02",
       "bytes": 12304
+    },
+    {
+      "path": "apps/web/src/components/tester/setup/PhoneChecklist.tsx",
+      "sha256": "93e342ee54dfd921edab9daaad502871966f753511cc2a59ad210dfaefafaba4",
+      "bytes": 5634
     },
     {
       "path": "apps/web/src/components/tester/setup/RulesStep.tsx",
@@ -1761,8 +1766,8 @@
     },
     {
       "path": "apps/web/src/components/tester/setup/SetupFlow.tsx",
-      "sha256": "308cb10f6a80d071bcdafb7ce505ea33a9065ecfecb38441440699ddbc1e6166",
-      "bytes": 17630
+      "sha256": "0b5736a923d237b36e2623bbeca3cdeb34c5f28e134f5fbf2e2c07c743dddd88",
+      "bytes": 17674
     },
     {
       "path": "apps/web/src/components/tester/setup/TesterStep.tsx",
@@ -1771,13 +1776,13 @@
     },
     {
       "path": "apps/web/src/components/tester/setup/setupFlow.logic.test.ts",
-      "sha256": "e36cbb61861dae0f0bdbfe542c9e174d9775d4a6ed78eabd5e4c70a5346cac2b",
-      "bytes": 12328
+      "sha256": "c9f5f729df58e2257e9295e2e9cc795cdd1e4bef00b80bb7ec58629e456cfd39",
+      "bytes": 12882
     },
     {
       "path": "apps/web/src/components/tester/setup/setupFlow.logic.ts",
-      "sha256": "7706f59b37bb9b41180557685577c676c7ce25babd907c58794df4574f6097d4",
-      "bytes": 23094
+      "sha256": "f49206ca39fdb56ae6e50a9d41c427ddce22cd5ee0c4eb21ec2c31ae72f770b9",
+      "bytes": 23609
     },
     {
       "path": "apps/web/src/components/tester/setup/useTesterModels.ts",
