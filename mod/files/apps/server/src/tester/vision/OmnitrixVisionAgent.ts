@@ -17,6 +17,7 @@ import type {
   TargetSurface,
   TesterRunContext,
 } from "../types.ts";
+import { drawsItsOwnScreen, seesInPicture } from "./pictureCheck.ts";
 import { computeFrameSampleSignature, computeVisualDelta, rectCenter } from "./imagePreprocess.ts";
 import { ModelReplyError, resolveElementWaterfall } from "./locateProtocol.ts";
 import {
@@ -49,6 +50,8 @@ const MAX_MISSES = 3;
 /** Long enough to see where the pointer is going before it clicks. */
 const POINTER_TRAVEL_MS = 350;
 const RETRY_NAVIGATION_MS = 1_000;
+/** How long a check's result stays on screen before the next one starts. */
+const RESULT_HOLD_MS = 700;
 
 /** Lost connections that a dev server causes while it restarts. */
 const CONNECTION_HICCUP =
@@ -369,6 +372,7 @@ export class OmnitrixVisionAgent {
             );
           }
           ctx.setCheckResult(flow.id, outcome);
+          if (outcome !== "blocked") await sleepAbortable(RESULT_HOLD_MS, ctx.signal);
 
           if (outcome === "failed" && !ctx.setup.continueOnError) {
             skippedChecks += flows.length - completedChecks;
@@ -433,8 +437,12 @@ export class OmnitrixVisionAgent {
       const expectedText =
         (ctx.setup.checks?.length ?? 0) <= 1 ? ctx.setup.expectedText.trim() : "";
       for (const ticket of ctx.priorOpenTickets.slice(0, 6)) {
-        flows.push({
-          id: `verify:${ticket.fingerprint}`,
+        const viewports = ticket.viewports ?? [
+          ticket.verificationRecipe?.viewportPreset ??
+            (ctx.setup.viewport === "mobile-web" ? "mobile-web" : "desktop"),
+        ];
+        const flow = {
+          retests: ticket.fingerprint,
           title: `Is it fixed? ${shortTitle(ticket.title)}`,
           goal: ticket.verificationRecipe
             ? `Re-test fixed bug "${ticket.title}" on ${ticket.verificationRecipe.routeOrScreen}. Steps: ${ticket.verificationRecipe.steps.map((s) => s.intent).join(" -> ")}. Confirm: ${ticket.verificationRecipe.expectedAssertion}`
@@ -442,15 +450,24 @@ export class OmnitrixVisionAgent {
           expectedAssertion: ticket.verificationRecipe?.expectedAssertion ?? ticket.expected,
           requiresAction: true,
           expectedText,
-          viewport:
-            ticket.verificationRecipe?.viewportPreset ??
-            (ctx.setup.viewport === "mobile-web" ? "mobile-web" : "desktop"),
-        });
+        };
+        for (const viewport of viewports) {
+          const both = viewports.length > 1;
+          flows.push({
+            ...flow,
+            id: `verify:${ticket.fingerprint}${both ? `:${viewport}` : ""}`,
+            title: both
+              ? `${flow.title} (${viewport === "desktop" ? "desktop" : "phone"})`
+              : flow.title,
+            viewport,
+          });
+        }
       }
       // Regression guard on previously fixed tickets
       for (const fixed of ctx.priorFixedTickets.slice(0, 4)) {
         flows.push({
           id: `regress:${fixed.fingerprint}`,
+          retests: fixed.fingerprint,
           title: `Still fixed? ${shortTitle(fixed.title)}`,
           goal: `Confirm previously fixed issue "${fixed.title}" remains fixed on ${fixed.routeOrScreen}.`,
           expectedAssertion: fixed.verificationRecipe?.expectedAssertion ?? fixed.expected,
@@ -652,6 +669,12 @@ export class OmnitrixVisionAgent {
           : "passed";
       }
 
+      if (stepIdx === 0 && ctx.setup.textOnly && (await drawsItsOwnScreen(page, surface))) {
+        throw new Error(
+          "This screen draws its own picture, with no text to read. Choose a model that can see pictures.",
+        );
+      }
+
       const userHint = ctx.consumeTakeoverHint();
       ctx.setActivity("thinking", "Deciding what to do next", { size: beforeObs.logicalSize });
       const planned = await planNextAction({
@@ -698,6 +721,7 @@ export class OmnitrixVisionAgent {
           oracleSignalIds: newSignals.map((s) => s.id),
         });
         onStepSeq(step.seq);
+        if (!flowFailed) ctx.setActivity("passed", "Check passed");
         return flowFailed ? "failed" : "passed";
       }
 
@@ -730,7 +754,12 @@ export class OmnitrixVisionAgent {
       if (action.type === "report_defect") {
         flowFailed = true;
         const newSignals = oracle.getSignalsSince(signalStartIdx);
-        const proven = newSignals.length > 0 || (flow.statedByUser === true && action.failsGoal);
+        // Judged from a picture alone, a missed goal is worth a look, not proven.
+        const proven =
+          newSignals.length > 0 ||
+          (flow.statedByUser === true &&
+            action.failsGoal &&
+            !(await drawsItsOwnScreen(page, surface)));
         const step = ctx.recordStep({
           loopIndex: ctx.loopIndex,
           attemptId: ctx.attemptId,
@@ -750,8 +779,12 @@ export class OmnitrixVisionAgent {
           oracleSignalIds: newSignals.map((s) => s.id),
         });
         onStepSeq(step.seq);
+        const missedGoal = action.failsGoal && flow.statedByUser === true;
         ctx.recordFinding({
-          causalKey: `defect:${safeRoute(beforeObs.urlOrScreen)}:${action.title}`,
+          causalKey: missedGoal
+            ? `goal:${flow.goal}`
+            : `defect:${safeRoute(beforeObs.urlOrScreen)}:${action.title}`,
+          fingerprint: action.failsGoal ? flow.retests : undefined,
           title: action.title,
           summary: action.actual,
           category: proven ? "app_defect" : "visual_ux",
@@ -794,6 +827,24 @@ export class OmnitrixVisionAgent {
               () => false,
             );
         }
+        // A game or canvas paints its own text, so a miss is looked for in the picture too.
+        const fromPicture = !verified && (await drawsItsOwnScreen(page, surface));
+        let shown = beforeObs;
+        if (fromPicture) {
+          shown = await runWithTakeoverGuard(() => surface.observe({ includeFrame: true }));
+          if (ctx.setup.textOnly || !shown.screenshotBase64) {
+            throw new Error(
+              `Couldn't check for "${expected}": this screen draws its own text, and there's no picture to read it from.`,
+            );
+          }
+          const looked = await seesInPicture({
+            text: expected,
+            observation: shown,
+            askModel: (req) => ctx.askModel(req),
+          });
+          verified = looked.visible;
+          actionCost += looked.costUsd;
+        }
         const newSignals = oracle.getSignalsSince(signalStartIdx);
         const step = ctx.recordStep({
           loopIndex: ctx.loopIndex,
@@ -807,14 +858,16 @@ export class OmnitrixVisionAgent {
             : `Assertion failed: ${action.assertion}`,
           actionSummary: expected
             ? verified
-              ? `Confirmed visible text "${expected}"`
+              ? fromPicture
+                ? `Saw "${expected}" in the picture; this screen draws its own text`
+                : `Confirmed visible text "${expected}"`
               : `Expected text "${expected}" not visible`
             : action.assertion,
           rationale: action.rationale,
           routeOrScreen: safeRoute(beforeObs.urlOrScreen),
           durationMs: Date.now() - obsStart,
           logicalSize: beforeObs.logicalSize,
-          afterFrame: bufferFromBase64(beforeObs.screenshotBase64),
+          afterFrame: bufferFromBase64(shown.screenshotBase64),
           a11ySnapshot,
           tokenCostUsd: actionCost,
           oracleSignalIds: newSignals.map((s) => s.id),
@@ -823,21 +876,24 @@ export class OmnitrixVisionAgent {
         if (!verified) {
           flowFailed = true;
           ctx.recordFinding({
-            causalKey: `assert:${safeRoute(beforeObs.urlOrScreen)}:${action.assertion}`,
+            causalKey: `assert:${safeRoute(beforeObs.urlOrScreen)}:${
+              flow.statedByUser ? expected || flow.goal : action.assertion
+            }`,
+            fingerprint: flow.retests,
             title: `Assertion failed: ${action.assertion}`,
             summary: expected
               ? `Expected "${expected}" to be visible on ${safeRoute(beforeObs.urlOrScreen)}.`
               : action.assertion,
-            category: "app_defect",
+            category: fromPicture ? "visual_ux" : "app_defect",
             severity: "high",
-            confidence: "confirmed",
+            confidence: fromPicture ? "suspected" : "confirmed",
             expected: expected ? `Visible text "${expected}"` : action.assertion,
             actual: expected ? `"${expected}" did not appear.` : "Assertion did not hold.",
             routeOrScreen: safeRoute(beforeObs.urlOrScreen),
             reproSteps: [...history.slice(-6), `Assert: ${action.assertion}`],
             stepSeq: step.seq,
             stepId: step.stepId,
-            frame: bufferFromBase64(beforeObs.screenshotBase64),
+            frame: bufferFromBase64(shown.screenshotBase64),
             signals: newSignals,
             verificationRecipe: {
               routeOrScreen: safeRoute(beforeObs.urlOrScreen),
@@ -849,6 +905,7 @@ export class OmnitrixVisionAgent {
           });
           return "failed";
         }
+        if (!flowFailed) ctx.setActivity("passed", shortTitle(`Passed: ${action.assertion}`, 80));
         return flowFailed ? "failed" : "passed";
       }
 

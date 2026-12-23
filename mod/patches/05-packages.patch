@@ -162,10 +162,18 @@ index 7c8f06cb1f08346d2429497a9f9ac996b0ff4555..838c50e2496132f289cbdf1f1ecda803
    | typeof WS_METHODS.terminalObserve;
  
 diff --git a/packages/client-runtime/src/state/preview.ts b/packages/client-runtime/src/state/preview.ts
-index 6bef0cc6825ab18cb8f1b73896738912ecb02c30..ebd5ae15497197953e4802c2ccfefe8f49c8c287 100644
+index 6bef0cc6825ab18cb8f1b73896738912ecb02c30..2ea0dcc63da299d6e2db4e939c60fe19b7eec631 100644
 --- a/packages/client-runtime/src/state/preview.ts
 +++ b/packages/client-runtime/src/state/preview.ts
-@@ -72,6 +72,32 @@ export function createPreviewEnvironmentAtoms<R, E>(
+@@ -9,6 +9,7 @@ import {
+   createEnvironmentRpcQueryAtomFamily,
+   createEnvironmentRpcSubscriptionAtomFamily,
+ } from "./runtime.ts";
++import { accumulateTesterEvents } from "./testerEvents.ts";
+ 
+ export function createPreviewEnvironmentAtoms<R, E>(
+   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+@@ -72,6 +73,32 @@ export function createPreviewEnvironmentAtoms<R, E>(
        tag: WS_METHODS.previewReportProfiles,
        concurrency: { mode: "latest", key: ({ environmentId }) => environmentId },
      }),
@@ -184,7 +192,7 @@ index 6bef0cc6825ab18cb8f1b73896738912ecb02c30..ebd5ae15497197953e4802c2ccfefe8f
 +    testerEvents: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
 +      label: "tester:events",
 +      tag: WS_METHODS.testerSubscribe,
-+      transform: (stream) => stream.pipe(Stream.rechunk(1)),
++      transform: accumulateTesterEvents,
 +      idleTtlMs: 0,
 +    }),
 +    testerCommand: createEnvironmentRpcCommand(runtime, {

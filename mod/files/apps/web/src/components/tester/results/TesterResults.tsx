@@ -175,6 +175,7 @@ export function TesterResults(props: TesterResultsProps) {
                 : decision === "skip"
                   ? gt("Skipped")
                   : severityLabel(bug.severity, resolve)}
+            {bug.viewports ? ` · ${gt("Desktop and phone")}` : null}
           </span>
         </button>
       </li>

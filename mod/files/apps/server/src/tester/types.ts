@@ -234,6 +234,8 @@ export interface RecordedStepInput {
 
 export interface RecordedFindingInput {
   readonly causalKey: string;
+  /** Set on a re-test, so the bug it confirms is the same one and not a new one. */
+  readonly fingerprint?: string | undefined;
   readonly title: string;
   readonly summary: string;
   readonly category: BugTicket["category"];

@@ -496,6 +496,8 @@ export const BugTicket = Schema.Struct({
   userNote: Schema.NullOr(Schema.String),
   queuedForNextLoop: Schema.Boolean,
   sentInLoop: Schema.NullOr(Schema.Int),
+  /** Set when the last round saw the bug on both screen sizes, so it is listed once. */
+  viewports: Schema.optionalKey(Schema.Array(Schema.Literals(["desktop", "mobile-web"]))),
 });
 export type BugTicket = typeof BugTicket.Type;
 
@@ -577,6 +579,11 @@ export const TesterActivity = Schema.Struct({
     "pressing",
     "scrolling",
     "checking",
+    // How the last thing it did turned out, or that it is waiting for the person.
+    "passed",
+    "bug",
+    "unsure",
+    "help",
   ]),
   label: Schema.String,
   /** Where the pointer is on the app's own screen, whose size is `size`. */
@@ -657,6 +664,14 @@ export type TesterState = typeof TesterState.Type;
 // Stream events, evidence payloads & RPC request schemas
 // ---------------------------------------------------------------------------
 
+/** What a run is doing this moment, sent without the rest of the state because it changes often. */
+export const TesterLiveUpdate = Schema.Struct({
+  runId: ShortId,
+  phaseDetail: Schema.String,
+  activity: Schema.NullOr(TesterActivity),
+});
+export type TesterLiveUpdate = typeof TesterLiveUpdate.Type;
+
 export const TesterEvent = Schema.Struct({
   threadId: ThreadId,
   sessionId: ShortId,
@@ -672,8 +687,11 @@ export const TesterEvent = Schema.Struct({
     "takeover_updated",
     "countdown_updated",
     "state_changed",
+    "activity",
   ]),
-  state: TesterState,
+  /** Left out of `activity` events, which carry `live` instead. */
+  state: Schema.optionalKey(TesterState),
+  live: Schema.optionalKey(TesterLiveUpdate),
 });
 export type TesterEvent = typeof TesterEvent.Type;
 

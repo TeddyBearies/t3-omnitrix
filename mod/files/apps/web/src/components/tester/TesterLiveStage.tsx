@@ -49,7 +49,8 @@ export function TesterLiveStage(props: TesterLiveStageProps) {
   const live = tabId !== null;
   const shownStep = selectedStep ?? run.steps.at(-1) ?? null;
   // The bar above already names the check being run, so its opening step isn't repeated here.
-  const activity = !selectedStep && run.phase === "running" ? (run.activity ?? null) : null;
+  const pointing = run.phase === "running" || run.activity?.kind === "help";
+  const activity = !selectedStep && pointing ? (run.activity ?? null) : null;
   const caption = activity?.label ?? shownStep?.title ?? run.phaseDetail;
   const captionIsNews =
     selectedStep !== null || activity !== null || caption !== checkProgress(run).current?.title;

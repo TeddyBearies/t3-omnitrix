@@ -175,12 +175,27 @@ export function useTesterSession(threadRef: ScopedThreadRef) {
     if (summary) useTesterStatusBadgeStore.getState().setSummary(threadKey, summary);
   });
 
+  const appliedState = useRef<TesterState | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Merges the server's push stream with command replies, dropping whichever is older.
   useEffect(() => {
-    if (AsyncResult.isSuccess(eventResult)) {
-      applyIncomingState(eventResult.value.state, eventResult.value.seq);
+    if (!AsyncResult.isSuccess(eventResult)) return;
+    const { state: pushed, seq, live } = eventResult.value;
+    // A live update repeats the last full state, which a command reply may since have replaced.
+    if (pushed !== appliedState.current) {
+      appliedState.current = pushed;
+      applyIncomingState(pushed, seq);
     }
-  }, [eventResult, applyIncomingState]);
+    if (!live) return;
+    updateTesterMemory(threadKey, (memory) => {
+      if (!memory.state || seq < memory.lastSeq) return {};
+      const runs = memory.state.runs.map((candidate) =>
+        candidate.id === live.runId
+          ? { ...candidate, phaseDetail: live.phaseDetail, activity: live.activity }
+          : candidate,
+      );
+      return { state: { ...memory.state, runs } };
+    });
+  }, [eventResult, applyIncomingState, threadKey]);
 
   /** `fresh` waits for a new look at what's running; otherwise the server says what it knows. */
   const read = useStableCallback(async (fresh: boolean) => {

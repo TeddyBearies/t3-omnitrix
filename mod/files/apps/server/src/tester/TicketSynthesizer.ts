@@ -43,7 +43,9 @@ export function upsertFindingIntoTickets(
     readonly masker?: AhoCorasickMasker;
   },
 ): BugTicket[] {
-  const fingerprint = fingerprintForFinding(finding.causalKey, finding.routeOrScreen);
+  const fingerprint =
+    finding.fingerprint ?? fingerprintForFinding(finding.causalKey, finding.routeOrScreen);
+  const seenAt = finding.verificationRecipe?.viewportPreset;
   const id = ticketIdForFingerprint(fingerprint);
   const isDismissed = context.dismissedFingerprints.has(fingerprint);
 
@@ -86,8 +88,17 @@ export function upsertFindingIntoTickets(
         ? "confirmed"
         : "suspected";
 
+    // Screen sizes add up within a round. A later round starts over, so fixed sizes drop off.
+    const sameRound = context.loopIndex === prev.lastSeenLoop;
+    const before = prev.viewports ?? [prev.verificationRecipe?.viewportPreset];
+    const viewports = [...new Set([...(sameRound ? before : []), seenAt])].filter(
+      (v) => v !== undefined,
+    );
+    const { viewports: _earlier, ...rest } = prev;
+
     const updated: BugTicket = {
-      ...prev,
+      ...rest,
+      ...(viewports.length > 1 ? { viewports } : {}),
       severity: upgradedSeverity,
       confidence: upgradedConfidence,
       lastSeenLoop: context.loopIndex,

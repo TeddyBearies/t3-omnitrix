@@ -203,6 +203,15 @@ function createController(
   };
 }
 
+/** Changes what the pointer shows, on runs where Juryrigg has one. */
+function pointerSays(
+  run: TesterRun,
+  kind: "bug" | "unsure" | "help",
+  label: string,
+): Partial<TesterRun> {
+  return run.activity ? { activity: { ...run.activity, kind, label, at: Date.now() } } : {};
+}
+
 function minutes(ms: number): string {
   const value = Math.round(ms / 60_000);
   return value >= 1 ? `${value}-minute` : `${Math.round(ms / 1000)}-second`;
@@ -353,15 +362,24 @@ export class TesterService {
     projectId: string,
     probe?: AdapterProbeContext,
   ): Promise<TesterState> {
+    if (probe) {
+      const targets = await this.registry.discoverTargets(probe);
+      const adapters = await this.registry.describeAdapters(probe);
+      this.found.set(foundKey(threadId, projectId), {
+        context: probe,
+        targets,
+        adapters,
+        at: Date.now(),
+      });
+    }
+    return this.snapshot(threadId, projectId);
+  }
+
+  private snapshot(threadId: string, projectId: string): TesterState {
     const active = this.activeRuns.get(threadId);
     const journal = this.store.readJournal(threadId, active?.runId ?? null);
     const project = this.store.readProjectSettings(projectId);
     const key = foundKey(threadId, projectId);
-    if (probe) {
-      const targets = await this.registry.discoverTargets(probe);
-      const adapters = await this.registry.describeAdapters(probe);
-      this.found.set(key, { context: probe, targets, adapters, at: Date.now() });
-    }
     const found = this.found.get(key);
 
     return {
@@ -927,35 +945,23 @@ export class TesterService {
         },
 
         setPhaseDetail: (detail) => {
-          this.patchRun(
-            threadId,
-            projectId,
-            runId,
-            (r) => ({
-              ...r,
-              phaseDetail: redactText(detail, { masker, maxLength: 180 }),
-            }),
-            "session_state",
-          );
+          this.patchLive(threadId, runId, (r) => ({
+            ...r,
+            phaseDetail: redactText(detail, { masker, maxLength: 180 }),
+          }));
         },
 
         setActivity: (kind, label, at) => {
-          this.patchRun(
-            threadId,
-            projectId,
-            runId,
-            (r) => ({
-              ...r,
-              activity: {
-                kind,
-                label: redactText(label, { masker, maxLength: 120 }),
-                point: at?.point ?? r.activity?.point ?? null,
-                size: at?.size ?? r.activity?.size ?? null,
-                at: Date.now(),
-              },
-            }),
-            "session_state",
-          );
+          this.patchLive(threadId, runId, (r) => ({
+            ...r,
+            activity: {
+              kind,
+              label: redactText(label, { masker, maxLength: 120 }),
+              point: at?.point ?? r.activity?.point ?? null,
+              size: at?.size ?? r.activity?.size ?? null,
+              at: Date.now(),
+            },
+          }));
         },
 
         requestTakeover: async (reason, message, capturePaused = false) => {
@@ -968,6 +974,7 @@ export class TesterService {
               ...r,
               phase: "paused_human",
               phaseDetail: message,
+              ...pointerSays(r, "help", "Needs you"),
               takeover: {
                 reason,
                 message,
@@ -1157,7 +1164,8 @@ export class TesterService {
         recordFinding: (finding: RecordedFindingInput) => {
           const projectSettings = this.store.readProjectSettings(projectId);
           const dismissedSet = new Set(projectSettings.dismissedFingerprints);
-          const exactFingerprint = fingerprintForFinding(finding.causalKey, finding.routeOrScreen);
+          const exactFingerprint =
+            finding.fingerprint ?? fingerprintForFinding(finding.causalKey, finding.routeOrScreen);
           currentFindings.add(exactFingerprint);
           this.patchRun(
             threadId,
@@ -1172,7 +1180,19 @@ export class TesterService {
                 masker,
               });
               this.store.writeTicketsSnapshot(threadId, runId, nextTickets);
-              return { ...r, tickets: nextTickets };
+              const title = redactText(finding.title, { masker, maxLength: 90 });
+              const sure = finding.confidence === "confirmed";
+              return {
+                ...r,
+                tickets: nextTickets,
+                ...(dismissedSet.has(exactFingerprint)
+                  ? {}
+                  : pointerSays(
+                      r,
+                      sure ? "bug" : "unsure",
+                      `${sure ? "Bug found" : "Worth a look"}: ${title}`,
+                    )),
+              };
             },
             "tickets_updated",
           );
@@ -2521,8 +2541,25 @@ export class TesterService {
   ): Promise<TesterState> {
     const active = this.activeRuns.get(threadId);
     const journal = this.store.readJournal(threadId, active?.runId ?? null);
-    const state = await this.readState(threadId, projectId);
+    const state = this.snapshot(threadId, projectId);
     this.store.publishEvent(threadId, sessionId, kind, journal.eventSeq, state);
     return state;
+  }
+
+  /** What the agent is doing this moment. It skips the disk and the rest of the state. */
+  private patchLive(threadId: string, runId: string, update: (run: TesterRun) => TesterRun): void {
+    const journal = this.store.readJournal(threadId, this.activeRuns.get(threadId)?.runId ?? null);
+    const run = journal.runs.find((r) => r.id === runId);
+    if (!run) return;
+    const next = update(run);
+    this.store.holdJournal(threadId, {
+      ...journal,
+      runs: journal.runs.map((r) => (r === run ? next : r)),
+    });
+    this.store.publishLive(threadId, journal.eventSeq, {
+      runId: next.id,
+      phaseDetail: next.phaseDetail,
+      activity: next.activity ?? null,
+    });
   }
 }

@@ -189,6 +189,8 @@ async function runVision(input: {
   readonly route?: () => string;
   /** Runs in place of a click, and may fail like a real one. */
   readonly click?: () => void;
+  /** Makes it a screen read without a page, the way a phone is. */
+  readonly screenText?: string;
 }) {
   const registry = createDefaultTesterRegistry(dir);
   const actions: string[] = [];
@@ -228,6 +230,16 @@ async function runVision(input: {
       scroll: async () => void actions.push("scroll"),
       resetSessionState: async () => {},
       close: async () => {},
+      ...(input.screenText === undefined
+        ? {}
+        : {
+            readScreen: async () => ({
+              headings: [],
+              visibleText: input.screenText!,
+              controls: [],
+            }),
+            hasText: async (text: string) => input.screenText!.includes(text),
+          }),
     }),
   });
 
@@ -421,8 +433,8 @@ describe("an AI run", () => {
       setup: { checks: ["Pay for the cart"] },
       replies: answering(() => replies.shift()!),
       during: async (service) => {
-        service.subscribe(threadId, ({ state }) => {
-          const activity = state.runs[0]?.activity;
+        service.subscribe(threadId, ({ state, live }) => {
+          const activity = live?.activity ?? state?.runs[0]?.activity;
           if (!activity) return;
           const at = activity.point ? ` @${activity.point.x},${activity.point.y}` : "";
           const line = `${activity.kind}: ${activity.label}${at}`;
@@ -432,7 +444,79 @@ describe("an AI run", () => {
     });
     expect(seen).toContain("clicking: Clicking Pay @640,400");
     // It stays where it clicked while it thinks about the next step.
-    expect(seen.at(-1)).toBe("thinking: Deciding what to do next @640,400");
+    expect(seen).toContain("thinking: Deciding what to do next @640,400");
+    expect(seen.at(-1)).toBe("passed: Check passed @640,400");
+  });
+
+  it.each([
+    { failsGoal: true, expected: "bug: Bug found: No message @640,400" },
+    { failsGoal: false, expected: "unsure: Worth a look: No message @640,400" },
+  ])("colours its pointer by how sure it is ($expected)", async ({ failsGoal, expected }) => {
+    const seen: string[] = [];
+    const replies = [
+      CLICK,
+      JSON.stringify({ type: "report_defect", title: "No message", severity: "high", failsGoal }),
+    ];
+    await runVision({
+      setup: { checks: ["Pay for the cart"] },
+      replies: answering(() => replies.shift() ?? DONE),
+      during: async (service) => {
+        service.subscribe(threadId, ({ state, live }) => {
+          const activity = live?.activity ?? state?.runs[0]?.activity;
+          if (!activity?.point) return;
+          seen.push(`${activity.kind}: ${activity.label} @${activity.point.x},${activity.point.y}`);
+        });
+      },
+    });
+    expect(seen).toContain(expected);
+  });
+
+  it("lists a goal missed on both screen sizes once, however it is worded", async () => {
+    const missed = (title: string) =>
+      JSON.stringify({ type: "report_defect", title, severity: "high", failsGoal: true });
+    // Each screen size is its own check: it reports, then finishes.
+    const replies = [missed("No message"), DONE, missed("Nothing happens"), DONE];
+    const { run } = await runVision({
+      setup: { checks: ["Pay for the cart"], viewport: "both", continueOnError: true },
+      replies: answering(() => replies.shift() ?? DONE),
+    });
+    expect(run.tickets.map((bug) => bug.viewports)).toEqual([["desktop", "mobile-web"]]);
+  });
+
+  describe("a screen that draws its own text, like a game", () => {
+    const VERIFY = '{"type":"verify","assertion":"Order placed","rationale":""}';
+    const game = (visible: boolean, setup: Partial<TesterSetup> = {}) => {
+      const replies = [CLICK, VERIFY];
+      return runVision({
+        setup: { checks: ["Place the order"], expectedText: "Order placed", ...setup },
+        screenText: "Game view",
+        replies: (request) =>
+          request.userPrompt.startsWith("Is the text")
+            ? JSON.stringify({ visible })
+            : answering(() => replies.shift() ?? DONE)(request),
+      });
+    };
+
+    it("is checked from the picture, not failed for having no text", async () => {
+      const { run } = await game(true);
+      expect(run.outcome).toBe("passed");
+      expect(run.tickets).toEqual([]);
+    });
+
+    it("marks a miss as worth a look, not as a proven bug", async () => {
+      const { run } = await game(false);
+      expect(run.tickets.map((bug) => `${bug.category} ${bug.confidence}`)).toEqual([
+        "visual_ux suspected",
+      ]);
+    });
+
+    it("says so when the model can't see pictures", async () => {
+      const { run, requests } = await game(true, { textOnly: true });
+      expect(run.outcome).toBe("incomplete");
+      expect(run.tickets).toEqual([]);
+      expect(run.steps.at(-1)!.actionSummary).toMatch(/model that can see pictures/);
+      expect(requests).toEqual([]);
+    });
   });
 
   it("stops at the testing time limit and says so", async () => {

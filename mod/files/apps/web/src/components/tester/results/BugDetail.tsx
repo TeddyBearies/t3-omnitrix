@@ -44,6 +44,7 @@ export function BugDetail(props: {
     { label: gt("Got"), text: bug.actual },
     { label: gt("Why"), text: why.join("\n") },
     { label: gt("Where"), text: bug.routeOrScreen === "/" ? gt("Home page") : bug.routeOrScreen },
+    { label: gt("Screens"), text: bug.viewports ? gt("Desktop and phone") : "" },
   ].filter((fact) => fact.text.trim());
   const files = bug.stackFrames.filter((frame) => frame.workspaceRelative && !frame.ignored);
 

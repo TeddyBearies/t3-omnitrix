@@ -14,6 +14,8 @@ export interface PlannedFlow {
   readonly requiresAction?: boolean;
   /** Text that proves the check passed. */
   readonly expectedText?: string;
+  /** The bug this check re-tests. */
+  readonly retests?: string;
   /** The person wrote what should happen here, so breaking it is a bug and not an opinion. */
   readonly statedByUser?: boolean;
 }

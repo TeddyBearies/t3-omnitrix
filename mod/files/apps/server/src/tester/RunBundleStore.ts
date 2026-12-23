@@ -20,6 +20,7 @@ import {
   TesterRun,
   TesterRunProfile,
   type TesterEvent,
+  type TesterLiveUpdate,
   type TesterState,
 } from "@t3tools/contracts";
 import type { RecordedFixDelta } from "./UndoEngine.ts";
@@ -89,6 +90,8 @@ export class RunBundleStore {
   private readonly stateDir: string;
   private readonly listeners = new Map<string, Set<TesterEventListener>>();
   private readonly recentEvents = new Map<string, TesterEvent[]>();
+  /** Read once per thread: decoding the whole journal on every change made long runs slow. */
+  private readonly journals = new Map<string, ThreadJournal>();
 
   constructor(stateDir: string) {
     this.stateDir = stateDir;
@@ -113,13 +116,15 @@ export class RunBundleStore {
   }
 
   readJournal(threadId: string, activeRunId: string | null): ThreadJournal {
-    const file = join(this.threadDir(threadId), "journal.json");
-    const saved = readJsonSafe(file, Schema.decodeUnknownSync(ThreadJournalSchema), {
-      version: 2 as const,
-      eventSeq: 0,
-      runs: [],
-      pendingHandoff: null,
-    });
+    const held = this.journals.get(threadId);
+    const saved =
+      held ??
+      readJsonSafe(
+        join(this.threadDir(threadId), "journal.json"),
+        Schema.decodeUnknownSync(ThreadJournalSchema),
+        { version: 2 as const, eventSeq: 0, runs: [], pendingHandoff: null },
+      );
+    if (!held) this.journals.set(threadId, saved);
 
     // Recover interrupted runs after a server restart
     const needsRecovery = saved.runs.some((r) => !r.finishedAt && r.id !== activeRunId);
@@ -190,10 +195,15 @@ export class RunBundleStore {
         force: true,
       });
     }
-    atomicWrite(
-      join(this.threadDir(threadId), "journal.json"),
-      JSON.stringify({ ...journal, runs: trimmedRuns }),
-    );
+    const text = JSON.stringify({ ...journal, runs: trimmedRuns });
+    atomicWrite(join(this.threadDir(threadId), "journal.json"), text);
+    // Parsed back so what is held matches the file, with no `undefined` keys.
+    this.journals.set(threadId, JSON.parse(text) as ThreadJournal);
+  }
+
+  /** Keeps a change that only the live view shows. The next save writes it. */
+  holdJournal(threadId: string, journal: ThreadJournal): void {
+    this.journals.set(threadId, journal);
   }
 
   readProjectSettings(projectId: string): ProjectSettings {
@@ -401,10 +411,23 @@ export class RunBundleStore {
     history.push(event);
     if (history.length > 40) history.splice(0, history.length - 40);
     this.recentEvents.set(threadId, history);
+    this.notify(threadId, event);
+  }
 
-    const subs = this.listeners.get(threadId);
-    if (!subs) return;
-    for (const listener of subs) {
+  /** Not kept for late subscribers: the state they get first already has it. */
+  publishLive(threadId: string, seq: number, live: TesterLiveUpdate): void {
+    this.notify(threadId, {
+      threadId: threadId as TesterEvent["threadId"],
+      sessionId: live.runId,
+      seq,
+      at: Date.now(),
+      kind: "activity",
+      live,
+    });
+  }
+
+  private notify(threadId: string, event: TesterEvent): void {
+    for (const listener of this.listeners.get(threadId) ?? []) {
       try {
         listener(event);
       } catch {
