@@ -54,6 +54,8 @@ const ProjectSettingsSchema = Schema.Struct({
   version: Schema.Literal(2),
   /** What the person last ran here, which an agent's test reuses. */
   lastSetup: Schema.optional(TesterSetup),
+  /** Commands from project files that the person has allowed. */
+  allowedCommands: Schema.optional(Schema.Array(Schema.String)),
   profiles: Schema.Array(TesterRunProfile),
   authProfiles: Schema.Array(TesterAuthProfile),
   dismissedFingerprints: Schema.Array(Schema.String),

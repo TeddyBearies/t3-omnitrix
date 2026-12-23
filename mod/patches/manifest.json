@@ -3,7 +3,7 @@
   "t3Version": "0.1.11",
   "baseCommit": "59651c1761f6c63e9b6056839067066968e6a406",
   "sourceRef": "working-tree",
-  "addedFileCount": 395,
+  "addedFileCount": 398,
   "modifiedFileCount": 237,
   "excludedPaths": [
     "apps/web/src/components/omnitrix/.omni-shot-collapsed.png",
@@ -696,8 +696,8 @@
     },
     {
       "path": "apps/server/src/tester/RunBundleStore.ts",
-      "sha256": "7ada7c8f088f5faf81ac752be11eda9919410ef3ecc3a9b616c207a4a2a735a0",
-      "bytes": 16724
+      "sha256": "0db2c2788682bb6134b62402c76a04fa56ba28dad6de305f5cc28699d86319f0",
+      "bytes": 16855
     },
     {
       "path": "apps/server/src/tester/TesterNotices.test.ts",
@@ -721,8 +721,8 @@
     },
     {
       "path": "apps/server/src/tester/TesterService.ts",
-      "sha256": "d1f76b77216578827e2d7173d72c712d540a4e1e7d26c5002ceebb261daf9a9b",
-      "bytes": 86236
+      "sha256": "cdb42d05ffa0fc016bfa182548332b3154b09e549a6bf6744c1901bde973935b",
+      "bytes": 88793
     },
     {
       "path": "apps/server/src/tester/TicketSynthesizer.ts",
@@ -743,6 +743,16 @@
       "path": "apps/server/src/tester/commandOnPath.ts",
       "sha256": "623dcae4be0f422ee7602b6255c8c056f8da67a500f79656eb69e5175ba96754",
       "bytes": 734
+    },
+    {
+      "path": "apps/server/src/tester/customTesters.test.ts",
+      "sha256": "ee42d1927075c65f033d0cb9fe9366437ff67b067ab0a20c9d998e8e42c400bb",
+      "bytes": 4147
+    },
+    {
+      "path": "apps/server/src/tester/customTesters.ts",
+      "sha256": "0cfc9574cdd28a2f9e3df6bdd3ff48b93e5e56a0d719a7ec6ca61522ea27837a",
+      "bytes": 4183
     },
     {
       "path": "apps/server/src/tester/modelRoute.ts",
@@ -766,8 +776,8 @@
     },
     {
       "path": "apps/server/src/tester/providers/ExternalProviders.ts",
-      "sha256": "b1ef90efe211b58684f7cb0b7663b56600d468c8c7ba875fb8ef07c282f5b249",
-      "bytes": 16973
+      "sha256": "fb87339254715cc489b1494a69fd23ad96aaf91852a0c5b92a3d78ea8220cbe1",
+      "bytes": 18367
     },
     {
       "path": "apps/server/src/tester/providers/MaestroProvider.ts",
@@ -831,8 +841,8 @@
     },
     {
       "path": "apps/server/src/tester/surfaces/phoneApps.ts",
-      "sha256": "06e717f1df9004a4da64dc507b3a0adf873b4da32bbc042ccda4b8ff0d2724c7",
-      "bytes": 3247
+      "sha256": "5820070f4803d703f91ba3d17a4b3d7a13146f580d7db4801529ad6e8601b8b5",
+      "bytes": 3309
     },
     {
       "path": "apps/server/src/tester/surfaces/phoneScreen.ts",
@@ -1691,8 +1701,8 @@
     },
     {
       "path": "apps/web/src/components/tester/TesterPanel.tsx",
-      "sha256": "4a3cc922c2a211228f30c03e081546e0ffbdad9e2de561da11671b64ddab9e97",
-      "bytes": 27105
+      "sha256": "04ca376cb9be3f2becd47b09ab73c6eff266603c6a6c8b6f4cf7872ea0e6db6b",
+      "bytes": 27296
     },
     {
       "path": "apps/web/src/components/tester/TesterSignIn.tsx",
@@ -1740,6 +1750,11 @@
       "bytes": 16267
     },
     {
+      "path": "apps/web/src/components/tester/setup/CustomTesters.tsx",
+      "sha256": "b9276537819a284ae831dc96773ce8771f02f4d9067f45d828768e176ac71a0b",
+      "bytes": 4299
+    },
+    {
       "path": "apps/web/src/components/tester/setup/FixerChoice.tsx",
       "sha256": "fcc682c5987ebf4f35385de712231d92b9d9bf431caf34d395a574b97a04bb11",
       "bytes": 2264
@@ -1766,13 +1781,13 @@
     },
     {
       "path": "apps/web/src/components/tester/setup/SetupFlow.tsx",
-      "sha256": "0b5736a923d237b36e2623bbeca3cdeb34c5f28e134f5fbf2e2c07c743dddd88",
-      "bytes": 17674
+      "sha256": "81527884c3aaffdfef6ed86fe3067ffd1528cf295e8106cda6598fe97cfe5c45",
+      "bytes": 17786
     },
     {
       "path": "apps/web/src/components/tester/setup/TesterStep.tsx",
-      "sha256": "9589dc43b6d288227005aaf251a3381f0adc4b6df8c6518d6352a12cef656db1",
-      "bytes": 6734
+      "sha256": "692f1b0558dc0f4550ba45a20c0c7ac23114e54de49c603d7cdbb3937e2e4863",
+      "bytes": 9130
     },
     {
       "path": "apps/web/src/components/tester/setup/setupFlow.logic.test.ts",
@@ -1781,8 +1796,8 @@
     },
     {
       "path": "apps/web/src/components/tester/setup/setupFlow.logic.ts",
-      "sha256": "f49206ca39fdb56ae6e50a9d41c427ddce22cd5ee0c4eb21ec2c31ae72f770b9",
-      "bytes": 23609
+      "sha256": "6127b0a16cd5f29a09712332b3881c85d03bfd4a85a00881cb82990a90f5ae11",
+      "bytes": 24050
     },
     {
       "path": "apps/web/src/components/tester/setup/useTesterModels.ts",
@@ -1941,8 +1956,8 @@
     },
     {
       "path": "apps/web/src/state/testerAtoms.ts",
-      "sha256": "9562925613fe81087c214febabc9e840ee7c5ddffef1a3f8fd28314b37ad7a1b",
-      "bytes": 11493
+      "sha256": "4cf93b93a26469674e08ec7a21a2d858a217e48dc2ed751c7c9676cabad0f872",
+      "bytes": 11609
     },
     {
       "path": "apps/web/src/state/testerMemory.ts",
@@ -2021,8 +2036,8 @@
     },
     {
       "path": "packages/contracts/src/tester.ts",
-      "sha256": "c592333fc2ee91f0e5e2e27d15f256159b17bd9e77661a926eead882bd0d4bf4",
-      "bytes": 32243
+      "sha256": "a260968c0018740318002366e342b5334f79437730d53a1342869ae3a0816a42",
+      "bytes": 33190
     },
     {
       "path": "packages/provider-acp-registry/src/server/importer.ts",

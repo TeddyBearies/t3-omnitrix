@@ -270,7 +270,12 @@ export function useTesterSession(threadRef: ScopedThreadRef) {
  * Asks the server whether a setup can run, shortly after it stops changing. A failed question is
  * reported as such: the panel must not offer to start something nobody could check.
  */
-export function useTesterPreflight(threadRef: ScopedThreadRef, setup: TesterSetup) {
+export function useTesterPreflight(
+  threadRef: ScopedThreadRef,
+  setup: TesterSetup,
+  /** Changes when the server would answer differently for the same setup. */
+  revision = "",
+) {
   const { environmentId, threadId } = threadRef;
   const ask = useAtomCommand(previewEnvironment.testerPreflight);
   const threadKey = scopedThreadKey(threadRef);
@@ -288,6 +293,7 @@ export function useTesterPreflight(threadRef: ScopedThreadRef, setup: TesterSetu
     setup.allowedOrigins,
     setup.providerOptions,
     setup.specFilter,
+    revision,
   ]);
   /** False once the setup has moved on, so a slow answer can't cover a newer one. */
   const isCurrent = useStableCallback((asked: string) => asked === key);

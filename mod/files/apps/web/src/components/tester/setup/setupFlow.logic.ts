@@ -2,6 +2,7 @@ import type {
   ModelSelection,
   ResolvedRunCapabilities,
   TesterAdapterDescriptor,
+  TesterCustomTester,
   TesterModelCheck,
   TesterRunMode,
   TesterSetup,
@@ -30,6 +31,7 @@ export type ModelReason = "last" | "default" | "thread" | "first";
 export interface SetupFacts {
   readonly targets: ReadonlyArray<TesterTargetDescriptor>;
   readonly testers: ReadonlyArray<TesterAdapterDescriptor>;
+  readonly customTesters?: ReadonlyArray<TesterCustomTester>;
   readonly suggestions: TesterSuggestionsResult | null;
   readonly modelChecks: ReadonlyArray<TesterModelCheck>;
   readonly recommendedModel: {
@@ -173,6 +175,15 @@ export function currentTester(
   testers: ReadonlyArray<TesterAdapterDescriptor>,
 ): TesterAdapterDescriptor | null {
   return testers.find((tester) => tester.id === setup.provider) ?? null;
+}
+
+/** A project's own tester goes by the name its file gives it. */
+function testerName(setup: TesterSetup, facts: SetupFacts): string {
+  const custom =
+    setup.provider === "mcp-tester"
+      ? facts.customTesters?.find((tester) => tester.id === setup.providerOptions.customTester)
+      : undefined;
+  return custom?.name ?? currentTester(setup, facts.testers)?.displayName ?? setup.provider;
 }
 
 /** The person's answers, with Tester's own findings where they haven't given one. */
@@ -530,7 +541,7 @@ export function stepSummary(
         : label;
     }
     case "tester":
-      return currentTester(setup, facts.testers)?.displayName ?? setup.provider;
+      return testerName(setup, facts);
     case "ai": {
       const tester = currentTester(setup, facts.testers);
       if (!tester?.needsModel) {

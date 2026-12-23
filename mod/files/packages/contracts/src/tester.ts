@@ -646,6 +646,17 @@ export const TesterRun = Schema.Struct({
 });
 export type TesterRun = typeof TesterRun.Type;
 
+/** A tester a project declares in `.omnitrix/testers`. */
+export const TesterCustomTester = Schema.Struct({
+  id: ShortId,
+  name: LabelText,
+  command: Schema.String,
+  results: Schema.optional(Schema.String),
+  /** The person has allowed this exact command. */
+  allowed: Schema.Boolean,
+});
+export type TesterCustomTester = typeof TesterCustomTester.Type;
+
 export const TesterState = Schema.Struct({
   enabled: Schema.Boolean,
   desktopLiveAvailable: Schema.Boolean,
@@ -657,6 +668,7 @@ export const TesterState = Schema.Struct({
   targets: Schema.Array(TesterTargetDescriptor),
   adapters: Schema.Array(TesterAdapterDescriptor),
   modelChecks: Schema.optional(Schema.Array(TesterModelCheck)),
+  customTesters: Schema.optional(Schema.Array(TesterCustomTester)),
   /** Set while the first look for running apps is under way, so none listed isn't none there. */
   looking: Schema.optional(Schema.Boolean),
 });
@@ -840,6 +852,16 @@ export const TesterCommand = Schema.Struct({
       url: Schema.optional(TargetUrl),
       profileId: Schema.optional(ShortId),
       runId: Schema.optional(ShortId),
+    }),
+    /** Writes a tester into the project and allows the command the person just typed. */
+    Schema.TaggedStruct("saveTester", {
+      name: LabelText,
+      command: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1000)),
+      results: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
+    }),
+    /** Allows the command a project's tester runs, as the person was shown it. */
+    Schema.TaggedStruct("allowTester", {
+      command: Schema.String.check(Schema.isMaxLength(1000)),
     }),
     /** Shows the model a small picture and saves whether it can read it. */
     Schema.TaggedStruct("checkModel", { modelSelection: ModelSelection }),

@@ -33,6 +33,7 @@ import {
   writeExportedRegression,
 } from "./RegressionExporter.ts";
 import { openOnceBrowserIsInstalled } from "./browserInstall.ts";
+import { readCustomTesters, writeCustomTester } from "./customTesters.ts";
 import { RunBundleStore, type TesterEventListener } from "./RunBundleStore.ts";
 import {
   buildFailureDigest,
@@ -395,6 +396,12 @@ export class TesterService {
       targets: [...(found?.targets ?? [])],
       adapters: [...(found?.adapters ?? [])],
       modelChecks: [...this.store.readModelChecks()],
+      customTesters: found
+        ? readCustomTesters(found.context.cwd).map((tester) => ({
+            ...tester,
+            allowed: project.allowedCommands?.includes(tester.command) ?? false,
+          }))
+        : [],
       ...(!found?.at && this.looks.has(key) ? { looking: true } : {}),
     };
   }
@@ -472,11 +479,55 @@ export class TesterService {
     return check;
   }
 
-  async preflight(setup: TesterSetup, host: TesterHostBridge): Promise<ResolvedRunCapabilities> {
-    const capabilities = await this.registry.resolveCapabilities(
+  /**
+   * A project's own tester runs the command its file holds now, and only once the person has
+   * allowed that exact command.
+   */
+  private fromProject(
+    setup: TesterSetup,
+    host: TesterHostBridge,
+  ): { readonly setup: TesterSetup; readonly refusal: string | null } {
+    const id = setup.providerOptions.customTester;
+    if (setup.provider !== "mcp-tester" || !id) return { setup, refusal: null };
+    const tester = readCustomTesters(host.cwd).find((candidate) => candidate.id === id);
+    if (!tester) {
+      return { setup, refusal: "This tester is no longer in the project's .omnitrix/testers." };
+    }
+    const allowed = this.store.readProjectSettings(host.projectId).allowedCommands ?? [];
+    const { mcpResults: _, ...options } = setup.providerOptions;
+    return {
+      setup: {
+        ...setup,
+        providerOptions: {
+          ...options,
+          mcpCommand: tester.command,
+          ...(tester.results ? { mcpResults: tester.results } : {}),
+        },
+      },
+      refusal: allowed.includes(tester.command) ? null : "Allow this command once before it runs.",
+    };
+  }
+
+  private allowCommand(projectId: string, command: string): void {
+    const settings = this.store.readProjectSettings(projectId);
+    this.store.saveProjectSettings(projectId, {
+      ...settings,
+      allowedCommands: [
+        command,
+        ...(settings.allowedCommands ?? []).filter((known) => known !== command),
+      ].slice(0, 50),
+    });
+  }
+
+  async preflight(asked: TesterSetup, host: TesterHostBridge): Promise<ResolvedRunCapabilities> {
+    const { setup, refusal } = this.fromProject(asked, host);
+    const resolved = await this.registry.resolveCapabilities(
       setup,
       await this.contextFor(setup, host),
     );
+    const capabilities = refusal
+      ? { ...resolved, ready: false, setupReason: refusal, setupAction: null }
+      : resolved;
     if (!capabilities.ready || (await localAppAnswers(setup.url))) return capabilities;
     return {
       ...capabilities,
@@ -540,6 +591,19 @@ export class TesterService {
     }
 
     switch (action._tag) {
+      case "saveTester": {
+        writeCustomTester(host.cwd, action);
+        this.allowCommand(host.projectId, action.command.trim());
+        return {
+          state: await this.publishState(threadId, host.projectId, "testers", "state_changed"),
+        };
+      }
+      case "allowTester": {
+        this.allowCommand(host.projectId, action.command);
+        return {
+          state: await this.publishState(threadId, host.projectId, "testers", "state_changed"),
+        };
+      }
       case "answerAgent":
         throw new Error("Approvals for an agent's test are answered by the server that asked.");
       case "profile": {
@@ -668,9 +732,11 @@ export class TesterService {
   private async startRun(
     threadId: string,
     runId: string,
-    setup: TesterSetup,
+    asked: TesterSetup,
     host: TesterHostBridge,
   ): Promise<void> {
+    const { setup, refusal } = this.fromProject(asked, host);
+    if (refusal) throw new Error(refusal);
     const journal = this.store.readJournal(threadId, this.activeRuns.get(threadId)?.runId ?? null);
     if (journal.runs.some((r) => r.id === runId)) return; // Idempotent duplicate start
     this.store.sweepRecordings(Date.now());

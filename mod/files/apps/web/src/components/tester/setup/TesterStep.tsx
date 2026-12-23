@@ -1,4 +1,11 @@
-import type { TesterAdapterDescriptor, TesterSetup, TesterSetupField } from "@t3tools/contracts";
+import type {
+  TesterAdapterDescriptor,
+  TesterCommand,
+  TesterCommandResult,
+  TesterCustomTester,
+  TesterSetup,
+  TesterSetupField,
+} from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import {
   BotIcon,
@@ -20,6 +27,7 @@ import {
 } from "~/components/ui/select";
 import type { TesterAnswer, TesterSetupPatch } from "~/testerPreferencesStore";
 import { CardChoices, ChoiceCard, Field, Group, MoreOptions, NextUp, Segments } from "../parts";
+import { AddTester, CustomTesterDetail } from "./CustomTesters";
 import { currentTester, groupTesters, type NextField } from "./setupFlow.logic";
 
 /** Decoration only: a tester the panel has never heard of still gets a full card. */
@@ -31,9 +39,16 @@ const ICONS: Readonly<Record<string, LucideIcon>> = {
   "cloud-firebase": CloudIcon,
 };
 
+/** The one adapter that runs a command; a project's own testers are commands too. */
+const COMMAND_TESTER = "mcp-tester";
+const PROJECT = "project:";
+
 export function TesterStep(props: {
   readonly setup: TesterSetup;
   readonly testers: ReadonlyArray<TesterAdapterDescriptor>;
+  readonly customTesters: ReadonlyArray<TesterCustomTester>;
+  readonly busy: boolean;
+  readonly onCommand: (action: TesterCommand["action"]) => Promise<TesterCommandResult | null>;
   readonly recommendedId: string | null;
   /** Which control needs the person now. */
   readonly next: NextField | null;
@@ -43,6 +58,28 @@ export function TesterStep(props: {
   const { setup, testers, onAnswer } = props;
   const groups = groupTesters(setup, testers);
   const chosen = currentTester(setup, testers);
+  const runsCommands = [...groups.ready, ...groups.needsSetup].some(
+    (tester) => tester.id === COMMAND_TESTER,
+  );
+  const fromProject = runsCommands ? props.customTesters : [];
+  const picked =
+    setup.provider === COMMAND_TESTER
+      ? fromProject.find((tester) => tester.id === setup.providerOptions.customTester)
+      : undefined;
+
+  /** A project tester's command never stays behind in the box for your own command. */
+  const choose = (provider: string, custom?: TesterCustomTester) => {
+    const { customTester, mcpCommand, ...options } = setup.providerOptions;
+    onAnswer(
+      {
+        provider: provider as TesterSetup["provider"],
+        providerOptions: custom
+          ? { ...options, customTester: custom.id, mcpCommand: custom.command }
+          : { ...options, ...(!customTester && mcpCommand ? { mcpCommand } : {}) },
+      },
+      ["tester"],
+    );
+  };
 
   const watchText = (tester: TesterAdapterDescriptor) =>
     tester.watchMode === "live"
@@ -82,18 +119,39 @@ export function TesterStep(props: {
       <NextUp active={props.next === "tester"}>
         <CardChoices
           label={gt("Tester")}
-          value={setup.provider}
-          onChange={(provider) =>
-            onAnswer({ provider: provider as TesterSetup["provider"] }, ["tester"])
-          }
+          value={picked ? `${PROJECT}${picked.id}` : setup.provider}
+          onChange={(value) => {
+            if (!value.startsWith(PROJECT)) return choose(value);
+            const custom = fromProject.find((tester) => `${PROJECT}${tester.id}` === value);
+            if (custom) choose(COMMAND_TESTER, custom);
+          }}
         >
           {[...groups.ready, ...groups.needsSetup].map(card)}
+          {fromProject.map((tester) => (
+            <ChoiceCard
+              key={tester.id}
+              value={`${PROJECT}${tester.id}`}
+              icon={TerminalIcon}
+              title={tester.name}
+              detail={tester.command}
+              badge={gt("This project")}
+              status={
+                tester.allowed
+                  ? { tone: "good", text: gt("Ready") }
+                  : { tone: "attention", text: gt("Needs your OK") }
+              }
+            />
+          ))}
         </CardChoices>
       </NextUp>
 
-      {chosen?.setupFields?.map((field) => (
+      {picked ? (
+        <CustomTesterDetail tester={picked} busy={props.busy} onCommand={props.onCommand} />
+      ) : null}
+
+      {(picked ? [] : (chosen?.setupFields ?? [])).map((field) => (
         <NextUp
-          key={`${chosen.id}:${field.key}`}
+          key={`${setup.provider}:${field.key}`}
           active={typeof props.next === "object" && props.next?.setupField === field.key}
         >
           <SetupFieldInput
@@ -107,6 +165,14 @@ export function TesterStep(props: {
           />
         </NextUp>
       ))}
+
+      {runsCommands ? (
+        <AddTester
+          busy={props.busy}
+          onCommand={props.onCommand}
+          onAdded={(tester) => choose(COMMAND_TESTER, tester)}
+        />
+      ) : null}
 
       {groups.otherKinds.length > 0 ? (
         <MoreOptions

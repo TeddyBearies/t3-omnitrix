@@ -173,6 +173,7 @@ function TesterWorkspace({ threadRef, visible }: TesterPanelProps) {
   const facts: SetupFacts = {
     targets: state?.targets ?? [],
     testers: (state?.adapters ?? []).filter((adapter) => adapter.kind === "provider"),
+    customTesters: state?.customTesters ?? [],
     suggestions: session.suggestions,
     modelChecks,
     recommendedModel: models.recommendedModel,
@@ -183,7 +184,12 @@ function TesterWorkspace({ threadRef, visible }: TesterPanelProps) {
   };
   const setup = resolveSetup(preferences, facts);
   const runnable = runnableSetup(setup, facts.testers);
-  const { preflight, check } = useTesterPreflight(threadRef, runnable);
+  const { preflight, check } = useTesterPreflight(
+    threadRef,
+    runnable,
+    // Allowing a project's command changes the answer without changing the setup.
+    JSON.stringify(state?.customTesters ?? []),
+  );
 
   // The screen follows the run until the person picks another one.
   const threadKey = scopedThreadKey(threadRef);

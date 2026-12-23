@@ -79,13 +79,13 @@ export function suggestPhoneApp(
   cwd: string,
   platform: "ios" | "android",
 ): { readonly suggestedAppId?: string; readonly suggestedBuildCommand?: string } {
-  const found =
+  const found: { readonly appId: string; readonly buildCommand?: string } | null =
     expoApp(cwd, platform) ??
     unityApp(cwd, platform) ??
     (platform === "android" ? gradleApp(cwd) : xcodeApp(cwd));
   if (!found) return {};
   return {
     suggestedAppId: found.appId,
-    ...("buildCommand" in found ? { suggestedBuildCommand: found.buildCommand } : {}),
+    ...(found.buildCommand ? { suggestedBuildCommand: found.buildCommand } : {}),
   };
 }

@@ -294,6 +294,9 @@ export function SetupFlow(props: SetupFlowProps) {
       <TesterStep
         setup={setup}
         testers={facts.testers}
+        customTesters={state.customTesters ?? []}
+        busy={props.busy}
+        onCommand={props.onCommand}
         recommendedId={recommendTester(setup, facts)?.id ?? null}
         next={next}
         onAnswer={onAnswer}

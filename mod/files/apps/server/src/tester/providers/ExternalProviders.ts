@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import type { ResolvedRunCapabilities, TesterSetup } from "@t3tools/contracts";
+import { readReport } from "../customTesters.ts";
 import { redactText } from "../secretMask.ts";
 import type {
   AdapterProbeContext,
@@ -123,6 +124,10 @@ export const mcpTesterProviderAdapter: TesterProviderAdapter = {
 
     if (result.code === -1) throw new Error(`Couldn't start "${bin}": ${result.output}`);
     const ok = result.code === 0;
+    const results = ctx.setup.providerOptions.mcpResults?.trim();
+    // Files are stamped coarsely, so a report written right at the start still counts.
+    const cases = results ? readReport(ctx.cwd, results, started - 2000) : [];
+    const failed = cases.filter((entry) => entry.failure !== null);
     const step = ctx.recordStep({
       loopIndex: ctx.loopIndex,
       attemptId: ctx.attemptId,
@@ -136,7 +141,25 @@ export const mcpTesterProviderAdapter: TesterProviderAdapter = {
       durationMs: Date.now() - started,
     });
 
-    if (!ok) {
+    // A report names what failed, so each failure is its own bug.
+    for (const entry of failed.slice(0, 12)) {
+      ctx.recordFinding({
+        causalKey: `mcp:${bin}:${entry.name}`,
+        title: entry.name.slice(0, 160),
+        summary: redactText(entry.failure ?? "", { maxLength: 1200 }),
+        category: "app_defect",
+        severity: "high",
+        confidence: "confirmed",
+        expected: "This test passes",
+        actual: redactText(entry.failure ?? "", { maxLength: 600 }),
+        routeOrScreen: ctx.setup.url || "command",
+        reproSteps: [`Run: ${cmdLine}`],
+        stepSeq: step.seq,
+        stepId: step.stepId,
+      });
+    }
+
+    if (!ok && failed.length === 0) {
       ctx.recordFinding({
         causalKey: `mcp:${bin}:${result.code}`,
         title: `"${cmdLine.slice(0, 80)}" failed`,
@@ -155,6 +178,17 @@ export const mcpTesterProviderAdapter: TesterProviderAdapter = {
       });
     }
 
+    if (cases.length > 0 && (ok || failed.length > 0)) {
+      const passed = cases.length - failed.length;
+      return {
+        completedChecks: cases.length,
+        passedChecks: passed,
+        failedChecks: failed.length,
+        blockedChecks: 0,
+        skippedChecks: 0,
+        summary: `${passed} of ${cases.length} tests passed`,
+      };
+    }
     return {
       completedChecks: 1,
       passedChecks: ok ? 1 : 0,
