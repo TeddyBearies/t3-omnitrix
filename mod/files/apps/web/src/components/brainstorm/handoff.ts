@@ -2,6 +2,8 @@
 import type { BrainstormDoc } from "@t3tools/contracts";
 import { boardText, cleanLine } from "@t3tools/shared/brainstormBoard";
 
+import { hasDesign, isMagicPathUrl } from "./brainstormBoards";
+
 /**
  * A hand-off is one folder that someone who never saw the chat can build from: the design's
  * code, the storyboard, what to do and the context behind it. Omnitrix writes what it already
@@ -34,18 +36,29 @@ function notesText(doc: BrainstormDoc): string {
 export function handoffContext(input: {
   readonly title: string;
   readonly projectRoot: string;
-  readonly designs: ReadonlyArray<{ readonly title: string; readonly url: string }>;
+  readonly designs: ReadonlyArray<{
+    readonly kind: string;
+    readonly title: string;
+    readonly url: string;
+  }>;
   readonly doc: BrainstormDoc;
   /** The project board's notes, for a chat's hand-off. */
   readonly projectDoc: BrainstormDoc | null;
 }): string {
-  const designs = input.designs.map((design) => `- ${cleanLine(design.title, 200)}: ${design.url}`);
+  const line = (design: { readonly title: string; readonly url: string }) =>
+    `- ${cleanLine(design.title, 200)}: ${design.url}`;
+  // Only MagicPath pages can be read as design code; anything else is just a page to know about.
+  const designs = input.designs.filter(hasDesign).map(line);
+  const pages = input.designs
+    .filter((design) => design.kind !== "magicpath" || !isMagicPathUrl(design.url))
+    .map(line);
   const projectNotes = input.projectDoc === null ? "" : notesText(input.projectDoc);
   return `${[
     `# ${cleanLine(input.title, 200)}: board context`,
     `Written by Omnitrix from the Brainstorm board. File paths are relative to ${input.projectRoot}.`,
     "## MagicPath boards",
     designs.join("\n") || "None.",
+    ...(pages.length === 0 ? [] : ["## Other pages on the board", pages.join("\n")]),
     "## Notes",
     notesText(input.doc) || "Nothing on the notes board.",
     ...(projectNotes === "" ? [] : ["## Project notes", projectNotes]),
@@ -66,10 +79,7 @@ export function buildSources(
         ? item.text.trim() !== ""
         : item.type === "image" || item.type === "link" || item.type === "file",
     ).length,
-    design: designs.some(
-      (board) =>
-        board.kind === "magicpath" && URL.canParse(board.url) && new URL(board.url).pathname !== "/",
-    ),
+    design: designs.some(hasDesign),
   };
 }
 

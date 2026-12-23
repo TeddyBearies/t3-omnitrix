@@ -1,6 +1,11 @@
 import "@xyflow/react/dist/style.css";
 
-import type { BrainstormColor, BrainstormDoc, BrainstormItem, BrainstormOp } from "@t3tools/contracts";
+import type {
+  BrainstormColor,
+  BrainstormDoc,
+  BrainstormItem,
+  BrainstormOp,
+} from "@t3tools/contracts";
 import {
   DEFAULT_SIZE,
   GROUP_HEADER,
@@ -28,15 +33,14 @@ import {
   type EdgeChange,
   type EdgeProps,
   type NodeChange,
+  type OnConnectEnd,
 } from "@xyflow/react";
 import { useGT } from "gt-react";
 import {
   CopyIcon,
-  FileTextIcon,
   FrameIcon,
   HandIcon,
   ImageIcon,
-  LayoutDashboardIcon,
   LinkIcon,
   MinusIcon,
   MousePointer2Icon,
@@ -94,9 +98,10 @@ export interface BoardCanvasProps {
   readonly onExpand: (item: BrainstormItem) => void;
   readonly onOpenDesign: (item: BrainstormItem) => void;
   /** Turns a picture into an item and resolves with where it was saved. */
-  readonly onPicture: (file: Blob) => Promise<{ readonly path: string; readonly width: number; readonly height: number } | null>;
+  readonly onPicture: (
+    file: Blob,
+  ) => Promise<{ readonly path: string; readonly width: number; readonly height: number } | null>;
   readonly onFromProject: () => void;
-  readonly onAddDesign: () => void;
   readonly handleRef: Ref<BoardCanvasHandle>;
   /** Other boards the chosen items can go to. The first is where dragging can drop them. */
   readonly targets?: ReadonlyArray<SendTarget>;
@@ -142,7 +147,12 @@ function FloatingEdge({ id, source, target, label, selected, markerEnd }: EdgePr
   const box = (node: typeof from) => {
     const width = node.width ?? node.measured.width ?? 0;
     const height = node.height ?? node.measured.height ?? 0;
-    return { x: node.internals.positionAbsolute.x, y: node.internals.positionAbsolute.y, width, height };
+    return {
+      x: node.internals.positionAbsolute.x,
+      y: node.internals.positionAbsolute.y,
+      width,
+      height,
+    };
   };
   const a = box(from);
   const b = box(to);
@@ -158,9 +168,17 @@ function FloatingEdge({ id, source, target, label, selected, markerEnd }: EdgePr
       : [Position.Top, Position.Bottom];
   const edge = (rect: typeof a, position: Position) => ({
     x:
-      position === Position.Right ? rect.x + rect.width : position === Position.Left ? rect.x : rect.x + rect.width / 2,
+      position === Position.Right
+        ? rect.x + rect.width
+        : position === Position.Left
+          ? rect.x
+          : rect.x + rect.width / 2,
     y:
-      position === Position.Bottom ? rect.y + rect.height : position === Position.Top ? rect.y : rect.y + rect.height / 2,
+      position === Position.Bottom
+        ? rect.y + rect.height
+        : position === Position.Top
+          ? rect.y
+          : rect.y + rect.height / 2,
   });
   const start = edge(a, sourcePosition);
   const end = edge(b, targetPosition);
@@ -253,13 +271,22 @@ function CanvasInner(props: BoardCanvasProps) {
   const [live, setLive] = useState<
     Readonly<Record<string, { x?: number; y?: number; w?: number; h?: number }>>
   >({});
+  // React Flow forgets where a card's dots are unless its measured size is handed back to it,
+  // and connectors are not drawn without them.
+  const [measured, setMeasured] = useState<
+    Readonly<Record<string, { width: number; height: number }>>
+  >({});
   const [editingId, setEditingId] = useState<string | null>(null);
   const [linkDraft, setLinkDraft] = useState<string | null>(null);
   const [stroke, setStroke] = useState<ReadonlyArray<readonly [number, number]> | null>(null);
   const [strokeOrigin, setStrokeOrigin] = useState({ left: 0, top: 0 });
   const history = useRef<{ undo: BrainstormOp[]; redo: BrainstormOp[] }[]>([]);
   const future = useRef<{ undo: BrainstormOp[]; redo: BrainstormOp[] }[]>([]);
-  const clipboard = useRef<{ items: BrainstormItem[]; links: BrainstormDoc["links"]; pastes: number } | null>(null);
+  const clipboard = useRef<{
+    items: BrainstormItem[];
+    links: BrainstormDoc["links"];
+    pastes: number;
+  } | null>(null);
   const dragged = useRef<{
     start: ReadonlyMap<string, { x: number; y: number }>;
     origin: ReadonlyMap<string, { x: number; y: number }>;
@@ -270,7 +297,9 @@ function CanvasInner(props: BoardCanvasProps) {
   /** Saves a change the user made, and remembers how to take it back. */
   const commit = (ops: BrainstormOp[]) => {
     if (ops.length === 0) return;
-    history.current = [...history.current, { undo: inverseBoardOps(doc, ops), redo: ops }].slice(-HISTORY);
+    history.current = [...history.current, { undo: inverseBoardOps(doc, ops), redo: ops }].slice(
+      -HISTORY,
+    );
     future.current = [];
     onEdit(ops);
   };
@@ -316,7 +345,11 @@ function CanvasInner(props: BoardCanvasProps) {
     return spot;
   };
 
-  const make = (type: BrainstormItem["type"], at: { x: number; y: number }, extra: Partial<BrainstormItem> = {}): BrainstormItem => {
+  const make = (
+    type: BrainstormItem["type"],
+    at: { x: number; y: number },
+    extra: Partial<BrainstormItem> = {},
+  ): BrainstormItem => {
     const size = DEFAULT_SIZE[type];
     return {
       id: newId(type),
@@ -339,6 +372,88 @@ function CanvasInner(props: BoardCanvasProps) {
     setTool("select");
   };
 
+  /** Slides the board just far enough to show something made off screen, keeping the rest. */
+  const reveal = (item: BrainstormItem) => {
+    const rect = wrapper.current?.getBoundingClientRect();
+    if (rect === undefined) return;
+    const from = flow.flowToScreenPosition({ x: item.x, y: item.y });
+    const to = flow.flowToScreenPosition({ x: item.x + item.w, y: item.y + item.h });
+    const margin = 40;
+    const shift = (start: number, end: number, min: number, max: number) =>
+      start < min + margin ? min + margin - start : end > max - margin ? max - margin - end : 0;
+    const dx = shift(from.x, to.x, rect.left, rect.right);
+    const dy = shift(from.y, to.y, rect.top, rect.bottom);
+    if (dx === 0 && dy === 0) return;
+    const view = flow.getViewport();
+    void flow.setViewport({ x: view.x + dx, y: view.y + dy, zoom: view.zoom }, { duration: 200 });
+  };
+
+  /** A new note joined to another, ready to type in. */
+  const link = (from: string, note: BrainstormItem, before: ReadonlyArray<BrainstormOp> = []) => {
+    commit([
+      ...before,
+      { type: "put", item: note },
+      { type: "link", link: { id: newId("link"), from, to: note.id } },
+    ]);
+    select([note.id]);
+    setEditingId(note.id);
+    reveal(note);
+  };
+
+  /**
+   * Mind-map style: a connected note to the right, stepping down past what is already there.
+   * Follows the Tab-adds-a-child behaviour of mind-elixir (MIT).
+   */
+  const branch = (id: string, text?: string) => {
+    const item = itemById.get(id);
+    if (item === undefined) return;
+    const size = DEFAULT_SIZE.note;
+    const x = item.x + item.w + 60;
+    const taken = (y: number) =>
+      doc.items.some(
+        (other) =>
+          other.type !== "group" &&
+          other.x < x + size.w &&
+          other.x + other.w > x &&
+          other.y < y + size.h &&
+          other.y + other.h > y,
+      );
+    let y = item.y;
+    for (let step = 0; step < 40 && taken(y); step += 1) y += size.h + NUDGE;
+    const note = make(
+      "note",
+      { x: x + size.w / 2, y: y + size.h / 2 },
+      { color: item.color ?? "yellow" },
+    );
+    const words = text?.trim();
+    link(
+      id,
+      note,
+      words === undefined || words === item.text ? [] : [{ type: "patch", id, text: words }],
+    );
+  };
+
+  /**
+   * A connector dropped on a card joins it; dropped on empty board it makes a note there.
+   * From React Flow's "add node on edge drop" example (MIT).
+   */
+  const onConnectEnd: OnConnectEnd = (event, state) => {
+    if (state.isValid || state.fromNode === null) return;
+    const from = state.fromNode.id;
+    const point = "changedTouches" in event ? event.changedTouches[0] : event;
+    if (point === undefined) return;
+    const target = document.elementFromPoint(point.clientX, point.clientY);
+    const over = target?.closest<HTMLElement>(".react-flow__node")?.dataset.id;
+    if (over !== undefined && itemById.get(over)?.type !== "group") {
+      if (over !== from) {
+        commit([{ type: "link", link: { id: newId("link"), from, to: over } }]);
+      }
+      return;
+    }
+    if (!wrapper.current?.contains(target ?? null)) return;
+    link(from, make("note", flow.screenToFlowPosition({ x: point.clientX, y: point.clientY })));
+  };
+
   const addLink = (raw: string, at = viewportCenter()) => {
     const url = urlFrom(raw);
     if (url === null) return false;
@@ -353,7 +468,11 @@ function CanvasInner(props: BoardCanvasProps) {
     if (saved === null) return;
     const width = Math.min(320, saved.width);
     const height = Math.max(40, Math.round((saved.height / saved.width) * width));
-    const item = make("image", { x: at.x + offset, y: at.y + offset }, { path: saved.path, w: width, h: height });
+    const item = make(
+      "image",
+      { x: at.x + offset, y: at.y + offset },
+      { path: saved.path, w: width, h: height },
+    );
     commit([{ type: "put", item }]);
     select([item.id]);
   };
@@ -376,7 +495,11 @@ function CanvasInner(props: BoardCanvasProps) {
     const top = Math.min(...members.map((item) => item.y)) - pad - GROUP_HEADER;
     const right = Math.max(...members.map((item) => item.x + item.w)) + pad;
     const bottom = Math.max(...members.map((item) => item.y + item.h)) + pad;
-    const group = make("group", { x: 0, y: 0 }, { x: left, y: top, w: right - left, h: bottom - top });
+    const group = make(
+      "group",
+      { x: 0, y: 0 },
+      { x: left, y: top, w: right - left, h: bottom - top },
+    );
     commit([{ type: "put", item: group }]);
     select([group.id]);
     setEditingId(group.id);
@@ -399,7 +522,12 @@ function CanvasInner(props: BoardCanvasProps) {
     board.pastes += 1;
     const shift = NUDGE * board.pastes;
     const ids = new Map(board.items.map((item) => [item.id, newId(item.type)]));
-    const items = board.items.map((item) => ({ ...item, id: ids.get(item.id)!, x: item.x + shift, y: item.y + shift }));
+    const items = board.items.map((item) => ({
+      ...item,
+      id: ids.get(item.id)!,
+      x: item.x + shift,
+      y: item.y + shift,
+    }));
     commit([
       ...items.map((item): BrainstormOp => ({ type: "put", item })),
       ...board.links.map((link): BrainstormOp => ({
@@ -464,6 +592,7 @@ function CanvasInner(props: BoardCanvasProps) {
         commit([{ type: "patch", id, text: next }]);
       }
     },
+    branch,
     toggleStar: (id) => {
       const item = itemById.get(id);
       if (item) commit([{ type: "patch", id, starred: item.starred !== true }]);
@@ -498,6 +627,7 @@ function CanvasInner(props: BoardCanvasProps) {
       position: { x: moved?.x ?? item.x, y: moved?.y ?? item.y },
       width: moved?.w ?? item.w,
       height: moved?.h ?? item.h,
+      ...(measured[item.id] ? { measured: measured[item.id]! } : {}),
       data: { item },
       selected: selected.has(item.id),
       zIndex: isGroup ? 0 : 1,
@@ -513,7 +643,12 @@ function CanvasInner(props: BoardCanvasProps) {
     target: link.to,
     type: "floating",
     selected: selectedEdges.has(link.id),
-    markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16, color: "var(--color-muted-foreground)" },
+    markerEnd: {
+      type: MarkerType.ArrowClosed,
+      width: 16,
+      height: 16,
+      color: "var(--color-muted-foreground)",
+    },
     ...(link.label ? { label: link.label } : {}),
   }));
 
@@ -527,9 +662,15 @@ function CanvasInner(props: BoardCanvasProps) {
       } else if (change.type === "position" && change.position) {
         const { x, y } = change.position;
         setLive((state) => ({ ...state, [change.id]: { ...state[change.id], x, y } }));
-      } else if (change.type === "dimensions" && change.resizing && change.dimensions) {
+      } else if (change.type === "dimensions" && change.dimensions) {
         const { width, height } = change.dimensions;
-        setLive((state) => ({ ...state, [change.id]: { ...state[change.id], w: width, h: height } }));
+        setMeasured((state) => ({ ...state, [change.id]: { width, height } }));
+        if (change.resizing) {
+          setLive((state) => ({
+            ...state,
+            [change.id]: { ...state[change.id], w: width, h: height },
+          }));
+        }
       }
     }
     if (picked !== null) select([...picked]);
@@ -563,7 +704,6 @@ function CanvasInner(props: BoardCanvasProps) {
     }
     dragged.current = { start, origin };
   };
-
 
   const onNodeDrag = (event: unknown, _node: unknown, moving: BoardNode[]) => {
     if (dropTarget !== undefined) {
@@ -621,7 +761,9 @@ function CanvasInner(props: BoardCanvasProps) {
 
   const onConnect = (connection: Connection) => {
     if (connection.source === connection.target) return;
-    commit([{ type: "link", link: { id: newId("link"), from: connection.source, to: connection.target } }]);
+    commit([
+      { type: "link", link: { id: newId("link"), from: connection.source, to: connection.target } },
+    ]);
   };
 
   const onPaneClick = (event: React.MouseEvent) => {
@@ -691,6 +833,15 @@ function CanvasInner(props: BoardCanvasProps) {
       } else if (meta && key === "d") {
         event.preventDefault();
         if (copy()) paste();
+      } else if ((key === "tab" || key === "enter") && !meta && !event.altKey && !event.shiftKey) {
+        // Left alone on buttons, so the keyboard can still walk the toolbar.
+        if (from instanceof HTMLElement && from.closest("button, a")) return;
+        const only = selection.length === 1 ? selection[0]! : null;
+        if (only === null || !["note", "text", "group"].includes(only.type)) return;
+        if (key === "tab" && only.type !== "note") return;
+        event.preventDefault();
+        if (key === "tab") branch(only.id);
+        else setEditingId(only.id);
       } else if (!meta && !event.altKey) {
         const tools: Record<string, BoardTool> = {
           v: "select",
@@ -778,7 +929,8 @@ function CanvasInner(props: BoardCanvasProps) {
         }}
         onDrop={(event) => {
           const dropped = [...event.dataTransfer.files];
-          const text = event.dataTransfer.getData("text/uri-list") || event.dataTransfer.getData("text/plain");
+          const text =
+            event.dataTransfer.getData("text/uri-list") || event.dataTransfer.getData("text/plain");
           const at = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY });
           if (dropped.length > 0) {
             event.preventDefault();
@@ -800,6 +952,9 @@ function CanvasInner(props: BoardCanvasProps) {
           onSelectionDrag={(event, moving) => onNodeDrag(event, null, moving)}
           onSelectionDragStop={(event, moving) => onNodeDragStop(event, null, moving)}
           onConnect={onConnect}
+          onConnectEnd={onConnectEnd}
+          snapToGrid
+          snapGrid={[8, 8]}
           onDelete={({ nodes: gone, edges: cut }) =>
             commit([{ type: "remove", ids: [...gone.map((n) => n.id), ...cut.map((e) => e.id)] }])
           }
@@ -824,26 +979,64 @@ function CanvasInner(props: BoardCanvasProps) {
             (tool === "note" || tool === "text" || tool === "group") && "cursor-crosshair",
           )}
         >
-          <Background variant={BackgroundVariant.Dots} gap={24} size={1.5} color="var(--color-border)" />
+          <Background
+            variant={BackgroundVariant.Dots}
+            gap={24}
+            size={1.5}
+            color="var(--color-border)"
+          />
 
-          <Panel position="top-left" className="flex flex-col gap-0.5 rounded-xl border border-border bg-card/95 p-1 shadow-sm">
-            <ToolButton active={tool === "select"} label={gt("Select")} shortcut="V" onClick={() => setTool("select")}>
+          <Panel
+            position="top-left"
+            className="flex flex-col gap-0.5 rounded-xl border border-border bg-card/95 p-1 shadow-sm"
+          >
+            <ToolButton
+              active={tool === "select"}
+              label={gt("Select")}
+              shortcut="V"
+              onClick={() => setTool("select")}
+            >
               <MousePointer2Icon />
             </ToolButton>
-            <ToolButton active={tool === "hand"} label={gt("Move around")} shortcut="H" onClick={() => setTool("hand")}>
+            <ToolButton
+              active={tool === "hand"}
+              label={gt("Move around")}
+              shortcut="H"
+              onClick={() => setTool("hand")}
+            >
               <HandIcon />
             </ToolButton>
             <div className="mx-1 my-0.5 h-px bg-border" />
-            <ToolButton active={tool === "note"} label={gt("Note")} shortcut="N" onClick={() => setTool("note")}>
+            <ToolButton
+              active={tool === "note"}
+              label={gt("Note")}
+              shortcut="N"
+              onClick={() => setTool("note")}
+            >
               <StickyNoteIcon />
             </ToolButton>
-            <ToolButton active={tool === "text"} label={gt("Heading")} shortcut="T" onClick={() => setTool("text")}>
+            <ToolButton
+              active={tool === "text"}
+              label={gt("Heading")}
+              shortcut="T"
+              onClick={() => setTool("text")}
+            >
               <TypeIcon />
             </ToolButton>
-            <ToolButton active={tool === "group"} label={gt("Group")} shortcut="G" onClick={() => setTool("group")}>
+            <ToolButton
+              active={tool === "group"}
+              label={gt("Group")}
+              shortcut="G"
+              onClick={() => setTool("group")}
+            >
               <FrameIcon />
             </ToolButton>
-            <ToolButton active={tool === "pen"} label={gt("Draw")} shortcut="P" onClick={() => setTool("pen")}>
+            <ToolButton
+              active={tool === "pen"}
+              label={gt("Draw")}
+              shortcut="P"
+              onClick={() => setTool("pen")}
+            >
               <PencilIcon />
             </ToolButton>
             <div className="mx-1 my-0.5 h-px bg-border" />
@@ -852,13 +1045,15 @@ function CanvasInner(props: BoardCanvasProps) {
                 <TooltipTrigger
                   render={
                     <MenuTrigger
-                      render={<Button size="icon-sm" variant="ghost" aria-label={gt("Add something")} />}
+                      render={
+                        <Button size="icon-sm" variant="ghost" aria-label={gt("Add something")} />
+                      }
                     />
                   }
                 >
                   <PlusIcon />
                 </TooltipTrigger>
-                <TooltipPopup side="right">{gt("Add a picture, link, file or design")}</TooltipPopup>
+                <TooltipPopup side="right">{gt("Add a picture, link or file")}</TooltipPopup>
               </Tooltip>
               <MenuPopup side="right" align="start">
                 <MenuItem onClick={() => files.current?.click()}>
@@ -873,10 +1068,6 @@ function CanvasInner(props: BoardCanvasProps) {
                   <FolderOpenIcon />
                   {gt("From this project")}
                 </MenuItem>
-                <MenuItem onClick={props.onAddDesign}>
-                  <LayoutDashboardIcon />
-                  {gt("Design board")}
-                </MenuItem>
               </MenuPopup>
             </Menu>
             <div className="mx-1 my-0.5 h-px bg-border" />
@@ -889,7 +1080,10 @@ function CanvasInner(props: BoardCanvasProps) {
           </Panel>
 
           {tool === "pen" ? (
-            <Panel position="top-left" className="ml-12! flex gap-1 rounded-xl border border-border bg-card/95 p-1.5 shadow-sm">
+            <Panel
+              position="top-left"
+              className="ml-12! flex gap-1 rounded-xl border border-border bg-card/95 p-1.5 shadow-sm"
+            >
               {COLORS.map((color) => (
                 <button
                   key={color}
@@ -897,7 +1091,11 @@ function CanvasInner(props: BoardCanvasProps) {
                   aria-label={color}
                   aria-pressed={penColor === color}
                   onClick={() => setPenColor(color)}
-                  className={cn("size-5 rounded-full border border-border", SWATCH[color], penColor === color && "ring-2 ring-warning")}
+                  className={cn(
+                    "size-5 rounded-full border border-border",
+                    SWATCH[color],
+                    penColor === color && "ring-2 ring-warning",
+                  )}
                 />
               ))}
             </Panel>
@@ -953,7 +1151,10 @@ function CanvasInner(props: BoardCanvasProps) {
               ))}
             </Panel>
           ) : hasSelection ? (
-            <Panel position="top-center" className="flex items-center gap-1 rounded-xl border border-border bg-card/95 p-1 shadow-md">
+            <Panel
+              position="top-center"
+              className="flex items-center gap-1 rounded-xl border border-border bg-card/95 p-1 shadow-md"
+            >
               {hasColor
                 ? COLORS.map((color) => (
                     <button
@@ -983,7 +1184,12 @@ function CanvasInner(props: BoardCanvasProps) {
               ) : null}
               {selection.length > 0 ? (
                 <>
-                  <Button size="icon-xs" variant="ghost" aria-label={gt("Put in a group")} onClick={groupSelection}>
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={gt("Put in a group")}
+                    onClick={groupSelection}
+                  >
                     <FrameIcon />
                   </Button>
                   <Button
@@ -1004,7 +1210,13 @@ function CanvasInner(props: BoardCanvasProps) {
                   copyLabel={gt("Copy there")}
                   moveLabel={gt("Move there")}
                   onSend={(target, keep) => onSend([...selected], target, keep)}
-                  trigger={<Button size="icon-xs" variant="ghost" aria-label={gt("Send to another board")} />}
+                  trigger={
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label={gt("Send to another board")}
+                    />
+                  }
                 >
                   <SendIcon />
                 </SendToMenu>
@@ -1020,17 +1232,35 @@ function CanvasInner(props: BoardCanvasProps) {
             </Panel>
           ) : null}
 
-          <Panel position="bottom-left" className="mb-7! flex items-center gap-0.5 rounded-xl border border-border bg-card/95 p-1 shadow-sm">
-            <Button size="icon-xs" variant="ghost" aria-label={gt("Zoom out")} onClick={() => void flow.zoomOut({ duration: 150 })}>
+          <Panel
+            position="bottom-left"
+            className="mb-7! flex items-center gap-0.5 rounded-xl border border-border bg-card/95 p-1 shadow-sm"
+          >
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={gt("Zoom out")}
+              onClick={() => void flow.zoomOut({ duration: 150 })}
+            >
               <MinusIcon />
             </Button>
             <span className="w-10 text-center text-2xs text-muted-foreground tabular-nums">
               {Math.round(zoom * 100)}%
             </span>
-            <Button size="icon-xs" variant="ghost" aria-label={gt("Zoom in")} onClick={() => void flow.zoomIn({ duration: 150 })}>
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={gt("Zoom in")}
+              onClick={() => void flow.zoomIn({ duration: 150 })}
+            >
               <PlusIcon />
             </Button>
-            <Button size="icon-xs" variant="ghost" aria-label={gt("Fit everything")} onClick={() => void flow.fitView({ padding: 0.2, maxZoom: 1, duration: 250 })}>
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={gt("Fit everything")}
+              onClick={() => void flow.fitView({ padding: 0.2, maxZoom: 1, duration: 250 })}
+            >
               <ScanIcon />
             </Button>
           </Panel>
@@ -1038,12 +1268,31 @@ function CanvasInner(props: BoardCanvasProps) {
 
         {doc.items.length === 0 ? (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <div className="max-w-xs text-center text-muted-foreground">
-              <FileTextIcon aria-hidden className="mx-auto mb-2 size-6 opacity-60" />
-              <p className="text-sm font-medium text-foreground">{gt("A blank board")}</p>
-              <p className="mt-1 text-xs">
-                {gt("Double-click anywhere to add a note. Paste or drop pictures and links. Or ask the AI below.")}
+            <div className="max-w-sm px-4 text-center text-muted-foreground">
+              <StickyNoteIcon aria-hidden className="mx-auto mb-2 size-6 opacity-60" />
+              <p className="text-sm font-medium text-foreground">
+                {gt("What are you making, and why?")}
               </p>
+              <p className="mt-1 text-xs">
+                {gt(
+                  "Jot it here. Your AI reads this board when you ask it something, and Build it works from it.",
+                )}
+              </p>
+              <p className="mt-2 text-2xs">
+                {gt(
+                  "Double-click for a note. Tab grows a branch. Drag a dot to connect. Paste or drop pictures and links.",
+                )}
+              </p>
+              <span className="pointer-events-auto mt-3 flex justify-center gap-2">
+                <Button size="xs" variant="outline" onClick={() => place("note", viewportCenter())}>
+                  <StickyNoteIcon />
+                  {gt("Add a note")}
+                </Button>
+                <Button size="xs" variant="ghost" onClick={props.onFromProject}>
+                  <FolderOpenIcon />
+                  {gt("From this project")}
+                </Button>
+              </span>
             </div>
           </div>
         ) : null}
@@ -1060,7 +1309,12 @@ function CanvasInner(props: BoardCanvasProps) {
             {stroke !== null ? (
               <svg className={cn("pointer-events-none size-full")} aria-hidden>
                 <path
-                  d={stroke.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x - strokeOrigin.left} ${y - strokeOrigin.top}`).join(" ")}
+                  d={stroke
+                    .map(
+                      ([x, y], i) =>
+                        `${i === 0 ? "M" : "L"}${x - strokeOrigin.left} ${y - strokeOrigin.top}`,
+                    )
+                    .join(" ")}
                   fill="none"
                   stroke="currentColor"
                   strokeWidth={3 * zoom}

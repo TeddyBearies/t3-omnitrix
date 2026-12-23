@@ -24,7 +24,10 @@ describe("design hand-off", () => {
     const context = handoffContext({
       title: "Onboarding",
       projectRoot: "/work/app",
-      designs: [{ title: "Screens", url: "https://www.magicpath.ai/projects/1" }],
+      designs: [
+        { kind: "magicpath", title: "Screens", url: "https://www.magicpath.ai/projects/1" },
+        { kind: "local", title: "Preview", url: "http://localhost:5173/" },
+      ],
       doc: {
         items: [
           { ...note, text: "Skip allowed", starred: true },
@@ -34,7 +37,10 @@ describe("design hand-off", () => {
       },
       projectDoc: { items: [{ ...note, text: "Offline first" }], links: [] },
     });
-    expect(context).toContain("Screens: https://www.magicpath.ai/projects/1");
+    expect(context).toContain(
+      "## MagicPath boards\n\n- Screens: https://www.magicpath.ai/projects/1",
+    );
+    expect(context).toContain("## Other pages on the board\n\n- Preview: http://localhost:5173/");
     expect(context).toContain("Skip allowed (starred)");
     expect(context).not.toContain("[blank]");
     expect(context).toContain("## Project notes");
@@ -42,7 +48,11 @@ describe("design hand-off", () => {
   });
 
   it("takes code, assets, motion, storyboard and steps", () => {
-    const prompt = handoffPrompt("design-handoff/x", "/work/app/design-handoff/x/context.md", "mascot only");
+    const prompt = handoffPrompt(
+      "design-handoff/x",
+      "/work/app/design-handoff/x/context.md",
+      "mascot only",
+    );
     expect(prompt.startsWith("mascot only\n\n")).toBe(true);
     expect(prompt).toContain("design-handoff/x/code/<component name>/");
     expect(prompt).toContain("design-handoff/x/assets/");
@@ -55,7 +65,10 @@ describe("design hand-off", () => {
   it("has nothing to build from on an empty board", () => {
     const home = { kind: "magicpath", url: "https://www.magicpath.ai/" };
     const blank = { id: "n", type: "note", x: 0, y: 0, w: 1, h: 1, text: " " } as const;
-    expect(buildSources({ items: [blank], links: [] }, [home])).toEqual({ notes: 0, design: false });
+    expect(buildSources({ items: [blank], links: [] }, [home])).toEqual({
+      notes: 0,
+      design: false,
+    });
     expect(
       buildSources({ items: [{ ...blank, text: "Mascot" }], links: [] }, [
         { kind: "magicpath", url: "https://www.magicpath.ai/files/1" },

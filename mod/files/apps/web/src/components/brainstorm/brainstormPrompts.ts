@@ -1,42 +1,5 @@
+/* oxlint-disable t3code/no-untranslated-copy -- the string here is a message written for the model */
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
-
-export interface BrainstormQuickPrompt {
-  readonly id: string;
-  readonly label: string;
-  readonly description: string;
-  readonly prompt: string;
-}
-
-export const BRAINSTORM_QUICK_PROMPTS: ReadonlyArray<BrainstormQuickPrompt> = [
-  {
-    id: "implement-selected",
-    label: "Implement selected frame",
-    description: "Build the selected MagicPath frame in this codebase.",
-    prompt:
-      "Implement the currently selected MagicPath frame in this repo, matching our existing component architecture and design tokens.",
-  },
-  {
-    id: "sketch-to-ui",
-    label: "Turn sketch into UI screens",
-    description: "Expand a rough sketch or note into polished interactive screens.",
-    prompt:
-      "Use the selected MagicPath sketch/annotation to generate polished, interactive UI screens on the canvas using this repo's visual system.",
-  },
-  {
-    id: "explore-directions",
-    label: "Explore 3 visual directions",
-    description: "Generate three distinct aesthetic directions side by side.",
-    prompt:
-      "Create 3 distinct visual design directions on the MagicPath canvas that fit this project's brand and component tokens, then summarize the tradeoffs.",
-  },
-  {
-    id: "artifacts-to-flow",
-    label: "Map artifacts into a user flow",
-    description: "Turn project specs and notes into a multi-screen flow.",
-    prompt:
-      "Review our project specs and workspace artifacts, then lay out the key screens and user flow on the MagicPath canvas.",
-  },
-];
 
 export function appendBrainstormPrompt(existingPrompt: string, addition: string): string {
   const trimmedAddition = addition.trim();
@@ -53,7 +16,11 @@ export function buildArtifactIdeationPrompt(fullPath: string, itemName: string):
 
 /** The folder a scope's snapshots go in, so the tray can show "this board" on its own. */
 export function brainstormSnapshotFolder(scope: string): string {
-  const cleaned = scope.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+  const cleaned = scope
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40);
   return `artifacts/brainstorm/${cleaned || "project"}`;
 }
 

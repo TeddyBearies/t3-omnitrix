@@ -54,7 +54,9 @@ describe("planNotesTransfer", () => {
   });
 
   it("returns null when there is nothing to copy", () => {
-    expect(planNotesTransfer({ items: [], links: [] }, { items: [], links: [] }, null, newId)).toBeNull();
+    expect(
+      planNotesTransfer({ items: [], links: [] }, { items: [], links: [] }, null, newId),
+    ).toBeNull();
     const onlyDesign: BrainstormDoc = { items: [item("d", { type: "design" })], links: [] };
     expect(planNotesTransfer(onlyDesign, { items: [], links: [] }, null, newId)).toBeNull();
   });

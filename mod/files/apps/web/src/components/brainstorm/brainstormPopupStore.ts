@@ -1,4 +1,3 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { create } from "zustand";
 
@@ -32,7 +31,8 @@ export function openBrainstorm(target: BrainstormTarget) {
 
 /** Opens the board for a chat: its own board, or its project's. */
 export function openBrainstormForThread(threadRef: ScopedThreadRef) {
-  const draft = useComposerDraftStore.getState().draftThreadsByThreadKey[scopedThreadKey(threadRef)];
+  // A new chat that has not sent anything yet only exists as a draft.
+  const draft = useComposerDraftStore.getState().getDraftThreadByRef(threadRef);
   const projectId = readThreadShell(threadRef)?.projectId ?? draft?.projectId ?? null;
   if (projectId === null) return;
   openBrainstorm({

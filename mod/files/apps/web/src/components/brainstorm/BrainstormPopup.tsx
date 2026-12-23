@@ -14,7 +14,8 @@ import {
   DEFAULT_SIZE,
   inverseBoardOps,
 } from "@t3tools/shared/brainstormBoard";
-import { T, useGT, useMessages } from "gt-react";
+import { Link } from "@tanstack/react-router";
+import { T, useGT } from "gt-react";
 import {
   BrainCircuitIcon,
   CheckIcon,
@@ -22,6 +23,7 @@ import {
   ChevronRightIcon,
   CircleHelpIcon,
   CopyIcon,
+  ExternalLinkIcon,
   LinkIcon,
   MessagesSquareIcon,
   FolderIcon,
@@ -30,6 +32,7 @@ import {
   MoreHorizontalIcon,
   PlusIcon,
   SendIcon,
+  Settings2Icon,
   StickyNoteIcon,
   Trash2Icon,
   XIcon,
@@ -52,8 +55,8 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "~/components/ui/menu";
-import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { Spinner } from "~/components/ui/spinner";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useOmnitrixConfig } from "~/omnitrixConfig";
 import { assetEnvironment } from "~/state/assets";
@@ -70,10 +73,16 @@ import { useAtomCommand } from "~/state/use-atom-command";
 
 import { toastManager } from "../ui/toast";
 import { BoardCanvas, type BoardCanvasHandle } from "./BoardCanvas";
-import { BoardPromptBar } from "./BoardPromptBar";
+import { BoardPromptBar, type BoardPromptHandle } from "./BoardPromptBar";
 import { prepareImage } from "./boardImages";
 import { askDesignPrompt, askPrompt, expandPrompt, type BoardMove } from "./boardPrompts";
-import { BOARD_STEPS, type StepId } from "./boardSteps";
+import { BrainstormGuide } from "./BrainstormGuide";
+import {
+  BRAINSTORM_BOARD_PRESETS,
+  hasDesign,
+  isMagicPathUrl,
+  resolveActiveBoard,
+} from "./brainstormBoards";
 import {
   buildPrompt,
   buildSources,
@@ -85,7 +94,11 @@ import {
 import { HandoffBar } from "./HandoffBar";
 import { BrainstormArtifactsTray } from "./BrainstormArtifactsTray";
 import { BrainstormChatDock } from "./BrainstormChatDock";
-import { openBrainstorm, useBrainstormPopupStore, type BrainstormTarget } from "./brainstormPopupStore";
+import {
+  openBrainstorm,
+  useBrainstormPopupStore,
+  type BrainstormTarget,
+} from "./brainstormPopupStore";
 import { chatScopeKey, parseScopeKey, readScope } from "./brainstormScopes";
 import { planNotesTransfer } from "./boardTransfer";
 import { brainstormSnapshotFolder } from "./brainstormPrompts";
@@ -115,7 +128,6 @@ export function BrainstormPopupHost() {
 function PopupBody({ target }: { readonly target: BrainstormTarget }) {
   const { environmentId, projectId } = target;
   const gt = useGT();
-  const m = useMessages();
   const close = useBrainstormPopupStore((state) => state.close);
   const project = useProject(scopeProjectRef(environmentId, projectId));
   const projects = useProjects();
@@ -124,7 +136,6 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
   const drafts = useComposerDraftStore((state) => state.draftThreadsByThreadKey);
   const designBoards = useBrainstormStore((state) => state.boardsByProjectKey);
   const designsLoaded = useBrainstormStore((state) => state.loadedProjects);
-  const stepsHidden = useBrainstormStore((state) => state.stepsHidden);
   const stepsDone = useBrainstormStore((state) => state.stepsDone);
   const surface = useBrainstormStore((state) => state.surface);
   const setSurface = useBrainstormStore((state) => state.setSurface);
@@ -137,8 +148,15 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
   });
   const saveAsset = useAtomCommand(serverEnvironment.brainstormSaveAsset, { reportFailure: true });
   const canvas = useRef<BoardCanvasHandle>(null);
-  const prompt = useRef<HTMLTextAreaElement>(null);
+  const prompt = useRef<BoardPromptHandle>(null);
   const [chatOpen, setChatOpen] = useState(false);
+  // The first time, the board opens with the guide beside it.
+  const [guideOpen, setGuideOpen] = useState(() => !useBrainstormStore.getState().guideSeen);
+  const guideShown = guideOpen && !chatOpen;
+  const showChat = () => {
+    setGuideOpen(false);
+    setChatOpen(true);
+  };
   const [trayOpen, setTrayOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -202,7 +220,14 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
     });
   const titleOf = (threadId: ThreadId) =>
     list.find((entry) => entry.threadId === threadId)?.title ?? nameOf(threadId);
-  const heading = level === null ? doc.name || gt("Project board") : titleOf(level);
+  // A chat that has not sent anything yet has no title to go by.
+  const unsent = level !== null && shell === null && draftIds.has(level);
+  const heading =
+    level === null
+      ? doc.name || gt("Project board")
+      : unsent && (!doc.name || doc.name === untitled)
+        ? gt("This chat")
+        : titleOf(level);
 
   const show = (threadId: ThreadId | null) => {
     setSelectedIds([]);
@@ -217,12 +242,21 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a card on the board for each saved design board
   useEffect(() => {
     if (!boards.loaded || !designsReady) return;
-    const have = new Set(doc.items.filter((item) => item.type === "design").map((item) => item.ref));
+    const have = new Set(
+      doc.items.filter((item) => item.type === "design").map((item) => item.ref),
+    );
     const ops: BrainstormOp[] = [];
     let row = 0;
     const right = doc.items.reduce((edge, item) => Math.max(edge, item.x + item.w), -60);
     const top = doc.items.reduce((edge, item) => Math.min(edge, item.y), 0);
+    // A MagicPath tab still on the front page has nothing to put on a card yet.
+    const blank = new Set(
+      (savedDesigns ?? [])
+        .filter((design) => design.kind === "magicpath" && !hasDesign(design))
+        .map((design) => design.id),
+    );
     for (const design of savedDesigns ?? []) {
+      if (blank.has(design.id)) continue;
       if (have.has(design.id) || sent.current.has(`${scopeKey}:${design.id}`)) continue;
       sent.current.add(`${scopeKey}:${design.id}`);
       ops.push({
@@ -242,14 +276,28 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
       row += 1;
     }
     const known = new Set((savedDesigns ?? []).map((design) => design.id));
+    const linked = new Set(doc.links.flatMap((link) => [link.from, link.to]));
+    // Cards of closed tabs go, and so do ones that never held a design and have nothing joined.
     const gone = doc.items.filter(
-      (item) => item.type === "design" && item.ref !== undefined && !known.has(item.ref),
+      (item) =>
+        item.type === "design" &&
+        item.ref !== undefined &&
+        (!known.has(item.ref) ||
+          (blank.has(item.ref) &&
+            !hasDesign({ kind: "magicpath", url: item.url ?? "" }) &&
+            !linked.has(item.id))),
     );
+    for (const item of gone) sent.current.delete(`${scopeKey}:${item.ref}`);
     if (gone.length > 0) ops.push({ type: "remove", ids: gone.map((item) => item.id) });
     // Titles follow the design board's tab.
     for (const item of doc.items) {
       const design = savedDesigns?.find((entry) => entry.id === item.ref);
-      if (item.type === "design" && design && (design.title !== item.text || design.url !== item.url)) {
+      if (
+        item.type === "design" &&
+        design &&
+        !blank.has(design.id) &&
+        (design.title !== item.text || design.url !== item.url)
+      ) {
         ops.push({ type: "patch", id: item.id, text: design.title, url: design.url });
       }
     }
@@ -266,7 +314,10 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
   };
 
   /** Sends to the board's chat, starting it first if it has none yet. */
-  const ask = async (text: string, mode: { plan?: boolean; model?: ModelSelection | null } = {}) => {
+  const ask = async (
+    text: string,
+    mode: { plan?: boolean; model?: ModelSelection | null } = {},
+  ) => {
     if (sending) return false;
     setSending(true);
     try {
@@ -283,7 +334,7 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
             title: gt("Added to the message box"),
             description: gt("Press send in the chat when you are ready."),
           });
-          setChatOpen(true);
+          showChat();
         }
         return result === "sent" || result === "drafted";
       }
@@ -353,7 +404,9 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
       surface === "notes" && selected.length > 0
         ? `${note}\n\nOnly these from my notes:\n${boardText({ items: [...selected], links: [] })}`
         : note;
-    return ask(prompt(handoff, `${handoffPath}/context.md`, picked), { model });
+    const sent = await ask(prompt(handoff, `${handoffPath}/context.md`, picked), { model });
+    if (sent) useBrainstormStore.getState().markStep("build");
+    return sent;
   };
 
   const ownDesigns = designBoards[scopeKey]?.boards ?? [];
@@ -413,7 +466,6 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
         },
       ]);
     }
-    useBrainstormStore.getState().markStep("bring");
     toastManager.add({
       type: "success",
       title: gt("Added to your notes"),
@@ -446,7 +498,9 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
 
   const deleteBoard = async () => {
     const confirmed = await readLocalApi()?.dialogs.confirm(
-      gt("Delete everything on the notes board? The chat, its messages and the MagicPath board are kept."),
+      gt(
+        "Delete everything on the notes board? The chat, its messages and the MagicPath board are kept.",
+      ),
       { variant: "destructive" },
     );
     if (!confirmed) return;
@@ -477,7 +531,9 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
       void window.desktopBridge?.omnitrix?.readClips?.([clip.id]).then(async (contents) => {
         const file = contents.files.find((entry) => entry.mimeType.startsWith("image/"));
         if (!file) return;
-        const saved = await keepPicture(new Blob([new Uint8Array(file.data)], { type: file.mimeType }));
+        const saved = await keepPicture(
+          new Blob([new Uint8Array(file.data)], { type: file.mimeType }),
+        );
         if (saved !== null) addToNotes({ type: "image", path: saved.path, text: clip.name || "" });
       });
     }
@@ -498,6 +554,7 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
         return;
       }
       if (trayOpen) setTrayOpen(false);
+      else if (guideShown) setGuideOpen(false);
       else if (chatOpen) setChatOpen(false);
       else close();
     };
@@ -505,24 +562,8 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
     return () => document.removeEventListener("keydown", onKeyDown);
   });
 
-  const runStep = (id: StepId) => {
-    if (id === "signin") void magic.signIn();
-    else if (id === "draw") {
-      setSurface("board");
-      prompt.current?.focus();
-    } else if (id === "bring") {
-      if (surface === "board") useBrainstormStore.getState().setTrayOpen(true);
-      else setTrayOpen(true);
-    } else if (id === "note") {
-      setSurface("notes");
-      window.setTimeout(() => canvas.current?.addNote(), 150);
-    }
-  };
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ticks the sign-in tip once MagicPath is connected
-  useEffect(() => {
-    if (magic.state === "connected") useBrainstormStore.getState().markStep("signin");
-  }, [magic.state]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- remembers that the guide has been on screen
+  useEffect(() => useBrainstormStore.getState().markGuideSeen(), []);
 
   const attached = level === null || designBoards[scopeKey]?.attached !== false;
   // Where things on this board can go: the project from a chat, and the other chats,
@@ -556,7 +597,9 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
     if (after.boards.length === had) return null;
     const added = after.activeBoardId;
     return () =>
-      useBrainstormStore.getState().transferBoard(toKey, scopeKey, added, { keep: false, title: heading });
+      useBrainstormStore
+        .getState()
+        .transferBoard(toKey, scopeKey, added, { keep: false, title: heading });
   };
 
   /** The MagicPath board on screen, to another level. */
@@ -576,7 +619,11 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
   };
 
   /** Notes to another board: the chosen ones, or all of them when `ids` is null. */
-  const shareNotes = async (ids: ReadonlyArray<string> | null, target: SendTarget, keep: boolean) => {
+  const shareNotes = async (
+    ids: ReadonlyArray<string> | null,
+    target: SendTarget,
+    keep: boolean,
+  ) => {
     const plan = planNotesTransfer(
       doc,
       boards.docFor(target.threadId) ?? EMPTY_DOC,
@@ -627,12 +674,22 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
   /** Puts a project or worktree file on the notes board. */
   const addArtifactToNotes = async (from: Project, item: ArtifactItem) => {
     const type = item.isImage ? "image" : "file";
-    if (from.workspaceRoot === project?.workspaceRoot) {
-      addToNotes({ type, path: item.path, text: item.name });
+    const inProject = from.workspaceRoot === project?.workspaceRoot;
+    const full = `${from.workspaceRoot.replace(/\/+$/, "")}/${item.path}`;
+    const path = inProject ? item.path : full;
+    if (doc.items.some((entry) => entry.type === type && entry.path === path)) {
+      toastManager.add({
+        type: "info",
+        title: gt("Already on your notes"),
+        actionProps: { children: gt("Open notes"), onClick: () => setSurface("notes") },
+      });
+      return;
+    }
+    if (inProject) {
+      addToNotes({ type, path, text: item.name });
       return;
     }
     // Outside the project folder: keep a copy of a picture, since the worktree may go away.
-    const full = `${from.workspaceRoot.replace(/\/+$/, "")}/${item.path}`;
     if (!item.isImage) {
       addToNotes({ type: "file", path: full, text: item.name });
       return;
@@ -657,7 +714,7 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
   const askProject = () => {
     show(null);
     setSurface("board");
-    setChatOpen(true);
+    showChat();
   };
 
   const otherProjects = projects.filter(
@@ -666,8 +723,30 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
   // A chat that has no MagicPath board of its own is using the project's.
   const borrowing = level !== null && (designBoards[scopeKey]?.boards.length ?? 0) === 0;
   const dockThread = chatReady && shell !== null ? chatThreadId : null;
+  // The MagicPath tab on screen: the chat's own, else the project's.
+  const shownKey = borrowing ? projectKey : scopeKey;
+  const shownBoards = designBoards[shownKey];
+  const shownBoard =
+    shownBoards?.boards.find((board) => board.id === shownBoards.activeBoardId) ??
+    shownBoards?.boards[0];
+  // Before anything is saved, the board is MagicPath's front page.
+  const designable =
+    shownBoard === undefined || (shownBoard.kind === "magicpath" && isMagicPathUrl(shownBoard.url));
+  const asideClass = cn(
+    "flex flex-col border-l border-border bg-background",
+    // MagicPath is a native view and paints over anything laid on it, so in the desktop app
+    // the side panel always sits beside the board.
+    isElectron
+      ? "w-80 shrink-0 @4xl:w-96"
+      : "absolute inset-y-0 right-0 z-30 w-full max-w-md shadow-xl @4xl:static @4xl:w-96 @4xl:shrink-0 @4xl:shadow-none",
+  );
   const deleted =
-    chatThreadId !== null && shellsLoaded && shell === null && !draftIds.has(chatThreadId) && level !== null && doc.items.length > 0;
+    chatThreadId !== null &&
+    shellsLoaded &&
+    shell === null &&
+    !draftIds.has(chatThreadId) &&
+    level !== null &&
+    doc.items.length > 0;
 
   return (
     <div
@@ -701,9 +780,14 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
               <span className="hidden max-w-40 truncate text-xs text-muted-foreground @3xl:inline">
                 {project?.title}
               </span>
-              <ChevronRightIcon aria-hidden className="hidden size-3 shrink-0 text-muted-foreground @3xl:block" />
+              <ChevronRightIcon
+                aria-hidden
+                className="hidden size-3 shrink-0 text-muted-foreground @3xl:block"
+              />
               <Menu>
-                <MenuTrigger render={<Button size="sm" variant="ghost" aria-label={gt("Switch board")} />}>
+                <MenuTrigger
+                  render={<Button size="sm" variant="ghost" aria-label={gt("Switch board")} />}
+                >
                   {level === null ? <LayoutGridIcon /> : <ZapIcon />}
                   <span className="max-w-72 truncate font-semibold">{heading}</span>
                   <ChevronDownIcon />
@@ -765,7 +849,11 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
               </Menu>
             </>
           )}
-          <div role="group" aria-label={gt("Surface")} className="ml-2 flex items-center rounded-lg border border-border p-0.5">
+          <div
+            role="group"
+            aria-label={gt("Surface")}
+            className="ml-2 flex items-center rounded-lg border border-border p-0.5"
+          >
             <Button
               size="xs"
               variant={surface === "board" ? "secondary" : "ghost"}
@@ -785,7 +873,9 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
               <T>Notes</T>
             </Button>
           </div>
-          {targets.length > 0 && !(surface === "board" && borrowing) ? (
+          {targets.length > 0 &&
+          !(surface === "board" && borrowing) &&
+          !(surface === "notes" && doc.items.length === 0) ? (
             <SendToMenu
               targets={targets}
               copyLabel={
@@ -823,7 +913,7 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
             </SendToMenu>
           ) : null}
           <span className="ml-auto flex items-center gap-1">
-            {magic.state !== "unknown" ? (
+            {surface === "board" && designable && magic.state !== "unknown" ? (
               magic.state === "connected" ? (
                 <span
                   role="status"
@@ -834,7 +924,10 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
                 >
                   <span
                     aria-hidden
-                    className={cn("size-1.5 rounded-full bg-success", magic.drawing && "animate-brainstorm-spark bg-warning")}
+                    className={cn(
+                      "size-1.5 rounded-full bg-success",
+                      magic.drawing && "animate-brainstorm-spark bg-warning",
+                    )}
                   />
                   {magic.drawing ? <T>AI is drawing</T> : <T>AI can draw</T>}
                 </span>
@@ -846,7 +939,11 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
                   disabled={magic.busy}
                   onClick={() => void magic.signIn()}
                 >
-                  {magic.state === "pending" ? <T>Re-open sign-in</T> : <T>Sign in so the AI can draw</T>}
+                  {magic.state === "pending" ? (
+                    <T>Re-open sign-in</T>
+                  ) : (
+                    <T>Sign in so the AI can draw</T>
+                  )}
                 </Button>
               )
             ) : null}
@@ -854,78 +951,51 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
               size="xs"
               variant={chatOpen ? "secondary" : "outline"}
               aria-pressed={chatOpen}
-              onClick={() => setChatOpen(!chatOpen)}
+              onClick={() => {
+                setGuideOpen(false);
+                setChatOpen(!chatOpen);
+              }}
             >
               <MessageSquareIcon />
               <T>Chat</T>
               {thinking ? <Spinner className="size-3" /> : null}
               {level !== null && attached ? (
-                <LinkIcon aria-label={gt("Connected to this board")} className="size-3 text-warning" />
+                <LinkIcon
+                  aria-label={gt("Connected to this board")}
+                  className="size-3 text-warning"
+                />
               ) : null}
             </Button>
-            {!stepsHidden ? (
-              <Popover>
-                <PopoverTrigger render={<Button size="xs" variant="ghost" aria-label={gt("Tips")} />}>
-                  <CircleHelpIcon />
-                  <span className="tabular-nums">
-                    {BOARD_STEPS.filter((step) => stepsDone.includes(step.id)).length}/{BOARD_STEPS.length}
-                  </span>
-                </PopoverTrigger>
-                <PopoverPopup align="end" width="md">
-                  <h2 className="mb-2 text-sm font-semibold">
-                    <T>Ways to use this board</T>
-                  </h2>
-                  <p className="mb-2 text-2xs text-muted-foreground">
-                    <T>Suggestions only. Do them in any order, or not at all.</T>
-                  </p>
-                  <ol className="space-y-2">
-                    {BOARD_STEPS.map((step, index) => {
-                      const done = stepsDone.includes(step.id);
-                      return (
-                        <li key={step.id} className="flex items-start gap-2 text-xs">
-                          <span
-                            aria-hidden
-                            className={
-                              done
-                                ? "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full bg-warning text-foreground"
-                                : "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border border-border text-2xs text-muted-foreground"
-                            }
-                          >
-                            {done ? <CheckIcon className="size-3" /> : index + 1}
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block font-medium">{m(step.title)}</span>
-                            <span className="block text-2xs text-muted-foreground">{m(step.hint)}</span>
-                          </span>
-                          {step.tryable ? (
-                            <Button size="xs" variant="ghost" onClick={() => runStep(step.id)}>
-                              <T>Try</T>
-                            </Button>
-                          ) : null}
-                        </li>
-                      );
-                    })}
-                  </ol>
+            <Tooltip>
+              <TooltipTrigger
+                render={
                   <Button
-                    size="xs"
-                    variant="ghost"
-                    className="mt-2"
-                    onClick={() => useBrainstormStore.getState().setStepsHidden(true)}
-                  >
-                    <T>Hide the tips</T>
-                  </Button>
-                </PopoverPopup>
-              </Popover>
-            ) : null}
+                    size="icon-xs"
+                    variant={guideShown ? "secondary" : "ghost"}
+                    aria-label={gt("How Brainstorm works")}
+                    aria-pressed={guideShown}
+                    onClick={() => {
+                      setChatOpen(false);
+                      setGuideOpen(!guideShown);
+                    }}
+                  />
+                }
+              >
+                <CircleHelpIcon />
+              </TooltipTrigger>
+              <TooltipPopup side="bottom">{gt("How Brainstorm works")}</TooltipPopup>
+            </Tooltip>
             <Menu>
-              <MenuTrigger render={<Button size="icon-xs" variant="ghost" aria-label={gt("Board options")} />}>
+              <MenuTrigger
+                render={<Button size="icon-xs" variant="ghost" aria-label={gt("Board options")} />}
+              >
                 <MoreHorizontalIcon />
               </MenuTrigger>
               <MenuPopup align="end">
                 <MenuItem onClick={() => setRenaming(true)}>
                   <T>Rename board</T>
                 </MenuItem>
-                <MenuItem onClick={() => void copyBoard()}>
+                <MenuItem disabled={doc.items.length === 0} onClick={() => void copyBoard()}>
                   <CopyIcon />
                   <T>Copy notes as text</T>
                 </MenuItem>
@@ -938,7 +1008,9 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
                     <MenuCheckboxItem
                       checked={attached}
                       onCheckedChange={(next) =>
-                        useBrainstormStore.getState().setAttached(scopeKey, next, shell?.title ?? heading)
+                        useBrainstormStore
+                          .getState()
+                          .setAttached(scopeKey, next, shell?.title ?? heading)
                       }
                     >
                       <T>Tell this chat's agent about the board</T>
@@ -949,19 +1021,58 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
                     </MenuItem>
                   </MenuGroup>
                 ) : null}
-                {stepsHidden ? (
-                  <MenuItem onClick={() => useBrainstormStore.getState().setStepsHidden(false)}>
-                    <CircleHelpIcon />
-                    <T>Show the tips</T>
-                  </MenuItem>
+                <MenuSeparator />
+                {surface === "board" ? (
+                  <>
+                    <MenuItem
+                      onClick={() =>
+                        void readLocalApi()?.shell.openExternal(
+                          resolveActiveBoard(boardsAt(shownKey)).url,
+                        )
+                      }
+                    >
+                      <ExternalLinkIcon />
+                      <T>Open this page in your browser</T>
+                    </MenuItem>
+                    <MenuItem
+                      onClick={() => {
+                        const preset = BRAINSTORM_BOARD_PRESETS[0]!;
+                        useBrainstormStore.getState().addBoard(shownKey, {
+                          kind: preset.kind,
+                          title: preset.title,
+                          url: preset.url,
+                        });
+                      }}
+                    >
+                      <PlusIcon />
+                      <T>Add another MagicPath board</T>
+                    </MenuItem>
+                  </>
                 ) : null}
-                <MenuItem onClick={() => void deleteBoard()}>
+                <MenuItem
+                  render={<Link to="/settings/omnitrix" hash="omnitrix-brainstorm" />}
+                  onClick={close}
+                >
+                  <Settings2Icon />
+                  <T>Brainstorm settings</T>
+                </MenuItem>
+                <MenuSeparator />
+                <MenuItem
+                  variant="destructive"
+                  disabled={doc.items.length === 0}
+                  onClick={() => void deleteBoard()}
+                >
                   <Trash2Icon />
                   <T>Clear the notes</T>
                 </MenuItem>
               </MenuPopup>
             </Menu>
-            <Button size="icon-xs" variant="ghost" aria-label={gt("Close the board")} onClick={close}>
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={gt("Close the board")}
+              onClick={close}
+            >
               <XIcon />
             </Button>
           </span>
@@ -974,7 +1085,10 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
                 {!isElectron ? (
                   <>
                     <span>
-                      <T>MagicPath opens in a browser tab in this version. The desktop app shows it right here.</T>
+                      <T>
+                        MagicPath opens in a browser tab in this version. The desktop app shows it
+                        right here.
+                      </T>
                     </span>
                     <Button size="xs" variant="outline" onClick={() => setSurface("notes")}>
                       <T>Use Notes</T>
@@ -988,7 +1102,9 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
                     <Button
                       size="xs"
                       variant="outline"
-                      onClick={() => useBrainstormStore.getState().startChatCanvas(scopeKey, heading)}
+                      onClick={() =>
+                        useBrainstormStore.getState().startChatCanvas(scopeKey, heading)
+                      }
                     >
                       <T>Start a board for this chat</T>
                     </Button>
@@ -1000,29 +1116,40 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
             <div className="relative min-h-0 flex-1">
               {surface === "board" ? (
                 <div className="flex size-full flex-col">
-                <Suspense fallback={<div className="flex size-full items-center justify-center"><Spinner /></div>}>
-                  <BrainstormPanel
-                    key={level ?? "project"}
-                    threadRef={level === null ? null : scopeThreadRef(environmentId, level)}
-                    chatRef={chatThreadId === null ? null : scopeThreadRef(environmentId, chatThreadId)}
-                    environmentId={environmentId}
-                    projectId={projectId}
-                    standalone
-                    visible
-                    zIndex={DESIGN_LAYER}
-                    onAddArtifactToNotes={(from, item) => void addArtifactToNotes(from, item)}
-                    onAddClipToNotes={addClipToNotes}
-                    onSnapshotToNotes={async (base64) => {
-                      const result = await saveAsset({
-                        environmentId,
-                        input: { projectId, mimeType: "image/png", data: base64 },
-                      });
-                      if (result._tag === "Success") {
-                        addToNotes({ type: "image", path: result.value.path, text: gt("MagicPath snapshot") });
+                  <Suspense
+                    fallback={
+                      <div className="flex size-full items-center justify-center">
+                        <Spinner />
+                      </div>
+                    }
+                  >
+                    <BrainstormPanel
+                      key={level ?? "project"}
+                      threadRef={level === null ? null : scopeThreadRef(environmentId, level)}
+                      chatRef={
+                        chatThreadId === null ? null : scopeThreadRef(environmentId, chatThreadId)
                       }
-                    }}
-                  />
-                </Suspense>
+                      environmentId={environmentId}
+                      projectId={projectId}
+                      visible
+                      zIndex={DESIGN_LAYER}
+                      onAddArtifactToNotes={(from, item) => void addArtifactToNotes(from, item)}
+                      onAddClipToNotes={addClipToNotes}
+                      onSnapshotToNotes={async (base64) => {
+                        const result = await saveAsset({
+                          environmentId,
+                          input: { projectId, mimeType: "image/png", data: base64 },
+                        });
+                        if (result._tag === "Success") {
+                          addToNotes({
+                            type: "image",
+                            path: result.value.path,
+                            text: gt("MagicPath snapshot"),
+                          });
+                        }
+                      }}
+                    />
+                  </Suspense>
                 </div>
               ) : boards.loaded ? (
                 <BoardCanvas
@@ -1031,18 +1158,12 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
                   environmentId={environmentId}
                   cwd={project?.workspaceRoot ?? null}
                   doc={doc}
-                  onEdit={(ops) => {
-                    if (ops.some((op) => op.type === "put" && op.item.type === "note" && op.item.fromAi !== true)) {
-                      useBrainstormStore.getState().markStep("note");
-                    }
-                    void boards.edit(level, ops);
-                  }}
+                  onEdit={(ops) => void boards.edit(level, ops)}
                   onSelection={setSelectedIds}
                   onExpand={(item: BrainstormItem) => void ask(expandPrompt(item))}
                   onOpenDesign={(item) => openDesign(item.ref)}
                   onPicture={keepPicture}
                   onFromProject={() => setTrayOpen(true)}
-                  onAddDesign={() => openDesign()}
                   targets={targets}
                   onSend={(ids, target, keep) => void shareNotes(ids, target, keep)}
                 />
@@ -1090,8 +1211,10 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
                 selected={surface === "notes" ? selected : []}
                 canBuild={canBuild}
                 hideInput={chatOpen && dockThread !== null}
-                inputRef={prompt}
+                handleRef={prompt}
                 surface={surface}
+                designable={designable}
+                hasNotes={doc.items.length > 0}
                 onSend={onSend}
                 onMove={onMove}
                 onBuild={build}
@@ -1100,18 +1223,33 @@ function PopupBody({ target }: { readonly target: BrainstormTarget }) {
             ) : null}
           </div>
 
-          {chatOpen ? (
-            <aside
-              aria-label={gt("Brainstorm chat")}
-              className={cn(
-                "flex flex-col border-l border-border bg-background",
-                // MagicPath is a native view and paints over anything laid on it, so in the
-                // desktop app the chat always sits beside the board.
-                isElectron
-                  ? "w-80 shrink-0 @4xl:w-96"
-                  : "absolute inset-y-0 right-0 z-30 w-full max-w-md shadow-xl @4xl:static @4xl:w-96 @4xl:shrink-0 @4xl:shadow-none",
-              )}
-            >
+          {guideShown ? (
+            <aside aria-label={gt("Brainstorm guide")} className={asideClass}>
+              <BrainstormGuide
+                magic={magic}
+                desktop={isElectron}
+                projectOpen={shownBoard !== undefined && hasDesign(shownBoard)}
+                designed={stepsDone.includes("draw")}
+                built={stepsDone.includes("build")}
+                onShowDesign={() => setSurface("board")}
+                onTry={(text) => {
+                  setSurface("board");
+                  prompt.current?.fill(text);
+                }}
+                onShowNotes={() => setSurface("notes")}
+                onBringIn={() => {
+                  if (surface === "board") useBrainstormStore.getState().setTrayOpen(true);
+                  else setTrayOpen(true);
+                }}
+                onJot={() => {
+                  setSurface("notes");
+                  window.setTimeout(() => canvas.current?.addNote(), 150);
+                }}
+                onClose={() => setGuideOpen(false)}
+              />
+            </aside>
+          ) : chatOpen ? (
+            <aside aria-label={gt("Brainstorm chat")} className={asideClass}>
               {dockThread !== null ? (
                 <BrainstormChatDock
                   environmentId={environmentId}

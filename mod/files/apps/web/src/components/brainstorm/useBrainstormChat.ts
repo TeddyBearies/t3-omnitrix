@@ -103,7 +103,10 @@ export function useBrainstormChat(environmentId: EnvironmentId, projectId: Proje
     if (!shell) {
       if (!exists(threadId)) return "gone";
       const drafts = useComposerDraftStore.getState();
-      drafts.setPrompt(ref, appendBrainstormPrompt(drafts.getComposerDraft(ref)?.prompt ?? "", text));
+      drafts.setPrompt(
+        ref,
+        appendBrainstormPrompt(drafts.getComposerDraft(ref)?.prompt ?? "", text),
+      );
       return "drafted";
     }
     const createdAt = new Date().toISOString();

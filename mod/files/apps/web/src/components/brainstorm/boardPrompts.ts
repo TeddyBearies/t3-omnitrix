@@ -102,7 +102,8 @@ export const SELECTION_MOVES: ReadonlyArray<BoardMove> = [
   {
     id: "weak",
     label: msg("Poke holes"),
-    prompt: 'What is weak or missing in the selected items? Add each point as a note in a group called "Risks".',
+    prompt:
+      'What is weak or missing in the selected items? Add each point as a note in a group called "Risks".',
   },
   {
     id: "plan",

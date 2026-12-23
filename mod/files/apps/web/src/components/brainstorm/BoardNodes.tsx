@@ -33,13 +33,20 @@ export interface BoardActions {
   readonly startEdit: (id: string) => void;
   readonly stopEdit: () => void;
   readonly commitText: (id: string, text: string) => void;
+  /** Keeps what was typed and starts a connected note beside it. */
+  readonly branch: (id: string, text: string) => void;
   readonly toggleStar: (id: string) => void;
   readonly expand: (id: string) => void;
   readonly openDesign: (item: BrainstormItem) => void;
   readonly openUrl: (url: string) => void;
   readonly resizeEnd: (
     id: string,
-    rect: { readonly x: number; readonly y: number; readonly width: number; readonly height: number },
+    rect: {
+      readonly x: number;
+      readonly y: number;
+      readonly width: number;
+      readonly height: number;
+    },
   ) => void;
 }
 
@@ -120,7 +127,15 @@ function Handles() {
   );
 }
 
-function Resizer({ item, selected, min = 80 }: { item: BrainstormItem; selected: boolean; min?: number }) {
+function Resizer({
+  item,
+  selected,
+  min = 80,
+}: {
+  item: BrainstormItem;
+  selected: boolean;
+  min?: number;
+}) {
   const actions = useActions();
   return (
     <NodeResizer
@@ -147,6 +162,7 @@ function EditableText({
 }) {
   const actions = useActions();
   const cancelled = useRef(false);
+  const branched = useRef(false);
   if (actions.editingId !== item.id) {
     return (
       <p className={cn("whitespace-pre-wrap break-words", className)}>
@@ -169,6 +185,11 @@ function EditableText({
         node.setSelectionRange(node.value.length, node.value.length);
       }}
       onBlur={(event) => {
+        // Tab has already kept the words and moved on to the next note.
+        if (branched.current) {
+          branched.current = false;
+          return;
+        }
         if (cancelled.current) {
           cancelled.current = false;
           actions.stopEdit();
@@ -183,6 +204,11 @@ function EditableText({
           event.currentTarget.blur();
         } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
           event.currentTarget.blur();
+        } else if (event.key === "Tab" && !event.shiftKey && item.type === "note") {
+          event.preventDefault();
+          if (event.currentTarget.value.trim() === "") return;
+          branched.current = true;
+          actions.branch(item.id, event.currentTarget.value);
         }
       }}
     />
@@ -207,7 +233,11 @@ function NoteNode({ data, selected }: NodeProps<BoardNode>) {
       <Resizer item={item} selected={selected} min={96} />
       <Handles />
       <div className="nowheel min-h-0 flex-1 overflow-y-auto">
-        <EditableText item={item} placeholder={gt("Type something")} className="text-sm leading-snug" />
+        <EditableText
+          item={item}
+          placeholder={gt("Type something")}
+          className="text-sm leading-snug"
+        />
       </div>
       <div className="flex h-5 shrink-0 items-center justify-between pt-1">
         {item.fromAi ? (
@@ -428,7 +458,7 @@ function DesignNode({ data, selected }: NodeProps<BoardNode>) {
         onKeyDown={(event) => {
           if (event.key === "Enter") actions.openDesign(item);
         }}
-        className="nodrag absolute top-2 right-2 inline-flex items-center gap-1 rounded-md bg-warning px-2 py-0.5 text-2xs font-medium text-warning-foreground"
+        className="nodrag absolute top-2 right-2 inline-flex items-center gap-1 rounded-md border border-warning/40 bg-warning/15 px-2 py-0.5 text-2xs font-medium text-warning-foreground hover:bg-warning/30"
       >
         <T>Open design</T>
       </span>
@@ -446,7 +476,10 @@ function DrawNode({ data, selected }: NodeProps<BoardNode>) {
   return (
     <div
       data-selected={selected}
-      className={cn("group relative size-full", selected && "outline-2 outline-dashed outline-warning/60")}
+      className={cn(
+        "group relative size-full",
+        selected && "outline-2 outline-dashed outline-warning/60",
+      )}
     >
       <Handles />
       <svg

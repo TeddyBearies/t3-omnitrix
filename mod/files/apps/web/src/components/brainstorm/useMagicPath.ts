@@ -21,7 +21,9 @@ export type MagicPathState = "unknown" | "connected" | "pending" | "signed-out";
 export function useMagicPath(environmentId: EnvironmentId, active: boolean) {
   const gt = useGT();
   const list = useAtomCommand(serverEnvironment.externalMcpList, { reportFailure: false });
-  const startAuth = useAtomCommand(serverEnvironment.externalMcpStartAuth, { reportFailure: false });
+  const startAuth = useAtomCommand(serverEnvironment.externalMcpStartAuth, {
+    reportFailure: false,
+  });
   const [snapshot, setSnapshot] = useState<ExternalMcpStatusSnapshot | null>(null);
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -57,7 +59,8 @@ export function useMagicPath(environmentId: EnvironmentId, active: boolean) {
   const signIn = async () => {
     setBusy(true);
     try {
-      const callbackOrigin = !isElectron && typeof window !== "undefined" ? window.location.origin : undefined;
+      const callbackOrigin =
+        !isElectron && typeof window !== "undefined" ? window.location.origin : undefined;
       const started = await startAuth({
         environmentId,
         input: { id: "magicpath", ...(callbackOrigin ? { callbackOrigin } : {}) },

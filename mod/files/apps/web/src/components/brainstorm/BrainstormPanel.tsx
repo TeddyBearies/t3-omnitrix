@@ -1,39 +1,29 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type {
   DesktopOmnitrixClip,
   EnvironmentId,
-  ExternalMcpStatusSnapshot,
   ProjectId,
   ScopedThreadRef,
 } from "@t3tools/contracts";
-import { Link } from "@tanstack/react-router";
-import { T, Var } from "gt-react";
+import { T, useGT } from "gt-react";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
   BrainCircuitIcon,
   CameraIcon,
-  CheckCircle2Icon,
   ExternalLinkIcon,
   GlobeIcon,
   LayersIcon,
-  Link2Icon,
   Loader2Icon,
-  Maximize2Icon,
   MessageSquarePlusIcon,
-  MoreHorizontalIcon,
-  Minimize2Icon,
   MonitorIcon,
   PlusIcon,
   RotateCwIcon,
-  Settings2Icon,
   StickyNoteIcon,
   XIcon,
-  ZapIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactElement, type ReactNode } from "react";
 
 import { resolveAssetUrl } from "~/assets/assetUrls";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
@@ -52,30 +42,28 @@ import { previewBridge } from "~/components/preview/previewBridge";
 import type { ArtifactItem } from "~/components/projectArtifacts";
 import { Button } from "~/components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { isElectron } from "~/env";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 import { ensureLocalApi } from "~/localApi";
-import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { useSidebarPendingFileDropStore } from "~/sidebarPendingFileDropStore";
 import { assetEnvironment } from "~/state/assets";
-import { useProject, useThreadShell } from "~/state/entities";
+import { useProject } from "~/state/entities";
 import { projectEnvironment } from "~/state/projects";
-import { serverEnvironment } from "~/state/server";
 import { usePreparedConnection } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import type { Project } from "~/types";
 import { toastManager } from "../ui/toast";
 import { BrainstormArtifactsTray } from "./BrainstormArtifactsTray";
-import { BRAINSTORM_BOARD_PRESETS, type BrainstormBoardPreset } from "./brainstormBoards";
-import { parseScopeKey, readScope } from "./brainstormScopes";
-import { BrainstormScopeBar } from "./BrainstormScopeBar";
+import { BRAINSTORM_BOARD_PRESETS } from "./brainstormBoards";
+import { readScope } from "./brainstormScopes";
 import { useBrainstormScope } from "./useBrainstormScope";
 import {
   appendBrainstormPrompt,
   base64ToUint8Array,
-  BRAINSTORM_QUICK_PROMPTS,
   buildArtifactIdeationPrompt,
   brainstormSnapshotFolder,
   buildBrainstormSnapshotFilename,
@@ -99,18 +87,23 @@ function BoardKindIcon({
   }
 }
 
+function Hint({ text, children }: { readonly text: ReactNode; readonly children: ReactElement }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger render={children} />
+      <TooltipPopup side="bottom">{text}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
 interface BrainstormPanelProps {
-  readonly threadRef?: ScopedThreadRef | null;
-  /**
-   * The chat this board talks to: drafts, snapshots and "send to Brainstorm" go there. It is
-   * `threadRef` unless given, so the pop-up can name its own chat without moving the scope.
-   */
-  readonly chatRef?: ScopedThreadRef | null;
+  /** The chat whose board is on screen, or `null` for the project's. */
+  readonly threadRef: ScopedThreadRef | null;
+  /** The chat this board talks to: drafts, snapshots and files sent to the board go there. */
+  readonly chatRef: ScopedThreadRef | null;
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly visible: boolean;
-  /** Inside the pop-up board, which picks the chat itself. */
-  readonly standalone?: boolean;
   /** Where the page sits above the rest of the app. */
   readonly zIndex?: number;
   /** Lets the tray put an artifact or clip on the notes board too. */
@@ -120,20 +113,19 @@ interface BrainstormPanelProps {
   readonly onSnapshotToNotes?: ((base64: string) => Promise<void> | void) | undefined;
 }
 
+/** The design surface of the pop-up: the MagicPath page, its address and its files. */
 export function BrainstormPanel({
-  threadRef = null,
-  chatRef: chatRefProp,
+  threadRef,
+  chatRef,
   environmentId,
   projectId,
   visible,
-  standalone = false,
   zIndex,
   onAddArtifactToNotes,
   onAddClipToNotes,
   onSnapshotToNotes,
 }: BrainstormPanelProps) {
-  const projectRef = scopeProjectRef(environmentId, projectId);
-  const chatRef = chatRefProp === undefined ? threadRef : chatRefProp;
+  const gt = useGT();
   const scope = useBrainstormScope({ environmentId, projectId, threadRef });
   // The board store is keyed by whichever level is on screen.
   const projectKey = scope.scopeKey;
@@ -150,37 +142,20 @@ export function BrainstormPanel({
   const pendingAction = useBrainstormStore((state) => state.pendingAction);
   const consumePendingAction = useBrainstormStore((state) => state.consumePendingAction);
 
-  const projectBoards = useMemo(
-    () => readScope(boardsByProjectKey, urlByProjectKey, projectKey),
-    [boardsByProjectKey, projectKey, urlByProjectKey],
-  );
+  const projectBoards = readScope(boardsByProjectKey, urlByProjectKey, projectKey);
   const activeBoard = resolveActiveBoard(projectBoards);
-  const shownChatId = parseScopeKey(projectKey).threadId;
-  // In the pop-up the board you are on decides, even while it borrows the project's page.
-  const filesChatId = standalone ? (threadRef?.threadId ?? null) : shownChatId;
+  // The board you are on decides which files are its own, even while it borrows the project's page.
+  const filesChatId = threadRef?.threadId ?? null;
   const snapshotScope = filesChatId === null ? "project" : `chat-${filesChatId.slice(0, 8)}`;
   const activeProvider = BRAINSTORM_BOARD_PROVIDERS[activeBoard.kind];
   const runtimeTabId = brainstormRuntimeTabId(projectKey, activeBoard.id);
 
   const runtimeState = useBrainstormRuntimeStore((state) => state.byTabId[runtimeTabId]);
-  const maximized = useRightPanelStore(
-    (state) =>
-      threadRef !== null &&
-      selectThreadRightPanelState(state.byThreadKey, threadRef).maximized === true,
-  );
-  const project = useProject(projectRef);
-  const threadShell = useThreadShell(chatRef);
-  const threadIsRunning = threadRuntimeIsActive(threadShell?.runtime ?? null);
+  const project = useProject(scopeProjectRef(environmentId, projectId));
   const preparedConnection = usePreparedConnection(environmentId);
   const httpBaseUrl =
     preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null;
 
-  const listExternalMcp = useAtomCommand(serverEnvironment.externalMcpList, {
-    reportFailure: false,
-  });
-  const startAuthCmd = useAtomCommand(serverEnvironment.externalMcpStartAuth, {
-    reportFailure: false,
-  });
   const writeFileCmd = useAtomCommand(projectEnvironment.writeFile, {
     reportFailure: false,
   });
@@ -188,32 +163,16 @@ export function BrainstormPanel({
     reportFailure: false,
   });
 
-  const [mcpSnapshot, setMcpSnapshot] = useState<ExternalMcpStatusSnapshot | null>(null);
-  const [authBusy, setAuthBusy] = useState(false);
   const [captureBusy, setCaptureBusy] = useState<"artifacts" | "chat" | "notes" | null>(null);
   const [trayBusyKey, setTrayBusyKey] = useState<string | null>(null);
   const [editingUrl, setEditingUrl] = useState(false);
   const [urlDraft, setUrlDraft] = useState(activeBoard.url);
   const [renamingBoardId, setRenamingBoardId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
-  const [bannerDismissed, setBannerDismissed] = useState(false);
-  const [flashActive, setFlashActive] = useState(false);
   const [trayRefreshNonce, setTrayRefreshNonce] = useState(0);
-  const prevInFlightRef = useRef(0);
 
   const activeUrl = runtimeState?.url ?? activeBoard.url;
   const displayUrl = editingUrl ? urlDraft : activeUrl;
-
-  const refreshMcpStatus = useCallback(async () => {
-    try {
-      const res = await listExternalMcp({ environmentId, input: {} });
-      if (res._tag === "Success") {
-        setMcpSnapshot(res.value.providers.find((entry) => entry.id === "magicpath") ?? null);
-      }
-    } catch {
-      // Ignore transient status failures while panel is open.
-    }
-  }, [environmentId, listExternalMcp]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- activates this board's persistent webview slot in the LRU host
   useEffect(() => {
@@ -242,55 +201,17 @@ export function BrainstormPanel({
     useBrainstormStore.getState().setAttached(scope.chatKey, saved.attached === true, scope.title);
   }, [scope.chatKey, scope.loaded, scope.title, visible]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches MagicPath MCP connection state for the header status badge
-  useEffect(() => {
-    if (!visible) return;
-    void refreshMcpStatus();
-  }, [refreshMcpStatus, visible]);
+  const insertPromptIntoChat = useStableCallback((addition: string, toastTitle?: string) => {
+    if (!chatRef) return;
+    const existing = readComposerDraftPrompt(chatRef) ?? "";
+    const next = appendBrainstormPrompt(existing, addition);
+    useComposerDraftStore.getState().setPrompt(chatRef, next);
+    if (toastTitle) {
+      toastManager.add({ type: "success", title: toastTitle });
+    }
+  });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls MagicPath MCP state while browser OAuth is pending or an agent turn is actively running
-  useEffect(() => {
-    if (!visible) return;
-    const shouldPoll =
-      mcpSnapshot?.state === "pending_auth" ||
-      (mcpSnapshot?.state === "connected" && threadIsRunning);
-    if (!shouldPoll) return;
-    const intervalMs = mcpSnapshot?.state === "pending_auth" ? 2_000 : 2_500;
-    const timer = window.setInterval(() => {
-      void refreshMcpStatus();
-    }, intervalMs);
-    return () => window.clearInterval(timer);
-  }, [mcpSnapshot?.state, refreshMcpStatus, threadIsRunning, visible]);
-
-  const activeThreadActivity =
-    mcpSnapshot?.activeThreads.find((entry) => entry.threadId === chatRef?.threadId) ?? null;
-  const inFlightCount = activeThreadActivity?.inFlightCount ?? 0;
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- triggers a single finite 350ms flash when a new MagicPath MCP tool call starts
-  useEffect(() => {
-    const prev = prevInFlightRef.current;
-    prevInFlightRef.current = inFlightCount;
-    if (inFlightCount <= prev) return;
-    setFlashActive(true);
-    const timer = window.setTimeout(() => setFlashActive(false), 350);
-    return () => window.clearTimeout(timer);
-  }, [inFlightCount]);
-
-  const insertPromptIntoChat = useCallback(
-    (addition: string, toastTitle?: string) => {
-      if (!chatRef) return;
-      const existing = readComposerDraftPrompt(chatRef) ?? "";
-      const next = appendBrainstormPrompt(existing, addition);
-      useComposerDraftStore.getState().setPrompt(chatRef, next);
-      useBrainstormStore.getState().markStep("bring");
-      if (toastTitle) {
-        toastManager.add({ type: "success", title: toastTitle });
-      }
-    },
-    [chatRef],
-  );
-
-  const dropWorkspaceImageToCanvas = useCallback(
+  const dropWorkspaceImageToCanvas = useStableCallback(
     async (
       targetEnvId: EnvironmentId,
       workspaceRoot: string,
@@ -300,13 +221,13 @@ export function BrainstormPanel({
       if (!isElectron || !previewBridge) {
         toastManager.add({
           type: "info",
-          title: "Canvas drop needs the desktop app",
-          description: "Use Ideate to reference this artifact in chat instead.",
+          title: gt("Dropping onto the page needs the desktop app"),
+          description: gt("Use Ask about it to mention the file in the chat instead."),
         });
         return;
       }
       if (!httpBaseUrl) {
-        toastManager.add({ type: "error", title: "Environment is still connecting" });
+        toastManager.add({ type: "error", title: gt("Still connecting") });
         return;
       }
       setTrayBusyKey(`artifact:${relativePath}`);
@@ -323,77 +244,74 @@ export function BrainstormPanel({
         });
         if (created._tag !== "Success") {
           const failure = squashAtomCommandFailure(created);
-          throw failure instanceof Error ? failure : new Error("Could not load artifact image.");
+          throw failure instanceof Error ? failure : new Error(gt("Could not load that picture."));
         }
         const url = resolveAssetUrl(httpBaseUrl, created.value.relativeUrl);
-        if (!url) throw new Error("Could not resolve artifact image URL.");
+        if (!url) throw new Error(gt("Could not load that picture."));
         const pngBlob = await readMediaPng(url);
         const dataUrl = bytesToDataUrl(new Uint8Array(await pngBlob.arrayBuffer()), "image/png");
         await previewBridge.pasteImageToTab({ tabId: runtimeTabId, dataUrl });
-        useBrainstormStore.getState().markStep("bring");
         toastManager.add({
           type: "success",
-          title: `Dropped ${name} onto ${activeBoard.title}`,
+          title: gt("Dropped {name} onto {board}", { name, board: activeBoard.title }),
         });
       } catch (err) {
         toastManager.add({
           type: "error",
-          title: "Could not drop image onto canvas",
+          title: gt("Could not drop that picture"),
           description: err instanceof Error ? err.message : undefined,
         });
       } finally {
         setTrayBusyKey(null);
       }
     },
-    [activeBoard.title, createAssetUrl, httpBaseUrl, runtimeTabId],
   );
 
-  const dropClipToCanvas = useCallback(
-    async (clipId: string, label?: string) => {
-      if (!isElectron || !previewBridge) {
-        toastManager.add({ type: "info", title: "Canvas drop needs the desktop app" });
+  const dropClipToCanvas = useStableCallback(async (clipId: string, label?: string) => {
+    if (!isElectron || !previewBridge) {
+      toastManager.add({ type: "info", title: gt("Dropping onto the page needs the desktop app") });
+      return;
+    }
+    const readClips = window.desktopBridge?.omnitrix?.readClips;
+    if (!readClips) {
+      toastManager.add({ type: "error", title: gt("Clips are not available here") });
+      return;
+    }
+    setTrayBusyKey(`clip:${clipId}`);
+    try {
+      const contents = await readClips([clipId]);
+      const imageFile = contents.files.find((file) => file.mimeType.startsWith("image/"));
+      if (imageFile) {
+        const dataUrl = bytesToDataUrl(new Uint8Array(imageFile.data), imageFile.mimeType);
+        await previewBridge.pasteImageToTab({ tabId: runtimeTabId, dataUrl });
+        toastManager.add({
+          type: "success",
+          title: gt("Dropped {name} onto {board}", {
+            name: label ?? imageFile.name,
+            board: activeBoard.title,
+          }),
+        });
         return;
       }
-      const readClips = window.desktopBridge?.omnitrix?.readClips;
-      if (!readClips) {
-        toastManager.add({ type: "error", title: "Clips bridge unavailable" });
+      const text = contents.texts.filter(Boolean).join("\n\n").trim();
+      if (text && chatRef) {
+        insertPromptIntoChat(text, gt("Added the clip to the chat box"));
         return;
       }
-      setTrayBusyKey(`clip:${clipId}`);
-      try {
-        const contents = await readClips([clipId]);
-        const imageFile = contents.files.find((file) => file.mimeType.startsWith("image/"));
-        if (imageFile) {
-          const dataUrl = bytesToDataUrl(new Uint8Array(imageFile.data), imageFile.mimeType);
-          await previewBridge.pasteImageToTab({ tabId: runtimeTabId, dataUrl });
-          useBrainstormStore.getState().markStep("bring");
-          toastManager.add({
-            type: "success",
-            title: `Dropped ${label ?? imageFile.name} onto ${activeBoard.title}`,
-          });
-          return;
-        }
-        const text = contents.texts.filter(Boolean).join("\n\n").trim();
-        if (text && chatRef) {
-          insertPromptIntoChat(text, "Added clip text to chat draft");
-          return;
-        }
-        toastManager.add({
-          type: "error",
-          title: text ? "Open a chat to use this text clip" : "Clip is no longer available",
-        });
-      } catch (err) {
-        toastManager.add({
-          type: "error",
-          title: "Could not drop clip onto canvas",
-          description: err instanceof Error ? err.message : undefined,
-        });
-      } finally {
-        setTrayBusyKey(null);
-      }
-    },
-    [activeBoard.title, insertPromptIntoChat, runtimeTabId, chatRef],
-  );
+      toastManager.add({
+        type: "error",
+        title: text ? gt("Open a chat to use this clip") : gt("That clip is gone"),
+      });
+    } catch (err) {
+      toastManager.add({
+        type: "error",
+        title: gt("Could not drop that clip"),
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setTrayBusyKey(null);
+    }
+  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- executes pending Send-to-Brainstorm actions once the target board webview is attached and ready
   useEffect(() => {
@@ -417,7 +335,7 @@ export function BrainstormPanel({
         const fullPath = `${action.workspaceRoot.replace(/\/+$/, "")}/${action.relativePath}`;
         insertPromptIntoChat(
           buildArtifactIdeationPrompt(fullPath, action.name),
-          `Added @${action.name} to chat draft`,
+          gt("Added {name} to the chat box", { name: action.name }),
         );
         setTrayOpen(true);
       }
@@ -436,15 +354,13 @@ export function BrainstormPanel({
     setTrayOpen,
     chatRef,
     visible,
+    gt,
   ]);
 
   const navigateTo = async (raw: string) => {
     const normalized = normalizeBrainstormUrlForKind(raw, activeBoard.kind);
     if (!normalized) {
-      toastManager.add({
-        type: "error",
-        title: "Enter a valid http or https URL",
-      });
+      toastManager.add({ type: "error", title: gt("Enter a web address (http or https)") });
       return;
     }
     updateBoardUrl(projectKey, activeBoard.id, normalized);
@@ -460,7 +376,8 @@ export function BrainstormPanel({
     void navigateTo(urlDraft);
   };
 
-  const handleAddBoardPreset = (preset: BrainstormBoardPreset) => {
+  const addAnotherBoard = () => {
+    const preset = BRAINSTORM_BOARD_PRESETS[0]!;
     const created = addBoard(projectKey, {
       kind: preset.kind,
       title: preset.title,
@@ -477,46 +394,12 @@ export function BrainstormPanel({
     setRenamingBoardId(null);
   };
 
-  const handleStartAuth = async () => {
-    setAuthBusy(true);
-    try {
-      const callbackOrigin =
-        !isElectron && typeof window !== "undefined" ? window.location.origin : undefined;
-      const started = await startAuthCmd({
-        environmentId,
-        input: {
-          id: "magicpath",
-          ...(callbackOrigin ? { callbackOrigin } : {}),
-        },
-      });
-      if (started._tag !== "Success") {
-        const failure = squashAtomCommandFailure(started);
-        toastManager.add({
-          type: "error",
-          title: "Could not start MagicPath sign-in",
-          description: failure instanceof Error ? failure.message : undefined,
-        });
-        return;
-      }
-      await ensureLocalApi().shell.openExternal(started.value.authorizationUrl);
-      await refreshMcpStatus();
-    } catch (err) {
-      toastManager.add({
-        type: "error",
-        title: "Could not start MagicPath sign-in",
-        description: err instanceof Error ? err.message : undefined,
-      });
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
   const handleSnapshotToArtifacts = async () => {
     if (!isElectron || !previewBridge) return;
     if (!project) {
       toastManager.add({
         type: "error",
-        title: "Open a project to save snapshots to Artifacts",
+        title: gt("Open a project to save snapshots"),
       });
       return;
     }
@@ -537,23 +420,22 @@ export function BrainstormPanel({
       });
       if (saved._tag !== "Success") {
         const failure = squashAtomCommandFailure(saved);
-        throw failure instanceof Error ? failure : new Error("Could not write snapshot artifact.");
+        throw failure instanceof Error ? failure : new Error(gt("Could not write the snapshot."));
       }
       setTrayRefreshNonce((n) => n + 1);
-      useBrainstormStore.getState().markStep("keep");
       toastManager.add({
         type: "success",
-        title: "Saved Brainstorm snapshot",
+        title: gt("Saved the snapshot"),
         description: relativePath,
         actionProps: {
-          children: "Open Artifacts",
+          children: gt("Open Artifacts"),
           onClick: () => requestOpenOmnitrixArtifacts(),
         },
       });
     } catch (err) {
       toastManager.add({
         type: "error",
-        title: "Could not save Brainstorm snapshot",
+        title: gt("Could not save the snapshot"),
         description: err instanceof Error ? err.message : undefined,
       });
     } finally {
@@ -570,7 +452,7 @@ export function BrainstormPanel({
     } catch (err) {
       toastManager.add({
         type: "error",
-        title: "Could not add the snapshot to the notes",
+        title: gt("Could not add the snapshot to the notes"),
         description: err instanceof Error ? err.message : undefined,
       });
     } finally {
@@ -591,15 +473,14 @@ export function BrainstormPanel({
         threadRef: chatRef,
         files: [file],
       });
-      useBrainstormStore.getState().markStep("keep");
       toastManager.add({
         type: "success",
-        title: "Attached Brainstorm snapshot to chat",
+        title: gt("Attached the snapshot to the chat"),
       });
     } catch (err) {
       toastManager.add({
         type: "error",
-        title: "Could not capture canvas snapshot",
+        title: gt("Could not take the snapshot"),
         description: err instanceof Error ? err.message : undefined,
       });
     } finally {
@@ -620,7 +501,7 @@ export function BrainstormPanel({
     const fullPath = `${targetProject.workspaceRoot.replace(/\/+$/, "")}/${item.path}`;
     insertPromptIntoChat(
       buildArtifactIdeationPrompt(fullPath, item.name),
-      `Added @${item.name} to chat draft`,
+      gt("Added {name} to the chat box", { name: item.name }),
     );
   };
 
@@ -631,7 +512,7 @@ export function BrainstormPanel({
   const handleClipToChat = (clip: DesktopOmnitrixClip) => {
     if (!chatRef) return;
     if (clip.text && clip.text.trim().length > 0) {
-      insertPromptIntoChat(clip.text, "Added clip text to chat draft");
+      insertPromptIntoChat(clip.text, gt("Added the clip to the chat box"));
       return;
     }
     const readClips = window.desktopBridge?.omnitrix?.readClips;
@@ -645,112 +526,54 @@ export function BrainstormPanel({
           threadRef: chatRef,
           files,
         });
-        toastManager.add({ type: "success", title: "Attached clip to chat" });
+        toastManager.add({ type: "success", title: gt("Attached the clip to the chat") });
         return;
       }
       const text = contents.texts.filter(Boolean).join("\n\n").trim();
-      if (text) insertPromptIntoChat(text, "Added clip text to chat draft");
+      if (text) insertPromptIntoChat(text, gt("Added the clip to the chat box"));
     });
   };
 
-  const connected = mcpSnapshot?.state === "connected";
-  const pendingAuth = mcpSnapshot?.state === "pending_auth";
-  const activeOnThread = activeThreadActivity !== null;
-  const isMagicPathBoard = activeProvider.supportsMcp;
   // A chat's only board keeps its tab, so it can be closed to return to the project canvas.
   const hasMultipleBoards = projectBoards.boards.length > 1 || projectKey !== scope.projectKey;
 
-  const addBoardMenu = (
-    <Menu>
-      <MenuTrigger
-        render={
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            title="Add Brainstorm board (MagicPath, Local Canvas, FigJam, Excalidraw)"
-            aria-label="Add Brainstorm board"
-          />
-        }
-      >
-        <PlusIcon className="size-3.5" />
-      </MenuTrigger>
-      <MenuPopup align="start">
-        {BRAINSTORM_BOARD_PRESETS.map((preset) => (
-          <MenuItem key={preset.id} onClick={() => handleAddBoardPreset(preset)}>
-            <div className="flex items-start gap-2">
-              <BoardKindIcon kind={preset.kind} className="mt-0.5 size-3.5 shrink-0 opacity-80" />
-              <div className="flex flex-col">
-                <span className="text-xs font-medium">{preset.title}</span>
-                <span className="text-[11px] text-muted-foreground">{preset.description}</span>
-              </div>
-            </div>
-          </MenuItem>
-        ))}
-      </MenuPopup>
-    </Menu>
-  );
-
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-background" data-brainstorm-panel>
-      {project && !standalone ? (
-        <BrainstormScopeBar
-          environmentId={environmentId}
-          projectId={projectId}
-          projectTitle={project.title}
-          threadRef={threadRef}
-          scope={scope}
-          activeBoardId={activeBoard.id}
-        />
-      ) : null}
       <div className="@container flex min-h-9 shrink-0 flex-wrap items-center gap-1.5 border-b border-border/70 bg-card/80 px-2 py-1">
-        <span
-          className={cn(
-            "flex size-6 shrink-0 items-center justify-center rounded-md border transition-[transform,opacity,background-color,border-color] duration-300",
-            flashActive && isMagicPathBoard && "scale-110 opacity-100",
-            isMagicPathBoard
-              ? activeOnThread
-                ? "border-amber-400/70 bg-amber-500/20 text-amber-500"
-                : "border-amber-500/35 bg-amber-500/10 text-amber-600 dark:text-amber-400"
-              : activeBoard.kind === "local"
-                ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                : "border-border bg-muted/60 text-foreground",
-          )}
-          title={`Brainstorm (${activeProvider.label})`}
-        >
-          <BoardKindIcon kind={activeBoard.kind} className="size-3.5" />
-        </span>
-
         {isElectron ? (
           <div className="flex shrink-0 items-center gap-0.5">
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              disabled={!runtimeState?.canGoBack}
-              onClick={() => void previewBridge?.goBack(runtimeTabId)}
-              title="Back"
-              aria-label="Back"
-            >
-              <ArrowLeftIcon className="size-3.5" />
-            </Button>
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              disabled={!runtimeState?.canGoForward}
-              onClick={() => void previewBridge?.goForward(runtimeTabId)}
-              title="Forward"
-              aria-label="Forward"
-            >
-              <ArrowRightIcon className="size-3.5" />
-            </Button>
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              onClick={() => void previewBridge?.refresh(runtimeTabId)}
-              title="Reload canvas"
-              aria-label="Reload canvas"
-            >
-              <RotateCwIcon className={cn("size-3.5", runtimeState?.loading && "animate-spin")} />
-            </Button>
+            <Hint text={gt("Back")}>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                disabled={!runtimeState?.canGoBack}
+                onClick={() => void previewBridge?.goBack(runtimeTabId)}
+                aria-label={gt("Back")}
+              >
+                <ArrowLeftIcon className="size-3.5" />
+              </Button>
+            </Hint>
+            <Hint text={gt("Forward")}>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                disabled={!runtimeState?.canGoForward}
+                onClick={() => void previewBridge?.goForward(runtimeTabId)}
+                aria-label={gt("Forward")}
+              >
+                <ArrowRightIcon className="size-3.5" />
+              </Button>
+            </Hint>
+            <Hint text={gt("Reload")}>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                onClick={() => void previewBridge?.refresh(runtimeTabId)}
+                aria-label={gt("Reload")}
+              >
+                <RotateCwIcon className={cn("size-3.5", runtimeState?.loading && "animate-spin")} />
+              </Button>
+            </Hint>
           </div>
         ) : null}
 
@@ -768,96 +591,21 @@ export function BrainstormPanel({
             }}
             onBlur={() => setEditingUrl(false)}
             onChange={(event) => setUrlDraft(event.target.value)}
-            aria-label="Brainstorm board URL"
+            aria-label={gt("Page address")}
             placeholder={activeProvider.placeholder}
-            className="h-6 w-full truncate rounded-md border border-border/70 bg-background/80 px-2 text-xs text-foreground outline-none focus:border-amber-500/60"
+            className="h-6 w-full truncate rounded-md border border-border/70 bg-background/80 px-2 text-xs text-foreground outline-none focus:border-warning/60"
           />
         </form>
 
-        {isMagicPathBoard && !standalone ? (
-          connected ? (
-            <Link
-              to="/settings/omnitrix"
-              hash="omnitrix-brainstorm"
-              className={cn(
-                "inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-[10px] font-semibold transition-[transform,opacity,background-color,border-color] duration-300",
-                flashActive && "scale-105",
-                activeOnThread
-                  ? "border-amber-400/70 bg-amber-500/15 text-amber-600 dark:text-amber-300"
-                  : "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/15 dark:text-emerald-400",
-              )}
-              title="Your AI can draw on MagicPath — manage access in Settings → Omnitrix → Connections"
-            >
-              <CheckCircle2Icon className="size-3" />
-              <span>
-                {activeOnThread
-                  ? inFlightCount > 1
-                    ? `Drawing · ${inFlightCount}`
-                    : "Drawing"
-                  : "AI ready"}
-              </span>
-            </Link>
-          ) : (
-            <button
-              type="button"
-              disabled={authBusy}
-              onClick={() => void handleStartAuth()}
-              className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-amber-500/45 bg-amber-500/12 px-2 text-[10px] font-semibold text-amber-700 hover:bg-amber-500/20 disabled:opacity-60 dark:text-amber-300"
-              title="Sign in to MagicPath so your AI can draw here"
-            >
-              {pendingAuth || authBusy ? (
-                <Loader2Icon className="size-3 animate-spin" />
-              ) : (
-                <Link2Icon className="size-3" />
-              )}
-              <span>{pendingAuth ? "Signing in..." : "Let AI draw"}</span>
-            </button>
-          )
-        ) : (
-          <span
-            className={cn(
-              "inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-[10px] font-semibold",
-              activeBoard.kind === "local"
-                ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                : "border-border bg-muted/50 text-muted-foreground",
-            )}
-            title={`${activeProvider.label} isolated session partition`}
-          >
+        {/* Says so when the tab is some other page, which the AI cannot read. */}
+        {activeBoard.kind === "magicpath" ? null : (
+          <span className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-border bg-muted/50 px-2 text-3xs font-semibold text-muted-foreground">
+            <BoardKindIcon kind={activeBoard.kind} className="size-3" />
             {activeProvider.shortLabel}
           </span>
         )}
 
         <div className="flex shrink-0 items-center gap-0.5">
-          {chatRef && !standalone ? (
-            <Menu>
-              <MenuTrigger
-                render={
-                  <Button
-                    size="icon-xs"
-                    variant="ghost"
-                    title="Quick Brainstorm prompts"
-                    aria-label="Quick Brainstorm prompts"
-                  />
-                }
-              >
-                <ZapIcon className="size-3.5" />
-              </MenuTrigger>
-              <MenuPopup align="end">
-                {BRAINSTORM_QUICK_PROMPTS.map((item) => (
-                  <MenuItem
-                    key={item.id}
-                    onClick={() => insertPromptIntoChat(item.prompt, `Inserted "${item.label}"`)}
-                  >
-                    <div className="flex flex-col">
-                      <span className="text-xs font-medium">{item.label}</span>
-                      <span className="text-[11px] text-muted-foreground">{item.description}</span>
-                    </div>
-                  </MenuItem>
-                ))}
-              </MenuPopup>
-            </Menu>
-          ) : null}
-
           {isElectron ? (
             <Menu>
               <MenuTrigger
@@ -903,55 +651,13 @@ export function BrainstormPanel({
             <LayersIcon className="size-3.5" />
             <T>Files</T>
           </Button>
-
-          {threadRef && !standalone ? (
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              onClick={() => useRightPanelStore.getState().setMaximized(threadRef, !maximized)}
-              title={maximized ? "Exit full-canvas focus" : "Full-canvas focus"}
-              aria-label={maximized ? "Exit full-canvas focus" : "Full-canvas focus"}
-            >
-              {maximized ? (
-                <Minimize2Icon className="size-3.5" />
-              ) : (
-                <Maximize2Icon className="size-3.5" />
-              )}
-            </Button>
-          ) : null}
-          <Menu>
-            <MenuTrigger render={<Button size="xs" variant="ghost" />}>
-              <MoreHorizontalIcon className="size-3.5" />
-              <T>More</T>
-            </MenuTrigger>
-            <MenuPopup align="end">
-              {!hasMultipleBoards
-                ? BRAINSTORM_BOARD_PRESETS.map((preset) => (
-                    <MenuItem key={preset.id} onClick={() => handleAddBoardPreset(preset)}>
-                      <BoardKindIcon kind={preset.kind} />
-                      <T>
-                        Add a <Var>{preset.title}</Var> board
-                      </T>
-                    </MenuItem>
-                  ))
-                : null}
-              <MenuItem onClick={() => void ensureLocalApi().shell.openExternal(activeUrl)}>
-                <ExternalLinkIcon />
-                <T>Open in your browser</T>
-              </MenuItem>
-              <MenuItem render={<Link to="/settings/omnitrix" hash="omnitrix-brainstorm" />}>
-                <Settings2Icon />
-                <T>Brainstorm settings</T>
-              </MenuItem>
-            </MenuPopup>
-          </Menu>
         </div>
       </div>
 
       {hasMultipleBoards ? (
         <div
           role="tablist"
-          aria-label="Brainstorm boards"
+          aria-label={gt("MagicPath tabs")}
           className="flex h-7 shrink-0 items-center gap-1 overflow-x-auto border-b border-border/60 bg-muted/25 px-2"
         >
           {projectBoards.boards.map((board) => {
@@ -963,9 +669,9 @@ export function BrainstormPanel({
                 role="tab"
                 aria-selected={selected}
                 className={cn(
-                  "group inline-flex h-5.5 max-w-[160px] shrink-0 items-center gap-1 rounded border px-1.5 text-[11px] transition-colors",
+                  "group inline-flex h-5.5 max-w-40 shrink-0 items-center gap-1 rounded border px-1.5 text-2xs transition-colors",
                   selected
-                    ? "border-amber-500/45 bg-background font-medium text-foreground shadow-2xs"
+                    ? "border-warning/45 bg-background font-medium text-foreground shadow-2xs"
                     : "border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground",
                 )}
               >
@@ -978,33 +684,35 @@ export function BrainstormPanel({
                     onChange={(event) => setRenameDraft(event.currentTarget.value)}
                     onBlur={handleCommitRename}
                     onKeyDown={(event) => {
+                      event.stopPropagation();
                       if (event.key === "Enter") handleCommitRename();
                       if (event.key === "Escape") setRenamingBoardId(null);
                     }}
-                    aria-label="Rename Brainstorm board"
-                    className="w-24 bg-transparent text-[11px] text-foreground outline-none"
+                    aria-label={gt("Rename tab")}
+                    className="w-24 bg-transparent text-2xs text-foreground outline-none"
                   />
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingUrl(false);
-                      selectBoard(projectKey, board.id);
-                    }}
-                    onDoubleClick={() => {
-                      setRenamingBoardId(board.id);
-                      setRenameDraft(board.title);
-                    }}
-                    title={`${board.title} — ${board.url} (double-click to rename)`}
-                    className="min-w-0 flex-1 truncate text-left"
-                  >
-                    {board.title}
-                  </button>
+                  <Hint text={gt("Double-click to rename")}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingUrl(false);
+                        selectBoard(projectKey, board.id);
+                      }}
+                      onDoubleClick={() => {
+                        setRenamingBoardId(board.id);
+                        setRenameDraft(board.title);
+                      }}
+                      className="min-w-0 flex-1 truncate text-left"
+                    >
+                      {board.title}
+                    </button>
+                  </Hint>
                 )}
                 <button
                   type="button"
                   onClick={() => removeBoard(projectKey, board.id)}
-                  aria-label={`Close ${board.title}`}
+                  aria-label={gt("Close {title}", { title: board.title })}
                   className="flex size-3.5 shrink-0 items-center justify-center rounded opacity-60 hover:bg-accent hover:opacity-100"
                 >
                   <XIcon className="size-2.5" />
@@ -1012,23 +720,16 @@ export function BrainstormPanel({
               </div>
             );
           })}
-          {addBoardMenu}
-        </div>
-      ) : null}
-
-      {isMagicPathBoard && !connected && !bannerDismissed && !standalone ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-500/8 px-3 py-1.5 text-[11px]">
-          <span className="min-w-48 flex-1 text-foreground">
-            Sign in to MagicPath once and your AI can draw designs here while you watch.
-          </span>
-          <div className="flex shrink-0 items-center gap-1.5">
-            <Button size="xs" disabled={authBusy} onClick={() => void handleStartAuth()}>
-              {pendingAuth ? "Re-open sign-in" : "Sign in to MagicPath"}
+          <Hint text={gt("Add another MagicPath board")}>
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={gt("Add another MagicPath board")}
+              onClick={addAnotherBoard}
+            >
+              <PlusIcon className="size-3.5" />
             </Button>
-            <Button size="xs" variant="ghost" onClick={() => setBannerDismissed(true)}>
-              Dismiss
-            </Button>
-          </div>
+          </Hint>
         </div>
       ) : null}
 
@@ -1042,36 +743,19 @@ export function BrainstormPanel({
           />
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-            <span className="flex size-12 items-center justify-center rounded-2xl border border-amber-500/35 bg-amber-500/10 text-amber-500">
+            <span className="flex size-12 items-center justify-center rounded-2xl border border-warning/35 bg-warning/10 text-warning">
               <BoardKindIcon kind={activeBoard.kind} className="size-6" />
             </span>
             <div className="max-w-sm space-y-1">
-              <h3 className="text-sm font-semibold text-foreground">
-                Brainstorm · {activeBoard.title}
-              </h3>
+              <h3 className="text-sm font-semibold text-foreground">{activeBoard.title}</h3>
               <p className="text-xs text-muted-foreground">
-                {isMagicPathBoard
-                  ? "Designs open in a browser tab here. Your AI can still draw on MagicPath once you sign in."
-                  : "Open this board in a new tab, or use the desktop app to see it inside T3."}
+                <T>This opens in a browser tab here. The desktop app shows it inside the board.</T>
               </p>
             </div>
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              <Button size="sm" onClick={() => void ensureLocalApi().shell.openExternal(activeUrl)}>
-                <ExternalLinkIcon className="size-3.5" />
-                Open {activeBoard.title}
-              </Button>
-              {isMagicPathBoard && !connected ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={authBusy}
-                  onClick={() => void handleStartAuth()}
-                >
-                  <Link2Icon className="size-3.5" />
-                  Let AI draw on MagicPath
-                </Button>
-              ) : null}
-            </div>
+            <Button size="sm" onClick={() => void ensureLocalApi().shell.openExternal(activeUrl)}>
+              <ExternalLinkIcon className="size-3.5" />
+              <T>Open it</T>
+            </Button>
           </div>
         )}
 
@@ -1090,7 +774,7 @@ export function BrainstormPanel({
             onAddClipToNotes={onAddClipToNotes}
             boardFolder={brainstormSnapshotFolder(snapshotScope)}
             chatRef={chatRef}
-            scopeLabel={snapshotScope === "project" ? "This board" : "This chat"}
+            scopeLabel={snapshotScope === "project" ? gt("This board") : gt("This chat")}
           />
         ) : null}
       </div>

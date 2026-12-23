@@ -161,10 +161,13 @@ interface BrainstormStoreState {
     boardId: string,
     options: { readonly keep: boolean; readonly title?: string },
   ) => void;
-  /** The "how to use this" card on the board was closed. */
-  readonly stepsHidden: boolean;
-  readonly setStepsHidden: (hidden: boolean) => void;
-  /** Tips the user has already done, anywhere. They tick themselves and never lock anything. */
+  /** The first-time guide has been on screen, so it now only opens when asked for. */
+  readonly guideSeen: boolean;
+  readonly markGuideSeen: () => void;
+  /** Hand-off notices that were put away. A rewritten hand-off shows again. */
+  readonly hiddenHandoffs: ReadonlyArray<string>;
+  readonly hideHandoff: (key: string) => void;
+  /** Guide steps the user has already done, anywhere. They tick themselves and never lock anything. */
   readonly stepsDone: ReadonlyArray<string>;
   readonly markStep: (id: string) => void;
   /** Which surface of the pop-up opens: MagicPath or the notes board. */
@@ -214,11 +217,16 @@ export const useBrainstormStore = create<BrainstormStoreState>()(
       loadedProjects: {},
       projectThreadByProjectKey: {},
       viewingProjectByThreadKey: {},
-      stepsHidden: false,
-      setStepsHidden: (stepsHidden) => set({ stepsHidden }),
+      guideSeen: false,
+      markGuideSeen: () => set({ guideSeen: true }),
+      hiddenHandoffs: [],
+      hideHandoff: (key) =>
+        set((state) => ({ hiddenHandoffs: [...state.hiddenHandoffs, key].slice(-50) })),
       stepsDone: [],
       markStep: (id) =>
-        set((state) => (state.stepsDone.includes(id) ? state : { stepsDone: [...state.stepsDone, id] })),
+        set((state) =>
+          state.stepsDone.includes(id) ? state : { stepsDone: [...state.stepsDone, id] },
+        ),
       surface: "board",
       setSurface: (surface) => set({ surface }),
       watchProject: (projectKey, target) =>
@@ -512,7 +520,8 @@ export const useBrainstormStore = create<BrainstormStoreState>()(
         resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
       ),
       partialize: (state) => ({
-        stepsHidden: state.stepsHidden,
+        guideSeen: state.guideSeen,
+        hiddenHandoffs: state.hiddenHandoffs,
         stepsDone: state.stepsDone,
         surface: state.surface,
         sessionMode: state.sessionMode,

@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-untranslated-copy -- names of products and address examples, which stay as they are */
 export type BrainstormBoardKind = "magicpath" | "local" | "web";
 
 export const DEFAULT_BRAINSTORM_URL = "https://www.magicpath.ai";
@@ -59,47 +60,35 @@ export interface BrainstormBoardPreset {
   readonly id: string;
   readonly kind: BrainstormBoardKind;
   readonly title: string;
-  readonly description: string;
   readonly url: string;
 }
 
+/**
+ * What "add a board" offers. MagicPath is the one board the AI can read and draw on; any other
+ * page can still be opened from a board's address bar.
+ */
 export const BRAINSTORM_BOARD_PRESETS: ReadonlyArray<BrainstormBoardPreset> = [
   {
     id: "magicpath",
     kind: "magicpath",
     title: "MagicPath",
-    description: "AI visual ideation canvas with live MagicPath MCP",
     url: DEFAULT_BRAINSTORM_URL,
   },
-  {
-    id: "local",
-    kind: "local",
-    title: "Local Canvas",
-    description: "Localhost visual board (Unity, Aseprite, Vite, Storybook)",
-    url: "http://localhost:3000",
-  },
-  {
-    id: "excalidraw",
-    kind: "web",
-    title: "Excalidraw",
-    description: "Hand-drawn wireframes & architecture diagrams",
-    url: "https://excalidraw.com",
-  },
-  {
-    id: "figjam",
-    kind: "web",
-    title: "FigJam",
-    description: "Collaborative whiteboard, flows & sticky notes",
-    url: "https://www.figma.com/figjam/",
-  },
-  {
-    id: "tldraw",
-    kind: "web",
-    title: "tldraw",
-    description: "Fast infinite canvas for sketches & UI drafts",
-    url: "https://www.tldraw.com",
-  },
 ];
+
+/** Whether an address is on MagicPath, so the AI can work with what it shows. */
+export function isMagicPathUrl(url: string): boolean {
+  if (!URL.canParse(url)) return false;
+  const { hostname } = new URL(url);
+  return hostname === "magicpath.ai" || hostname.endsWith(".magicpath.ai");
+}
+
+/** Whether a board holds a design: a MagicPath board that has left the front page. */
+export function hasDesign(board: { readonly kind: string; readonly url: string }): boolean {
+  return (
+    board.kind === "magicpath" && isMagicPathUrl(board.url) && new URL(board.url).pathname !== "/"
+  );
+}
 
 export interface BrainstormBoardTab {
   readonly id: string;
