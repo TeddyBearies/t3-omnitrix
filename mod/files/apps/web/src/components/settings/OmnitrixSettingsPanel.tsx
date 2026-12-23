@@ -16,6 +16,7 @@ import { Button } from "../ui/button";
 import { useOmnitrixUpdateState } from "../../state/omnitrixUpdate";
 import { CustomUpdateSection } from "./CustomUpdateSection";
 import { OmnitrixChromastoneSection } from "./omnitrix/OmnitrixChromastoneSection";
+import { OmnitrixDesktopSection } from "./omnitrix/OmnitrixDesktopSection";
 import { OmnitrixFeatureCard, OmnitrixFeatureIconTile } from "./omnitrix/OmnitrixFeatureCard";
 import {
   changedPages as computeChangedPages,
@@ -557,6 +558,10 @@ function FeaturesPage({ controller }: { readonly controller: OmnitrixSettingsCon
                 <FeatureCard key={feature.id} controller={controller} feature={feature}>
                   {feature.id === "testerCore" && isFeatureEnabled(feature, controller.state) ? (
                     <OmnitrixTesterSection />
+                  ) : null}
+                  {feature.id === "desktopControl" &&
+                  isFeatureEnabled(feature, controller.state) ? (
+                    <OmnitrixDesktopSection environmentId={controller.environmentId} />
                   ) : null}
                   {feature.id === "pooledUsage" ? (
                     <div className="flex flex-wrap gap-2">

@@ -118,7 +118,7 @@ Presets are a starting point. Every feature keeps its own switch in **Settings �
 <sub>¹ On a Mac without a notch, **Everything** leaves the notch and Quick Chat off.</sub>
 
 > [!TIP]
-> Presets never touch **Clipboard history** or **System-wide shortcuts**. Clipboard history is off by default and keeps copies in memory only, never on disk. Shortcuts are off by default because common combos like `⌥ Space` already belong to Raycast, Alfred and ChatGPT. Turn either on under **Settings → Omnitrix** when you want it.
+> Presets never touch **Clipboard history** or **System-wide shortcuts**. Clipboard history is off by default and keeps copies in memory only, never on disk. Shortcuts are off by default because common combos like `⌥ Space` already belong to Raycast, Alfred and ChatGPT. Turn either on under **Settings → Omnitrix** when you want it. **Desktop control** is also off until you switch it on yourself.
 
 ## Everything inside
 
@@ -138,6 +138,7 @@ Presets are a starting point. Every feature keeps its own switch in **Settings �
 | Keep files, links, and text handy | Drop them on the watch or notch to save them to **Clips** — with undo, select mode, keyboard navigation, Finder files, and Grid/Comfy/Compact views. Clipboard history is opt-in. |
 | Find a project, import history, or inspect output | Switch projects from the **Projects rail**, locate missing folders, turn any chat into a named project, import existing agent chats, and open files with Quick Look in the **Artifacts browser**. |
 | Sketch ideas or iterate on a design | Open **Brainstorm** for a free-form pop-up board (notes, drawings, images, links, and shared MagicPath MCP/OAuth). Pick elements in **Preview Studio** or use **Open Design** for live design previews. |
+| Let an agent use an app on your computer | Switch on **Desktop control** under **Settings → Omnitrix → Features** and press **Set up** once. Ask a Full access chat to use the app, and say "show me" to watch it with a Stop button. Mac; Windows is not yet tried. |
 | Test your app beside chat | Open **Juryrigg (App Tester)** to run AI vision and Playwright sweeps, watch live, take control, and send bug fixes back to chat. |
 | Tune an agent run | Upgrade prompts with **Prompt Enhancer v2** (inline review, token locking, workspace grounding, background persistence), check model credit tiers, or follow streaming reasoning and media in chat. |
 | Manage quota | See limits across accounts of the same provider and set usage reserves for later. |

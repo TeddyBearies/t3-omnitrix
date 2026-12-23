@@ -224,6 +224,23 @@ export const OMNITRIX_FEATURE_SPECS: readonly FeatureCheckSpec[] = [
       pattern: "ExternalMcpService",
     },
   },
+  {
+    id: "agentDesktop",
+    name: "Agent Desktop (Shared Computer Control & Live View)",
+    files: [
+      "apps/server/src/desktop/DesktopControl.ts",
+      "apps/server/src/desktop/CuaDriver.ts",
+      "apps/server/src/desktop/driverInstall.ts",
+      "apps/server/src/desktop/viewRoute.ts",
+      "apps/server/src/mcp/toolkits/desktop/tools.ts",
+      "apps/server/src/mcp/toolkits/desktop/handlers.ts",
+      "apps/web/src/components/settings/omnitrix/OmnitrixDesktopSection.tsx",
+    ],
+    marker: {
+      file: "apps/server/src/desktop/DesktopControl.ts",
+      pattern: "DESKTOP_VIEW_PREFIX",
+    },
+  },
 ];
 
 export function compareSemver(a: string, b: string): number {

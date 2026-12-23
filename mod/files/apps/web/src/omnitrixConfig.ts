@@ -34,6 +34,11 @@ export interface OmnitrixServerModules {
     readonly autoStartHeadlessDaemon: boolean;
   };
   readonly brainstorm: { readonly enabled: boolean };
+  readonly desktopControl: {
+    readonly enabled: boolean;
+    readonly ownScreen: boolean;
+    readonly replaceProviderTools: boolean;
+  };
   readonly appTester: {
     readonly enabled: boolean;
     readonly desktopLiveView: boolean;
@@ -94,6 +99,7 @@ export function createDefaultOmnitrixConfig(
       quickChat: { enabled: mod, hotkey: "Alt+Space", screenShareStealth: false },
       openDesignStudio: { enabled: power, autoStartHeadlessDaemon: power },
       brainstorm: { enabled: power },
+      desktopControl: { enabled: false, ownScreen: true, replaceProviderTools: true },
       appTester: { enabled: power, desktopLiveView: power },
       promptEnhancer: { enabled: mod },
       previewStudio: { enabled: mod, autoApplyLiveCode: false },
@@ -111,6 +117,15 @@ export function createDefaultOmnitrixConfig(
 const DEFAULT_SNAPSHOT = createDefaultOmnitrixConfig("full");
 const listeners = new Set<() => void>();
 let cachedSnapshot: OmnitrixServerConfig | null = null;
+
+/** A saved or older config may lack any of these: control stays off, the rest default on. */
+const readDesktopControl = (
+  saved: Partial<OmnitrixServerModules["desktopControl"]> | undefined,
+): OmnitrixServerModules["desktopControl"] => ({
+  enabled: saved?.enabled === true,
+  ownScreen: saved?.ownScreen !== false,
+  replaceProviderTools: saved?.replaceProviderTools !== false,
+});
 
 function readFromStorage(): OmnitrixServerConfig {
   if (typeof window === "undefined") return DEFAULT_SNAPSHOT;
@@ -143,11 +158,11 @@ function readFromStorage(): OmnitrixServerConfig {
           ...DEFAULT_SNAPSHOT.modules.brainstorm,
           ...(parsed.modules.brainstorm ?? {}),
         },
+        desktopControl: readDesktopControl(parsed.modules.desktopControl),
         appTester: {
           ...DEFAULT_SNAPSHOT.modules.appTester,
           enabled: parsed.modules.appTester?.enabled ?? parsed.preset === "full",
-          desktopLiveView:
-            parsed.modules.appTester?.desktopLiveView ?? parsed.preset === "full",
+          desktopLiveView: parsed.modules.appTester?.desktopLiveView ?? parsed.preset === "full",
         },
         promptEnhancer: {
           ...DEFAULT_SNAPSHOT.modules.promptEnhancer,
@@ -201,6 +216,7 @@ export function setOmnitrixConfigSnapshot(next: OmnitrixServerConfig): void {
         ...DEFAULT_SNAPSHOT.modules.brainstorm,
         ...(next.modules.brainstorm ?? {}),
       },
+      desktopControl: readDesktopControl(next.modules.desktopControl),
       omnitrixControlCenter: { enabled: true },
     },
   };
@@ -290,6 +306,10 @@ export function applyLocalOmnitrixPatch(patch: OmnitrixServerConfigPatch): Omnit
             brainstorm: {
               ...current.modules.brainstorm,
               ...(patch.modules?.brainstorm ?? {}),
+            },
+            desktopControl: {
+              ...current.modules.desktopControl,
+              ...patch.modules?.desktopControl,
             },
             appTester: { ...current.modules.appTester, ...(patch.modules?.appTester ?? {}) },
             promptEnhancer: {

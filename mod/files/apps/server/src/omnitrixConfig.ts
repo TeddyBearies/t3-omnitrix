@@ -23,6 +23,14 @@ export interface OmnitrixServerModules {
     readonly autoStartHeadlessDaemon: boolean;
   };
   readonly brainstorm: { readonly enabled: boolean };
+  /** Agents may drive desktop apps through Cua Driver. Off until the user turns it on. */
+  readonly desktopControl: {
+    readonly enabled: boolean;
+    /** macOS: work on a virtual screen of the agent's own. */
+    readonly ownScreen: boolean;
+    /** Offer only T3's desktop tool where a provider brings its own computer use. */
+    readonly replaceProviderTools: boolean;
+  };
   readonly appTester: {
     readonly enabled: boolean;
     readonly desktopLiveView: boolean;
@@ -210,6 +218,13 @@ export type OmnitrixServerConfigPatch = {
             }
           | undefined;
         readonly brainstorm?: { readonly enabled?: boolean | undefined } | undefined;
+        readonly desktopControl?:
+          | {
+              readonly enabled?: boolean | undefined;
+              readonly ownScreen?: boolean | undefined;
+              readonly replaceProviderTools?: boolean | undefined;
+            }
+          | undefined;
         readonly appTester?:
           | {
               readonly enabled?: boolean | undefined;
@@ -270,6 +285,7 @@ export function createDefaultOmnitrixServerConfig(
       quickChat: { enabled: mod, hotkey: "Alt+Space", screenShareStealth: false },
       openDesignStudio: { enabled: power, autoStartHeadlessDaemon: power },
       brainstorm: { enabled: power },
+      desktopControl: { enabled: false, ownScreen: true, replaceProviderTools: true },
       appTester: { enabled: power, desktopLiveView: power },
       promptEnhancer: { enabled: mod },
       previewStudio: { enabled: mod, autoApplyLiveCode: false },
@@ -527,6 +543,12 @@ function normalizeOmnitrixServerConfig(raw: unknown): OmnitrixServerConfig {
       brainstorm: {
         enabled: asBool(bs["enabled"], def.modules.brainstorm.enabled),
       },
+      desktopControl: {
+        // Only an explicit `true` in the file turns this on.
+        enabled: asObj(m["desktopControl"])["enabled"] === true,
+        ownScreen: asBool(asObj(m["desktopControl"])["ownScreen"], true),
+        replaceProviderTools: asBool(asObj(m["desktopControl"])["replaceProviderTools"], true),
+      },
       appTester: {
         enabled: asBool(asObj(m.appTester).enabled, def.modules.appTester.enabled),
         desktopLiveView: asBool(
@@ -663,6 +685,16 @@ export function updateOmnitrixServerConfig(
             },
             brainstorm: {
               enabled: patch.modules?.brainstorm?.enabled ?? current.modules.brainstorm.enabled,
+            },
+            desktopControl: {
+              enabled:
+                patch.modules?.desktopControl?.enabled ?? current.modules.desktopControl.enabled,
+              ownScreen:
+                patch.modules?.desktopControl?.ownScreen ??
+                current.modules.desktopControl.ownScreen,
+              replaceProviderTools:
+                patch.modules?.desktopControl?.replaceProviderTools ??
+                current.modules.desktopControl.replaceProviderTools,
             },
             appTester: {
               enabled: patch.modules?.appTester?.enabled ?? current.modules.appTester.enabled,
