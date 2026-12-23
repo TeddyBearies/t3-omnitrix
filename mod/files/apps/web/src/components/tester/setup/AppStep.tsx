@@ -70,7 +70,12 @@ export function AppStep(props: {
   readonly onSignIn: () => void;
 }) {
   const gt = useGT();
-  const { setup, targets, problem, onAnswer } = props;
+  const { setup, problem, onAnswer } = props;
+  // A desktop app's window card replaces a Tauri card that has nothing to open.
+  const hasWindow = props.targets.some((target) => target.kind === "desktop");
+  const targets = hasWindow
+    ? props.targets.filter((target) => target.kind !== "tauri" || target.available)
+    : props.targets;
   const listed = targets.find((target) => target.id === setup.targetId && target.available);
   // A running phone has its own card. Without one, "Phone app" leads to what is still missing.
   const runningPhone = targets.some((target) => isDevice(target.kind) && target.available);

@@ -426,3 +426,8 @@ export interface TesterHostBridge {
   getKnownSecrets(): ReadonlyArray<string>;
   toDescriptorList?(): ReadonlyArray<TesterAdapterDescriptor>;
 }
+
+/** The app can't be used at all right now, so trying again in the same run won't help. */
+export class SurfaceBlockedError extends Error {
+  override readonly name = "SurfaceBlockedError";
+}

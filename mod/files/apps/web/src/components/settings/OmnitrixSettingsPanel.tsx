@@ -525,8 +525,14 @@ function FeaturesPage({ controller }: { readonly controller: OmnitrixSettingsCon
   const features = featuresForPage("features");
   const [category, setCategory] = useState<"all" | (typeof FEATURE_CATEGORIES)[number]>("all");
   const groups = category === "all" ? FEATURE_CATEGORIES : [category];
+  const hash = useLocation({ select: (location) => location.hash });
+  // A link to one feature lands on its card, not at the top of the list.
+  const reveal = (page: HTMLDivElement | null) => {
+    if (!hash.startsWith("omnitrix-feature-")) return;
+    page?.querySelector(`[id="${hash}"]`)?.scrollIntoView({ block: "center" });
+  };
   return (
-    <div className="@container space-y-5">
+    <div ref={reveal} className="@container space-y-5">
       <PageHeader
         title="Features"
         description="Choose the workspace, chat, and model tools you want to use."

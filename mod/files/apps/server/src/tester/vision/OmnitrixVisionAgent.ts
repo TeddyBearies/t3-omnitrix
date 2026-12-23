@@ -11,6 +11,7 @@ import { sleepAbortable } from "../LoopController.ts";
 import { OracleSidecar } from "../OracleSidecar.ts";
 import { extractAllowedOrigin, redactText } from "../secretMask.ts";
 import { StaleScreenError } from "../surfaces/WebSurface.ts";
+import { SurfaceBlockedError } from "../types.ts";
 import type {
   AtomicObservation,
   ProviderRunOutcome,
@@ -518,7 +519,9 @@ export class OmnitrixVisionAgent {
     const lookAgain = (error: unknown, note: string) => {
       ctx.signal.throwIfAborted();
       misses += 1;
-      if (misses > MAX_MISSES || isBrowserGone(error)) throw error;
+      if (misses > MAX_MISSES || isBrowserGone(error) || error instanceof SurfaceBlockedError) {
+        throw error;
+      }
       history.push(note);
     };
 

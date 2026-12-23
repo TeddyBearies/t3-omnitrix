@@ -90,4 +90,14 @@ describe("a desktop app's window", () => {
     await surface.close();
     expect(requests.at(-1)).toEqual({ action: "release" });
   });
+
+  it("says to unlock the screen instead of trying other clicks", async () => {
+    const surface = await openDesktopSurface("Tiny", {
+      request: async (request) => {
+        if (request.action === "act") throw new Error("Background input refused (screen_locked)");
+        return { message: "", windows: [{ window: 7, app: "Tiny", title: "Tiny" }] };
+      },
+    });
+    await expect(surface.click({ x: 1, y: 1 })).rejects.toThrow("The screen is locked");
+  });
 });

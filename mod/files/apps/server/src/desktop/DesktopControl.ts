@@ -280,6 +280,8 @@ export const make = Effect.gen(function* () {
   const framing = yield* Semaphore.make(1);
 
   let holder: Holder | null = null;
+  // A screen macOS refuses to set up can stay behind as a ghost, so it is asked for only once.
+  let screenRefused = false;
   const stopped = new Set<ThreadId>();
   const viewers = new Map<string, { readonly threadId: ThreadId; tabId: string }>();
 
@@ -492,12 +494,13 @@ export const make = Effect.gen(function* () {
       // A thumbnail's size would be put back onto the real window, so leave such a window alone.
       if (bounds.width <= 60 || bounds.height <= 60) return;
       if (held.screen === null) {
+        if (screenRefused) return;
         const { data } = yield* driverCall("agent_display", {
           action: "create",
           name: "Agent",
           session: held.session,
           ...AGENT_SCREEN,
-        });
+        }).pipe(Effect.tapError(() => Effect.sync(() => (screenRefused = true))));
         held.screen = {
           id: number(data["display_id"]),
           x: number(data["x"]),

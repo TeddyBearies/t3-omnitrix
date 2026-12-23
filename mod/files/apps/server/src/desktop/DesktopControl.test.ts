@@ -65,11 +65,13 @@ const harness = (
   const hooks: {
     click: Effect.Effect<unknown>;
     launch: Effect.Effect<unknown>;
+    screen: Effect.Effect<unknown, CuaDriver.CuaDriverError>;
     picture: number;
     rows: ReadonlyArray<string>;
   } = {
     click: Effect.void,
     launch: Effect.void,
+    screen: Effect.void,
     picture: 0,
     rows: ["AXButton (5) [id=Five actions=[press]]"],
   };
@@ -134,6 +136,7 @@ const harness = (
               }
               return reply({ name: "Calculator", pid: 100, bundle_id: "com.apple.calculator" });
             case "agent_display":
+              if (args["action"] === "create") yield* hooks.screen;
               return reply({ display_id: 7, x: 2000, y: 0 });
             case "get_window_state":
               if (args["tree_format"] === "elements") {
@@ -578,6 +581,22 @@ it.effect("leaves no virtual screen behind when stopped while an app is opening"
     yield* settle;
     expect(test.tools().slice(-3)).toEqual(["set_window_frame", "agent_display", "end_session"]);
     expect(test.calls.at(-2)?.args["action"]).toBe("remove");
+  }).pipe(Effect.provide(test.layer));
+});
+
+it.effect("asks for its own screen only once when the computer refuses one", () => {
+  const test = harness();
+  return Effect.gen(function* () {
+    const desktop = yield* DesktopControl.DesktopControl;
+    yield* turnOn;
+    test.hooks.screen = Effect.fail(
+      new CuaDriver.CuaDriverError({ message: "complete display configuration failed: 1014" }),
+    );
+    yield* timed(desktop.perform(first, open));
+    yield* timed(desktop.perform(first, { action: "look" }));
+    yield* desktop.perform(first, { action: "release" });
+    yield* timed(desktop.perform(first, open));
+    expect(test.tools().filter((tool) => tool === "agent_display")).toHaveLength(1);
   }).pipe(Effect.provide(test.layer));
 });
 

@@ -2,6 +2,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import type { LogicalPoint, TesterTargetDescriptor } from "@t3tools/contracts";
 import type { DesktopResult } from "../../desktop/DesktopControl.ts";
+import { SurfaceBlockedError } from "../types.ts";
 import type {
   AdapterProbeContext,
   AtomicObservation,
@@ -91,7 +92,12 @@ export async function openDesktopSurface(
   };
   const visibleText = () => elements.replace(/\[\d+\] /g, "");
   const act = async (steps: NonNullable<Parameters<DesktopDriver["request"]>[0]["steps"]>) => {
-    await driver.request({ action: "act", window, steps });
+    await driver.request({ action: "act", window, steps }).catch((error: unknown) => {
+      if (!/screen_locked/.test(error instanceof Error ? error.message : "")) throw error;
+      throw new SurfaceBlockedError(
+        "The screen is locked, so nothing can be clicked. Unlock it, then test again.",
+      );
+    });
     generation += 1;
   };
   const at = (point: LogicalPoint) => ({ x: Math.round(point.x), y: Math.round(point.y) });

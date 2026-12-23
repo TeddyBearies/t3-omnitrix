@@ -471,13 +471,13 @@
     },
     {
       "path": "apps/server/src/desktop/DesktopControl.test.ts",
-      "sha256": "5be791b687d44d5a2460a1ecd7a33b9d458054cd1845deb4727ff0cbd276dca5",
-      "bytes": 25024
+      "sha256": "2d97192b069ae7e13164fbe74a9174ba697abc649445040fd27c6eee6bc95f3c",
+      "bytes": 25887
     },
     {
       "path": "apps/server/src/desktop/DesktopControl.ts",
-      "sha256": "b2704fdc94b4d58bd1b88672b6f7256360f7ac11425b8f504ef931fe37486a6b",
-      "bytes": 40019
+      "sha256": "637cdf508bfe00ef36363d774d90cf0b06e8760f29bbb625f2b01e7ecab67c6f",
+      "bytes": 40250
     },
     {
       "path": "apps/server/src/desktop/driver.test.ts",
@@ -821,8 +821,8 @@
     },
     {
       "path": "apps/server/src/tester/surfaces/DesktopSurface.ts",
-      "sha256": "9c4889f84bb28e53a24925c152c44fe5b5d01853671c71f3cf22461421050b84",
-      "bytes": 7137
+      "sha256": "06465a780f0bba093f13167a58499d809b18ebc0ca0d8f83a947196340293eae",
+      "bytes": 7448
     },
     {
       "path": "apps/server/src/tester/surfaces/MobileSurface.ts",
@@ -841,8 +841,8 @@
     },
     {
       "path": "apps/server/src/tester/surfaces/desktop.test.ts",
-      "sha256": "845cbc0853df09c05ece11b1a50d5b6672cb631617743312ed1d322647337375",
-      "bytes": 3362
+      "sha256": "c4360a8eb4777efc5eefba2560157b5d636f3f2f3940e29f44398baeaa4e4ad1",
+      "bytes": 3830
     },
     {
       "path": "apps/server/src/tester/surfaces/phone.test.ts",
@@ -871,13 +871,13 @@
     },
     {
       "path": "apps/server/src/tester/types.ts",
-      "sha256": "ac2aaf69677b6df8d8ec9815a427692cf04bdb90f2f37ae47744234be395a647",
-      "bytes": 15723
+      "sha256": "2e30aeeecbea42e170e2a4d1aa587ccec4a7a63cf7046719c064f79042b4789e",
+      "bytes": 15916
     },
     {
       "path": "apps/server/src/tester/vision/OmnitrixVisionAgent.ts",
-      "sha256": "fd8470a71009805b7d4300029f6aabdeef7dcb01ec9cc962480c723b1a59c0a4",
-      "bytes": 46934
+      "sha256": "c0157a356d3d6f0dbe59b0abf777184f65ea8820eabfc8986864eb09aa4dc4cf",
+      "bytes": 47043
     },
     {
       "path": "apps/server/src/tester/vision/checkSuggestions.ts",
@@ -1546,8 +1546,8 @@
     },
     {
       "path": "apps/web/src/components/settings/OmnitrixSettingsPanel.tsx",
-      "sha256": "4cee55d359072938fcbfe57b49816bdfa808eaa80a5a542846fbf5971a1e6ba2",
-      "bytes": 31127
+      "sha256": "b115517339ad0014a36245279a0a86d44e8c68db4ac2dfb3f58f4286ced23c41",
+      "bytes": 31475
     },
     {
       "path": "apps/web/src/components/settings/PromptEnhancerSettings.tsx",
@@ -1756,8 +1756,8 @@
     },
     {
       "path": "apps/web/src/components/tester/setup/AppStep.tsx",
-      "sha256": "107ebbf7887dbb1c247c3ef6f9b10d2f0c86a925ff19d4ad0b893e140931cb50",
-      "bytes": 17636
+      "sha256": "f3e961664959ea264b677550a452c6a7330fae592548799f553d231c079c4b61",
+      "bytes": 17920
     },
     {
       "path": "apps/web/src/components/tester/setup/CustomTesters.tsx",
