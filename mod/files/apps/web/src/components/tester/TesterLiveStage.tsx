@@ -148,7 +148,8 @@ export function TesterLiveStage(props: TesterLiveStageProps) {
           </div>
         ) : pictured ? (
           <img
-            src={`data:image/jpeg;base64,${pictured}`}
+            // A desktop window arrives as PNG, a browser picture as JPEG.
+            src={`data:image/${pictured.startsWith("iVBOR") ? "png" : "jpeg"};base64,${pictured}`}
             alt={gt("The app being tested")}
             className="max-h-full max-w-full rounded-md border border-border object-contain"
           />

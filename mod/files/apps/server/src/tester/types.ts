@@ -1,3 +1,4 @@
+import type { DesktopRequest, DesktopResult } from "../desktop/DesktopControl.ts";
 import type { Page } from "playwright-core";
 import type {
   BugTicket,
@@ -62,6 +63,11 @@ export interface ScreenReading {
     readonly href?: string | null;
     readonly rect: LogicalRect;
   }>;
+}
+
+/** The desktop tool, held for one run under the thread's name. */
+export interface DesktopDriver {
+  request(request: DesktopRequest): Promise<DesktopResult>;
 }
 
 /** One phone, held for one run. */
@@ -169,6 +175,8 @@ export interface AdapterProbeContext {
   readonly threadId: string;
   readonly platform: NodeJS.Platform;
   readonly desktopLiveAvailable: boolean;
+  /** Whether the person has Desktop control on. */
+  readonly desktopControl?: boolean;
   readonly discoveredPorts: ReadonlyArray<{
     readonly url: string;
     readonly port: number;
@@ -367,6 +375,7 @@ export interface ServerBrowserTesterHandle {
 }
 
 export interface TesterHostBridge {
+  openDesktop?(): DesktopDriver;
   openPhone?(input: {
     readonly platform: "ios" | "android";
     readonly deviceId: string;

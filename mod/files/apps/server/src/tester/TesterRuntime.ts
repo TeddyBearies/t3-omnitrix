@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../config.ts";
 import { offerTesterTool } from "../mcp/McpInvocationContext.ts";
+import * as DesktopControl from "../desktop/DesktopControl.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import { readOmnitrixServerConfig } from "../omnitrixConfig.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -60,6 +61,7 @@ export const make = Effect.gen(function* () {
   const serverBrowser = yield* ServerBrowser.ServerBrowser;
   const portDiscovery = yield* PortScanner.PortDiscovery;
   const deviceService = yield* DeviceService.DeviceService;
+  const desktop = yield* Effect.serviceOption(DesktopControl.DesktopControl);
   const checkpointStore = yield* Effect.serviceOption(CheckpointStore.CheckpointStore);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
@@ -125,6 +127,9 @@ export const make = Effect.gen(function* () {
       serverBrowser,
       portDiscovery,
       deviceService,
+      desktop: Option.getOrUndefined(desktop),
+      desktopControlEnabled: readOmnitrixServerConfig(config.stateDir).modules.desktopControl
+        .enabled,
       checkpointStore,
       serverSettings,
       providerInstances,

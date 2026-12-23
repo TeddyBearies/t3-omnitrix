@@ -156,7 +156,8 @@ export class AgentTests {
       );
     }
     const setup = agentSetupFrom(saved, input.checks ?? []);
-    if (setup.surfaceKind !== "ios" && setup.surfaceKind !== "android" && setup.url) {
+    // Phones and desktop windows are on this computer already, and have no address to check.
+    if (!["ios", "android", "desktop"].includes(setup.surfaceKind) && setup.url) {
       const site = originOf(setup.url);
       const allowed = setup.allowedOrigins.some((url) => originOf(url)?.origin === site?.origin);
       if (!site || (!site.local && !allowed)) {

@@ -399,6 +399,11 @@ export function buildFailureDigest(input: {
     `Target: ${input.targetUrl || "workspace"} · Engine: ${input.providerLabel}`,
     `Fix the ${input.selectedTickets.length} reviewed finding(s) below without regressing previously passing flows.`,
   ];
+  if (input.selectedTickets.some((ticket) => ticket.surfaceKind === "desktop")) {
+    lines.push(
+      "The re-test looks at the desktop app that's running. When you're done, rebuild and relaunch it so your change is what gets tested.",
+    );
+  }
 
   if (input.userNote?.trim()) {
     lines.push("", `**User note:** ${clean(input.userNote.trim(), 800)}`);

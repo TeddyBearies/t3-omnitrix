@@ -168,9 +168,9 @@ export function buildDiffSuggestions(
  * Synthesizes 1..N focused flows for a run based on `runMode` and `viewport`.
  */
 export function synthesizeRunFlows(setup: TesterSetup): PlannedFlow[] {
-  // A phone has one screen size: its own.
-  const phone = setup.surfaceKind === "ios" || setup.surfaceKind === "android";
-  const viewports: ReadonlyArray<"desktop" | "mobile-web"> = phone
+  // A phone or a desktop window has one screen size: its own.
+  const ownScreen = ["ios", "android", "desktop"].includes(setup.surfaceKind);
+  const viewports: ReadonlyArray<"desktop" | "mobile-web"> = ownScreen
     ? ["desktop"]
     : setup.viewport === "both"
       ? ["desktop", "mobile-web"]

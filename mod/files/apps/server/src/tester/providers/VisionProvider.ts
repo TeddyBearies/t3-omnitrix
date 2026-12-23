@@ -17,8 +17,7 @@ export function createVisionProvider(cacheDir?: string): TesterProviderAdapter {
     displayName: "AI tester",
     description:
       "Hybrid Vision + Semantic AI tester with 4-tier locator caching, live overlays, multi-signal oracle, and human takeover.",
-    // Phones and native desktop apps join once their screens reach the model.
-    supportedSurfaces: ["web", "mobile-web", "electron", "tauri"],
+    supportedSurfaces: ["web", "mobile-web", "electron", "tauri", "ios", "android", "desktop"],
     supportsAI: true,
     supportsDeterministic: false,
     supportsLiveView: true,

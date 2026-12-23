@@ -1,114 +1,201 @@
-import { randomUUID } from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import type { LogicalPoint, TesterTargetDescriptor } from "@t3tools/contracts";
+import type { DesktopResult } from "../../desktop/DesktopControl.ts";
 import type {
+  AdapterProbeContext,
   AtomicObservation,
+  DesktopDriver,
   SurfaceAvailability,
   SurfaceCapabilities,
   SurfaceOpenOptions,
   TargetSurface,
   TargetSurfaceAdapter,
+  TesterHostBridge,
 } from "../types.ts";
-
-let activeDesktopLockRunId: string | null = null;
+import { detectTauriConfig } from "./TauriSurface.ts";
 
 const DESKTOP_CAPABILITIES: SurfaceCapabilities = {
   supportsLiveStream: false,
   supportsTakeover: true,
   supportsVisionOverlay: true,
-  supportsSemanticLocators: true,
+  supportsSemanticLocators: false,
   supportsMultiTab: false,
   supportsAuthProfiles: false,
   supportsA11yTree: true,
 };
 
-/**
- * Native Desktop surface adapter (v3).
- *
- * Enforces a single-session desktop input mutex so concurrent runs never fight over the
- * local pointer, and surfaces explicit availability/sandbox setup instructions when
- * neither an isolated VM/noVNC endpoint nor gated local screen control is configured.
- */
+const ENABLE = "Turn it on in Settings → Omnitrix → Features → Desktop control.";
+
+/** The desktop app this project builds, by the name its window goes under. Never a guess. */
+export function projectDesktopApp(cwd: string, platform: NodeJS.Platform): string | null {
+  if (platform !== "darwin" && platform !== "win32") return null;
+  const tauri = detectTauriConfig(cwd);
+  if (tauri) return tauri.productName === "Tauri App" ? null : tauri.productName;
+  if (platform !== "darwin") return null;
+  for (const root of ["", "macos"]) {
+    try {
+      const folder = NodePath.join(cwd, root);
+      const project = NodeFS.readdirSync(folder).find((name) => name.endsWith(".xcodeproj"));
+      if (!project) continue;
+      const settings = NodeFS.readFileSync(
+        NodePath.join(folder, project, "project.pbxproj"),
+        "utf8",
+      );
+      if (/SDKROOT = macosx;/.test(settings)) return project.slice(0, -".xcodeproj".length);
+    } catch {
+      // No such folder or project.
+    }
+  }
+  return null;
+}
+
+const KEYS: Readonly<Record<string, string>> = {
+  enter: "return",
+  backspace: "delete",
+  arrowup: "up",
+  arrowdown: "down",
+  arrowleft: "left",
+  arrowright: "right",
+};
+
+/** One app window, read and driven through the same desktop tool agents use. */
+export async function openDesktopSurface(
+  app: string,
+  driver: DesktopDriver,
+): Promise<TargetSurface> {
+  let generation = 1;
+  let elements = "";
+  let lastSize = { width: 1280, height: 800 };
+
+  const plain = (name: string) => name.toLowerCase().replace(/\.exe$/, "");
+  const findWindow = async () =>
+    (await driver.request({ action: "apps" })).windows?.find(
+      (entry) => plain(entry.app) === plain(app),
+    )?.window;
+  let window: number;
+  try {
+    await driver.request({ action: "open", app });
+    const found = await findWindow();
+    if (found === undefined) throw new Error(`${app} shows no window. Start it, then try again.`);
+    window = found;
+  } catch (error) {
+    await driver.request({ action: "release" }).catch(() => {});
+    throw error;
+  }
+
+  const look = async (image: boolean): Promise<DesktopResult> => {
+    const seen = await driver.request({ action: "look", window, image });
+    elements = seen.elements ?? "";
+    return seen;
+  };
+  const visibleText = () => elements.replace(/\[\d+\] /g, "");
+  const act = async (steps: NonNullable<Parameters<DesktopDriver["request"]>[0]["steps"]>) => {
+    await driver.request({ action: "act", window, steps });
+    generation += 1;
+  };
+  const at = (point: LogicalPoint) => ({ x: Math.round(point.x), y: Math.round(point.y) });
+
+  return {
+    id: `desktop:${app}`,
+    kind: "desktop",
+    tabId: null,
+    capabilities: DESKTOP_CAPABILITIES,
+    getGeneration: () => generation,
+
+    async observe(): Promise<AtomicObservation> {
+      const seen = await look(true);
+      // A picture of a password field never reaches the model.
+      const sensitive = /SecureTextField/.test(elements);
+      const shot = seen.screenshot;
+      if (shot?.width && shot.height) lastSize = { width: shot.width, height: shot.height };
+      return {
+        observationId: `desktop_${generation}`,
+        targetId: `desktop:${app}`,
+        generation,
+        screenshotBase64: sensitive ? null : (shot?.data ?? null),
+        mime: "image/png",
+        shotSize: lastSize,
+        logicalSize: lastSize,
+        devicePixelRatio: 1,
+        zoom: 1,
+        orientation: lastSize.width >= lastSize.height ? "landscape" : "portrait",
+        urlOrScreen: app,
+        title: app,
+        sensitiveVisible: sensitive,
+        capturePausedReason: sensitive ? "A password field is on screen." : null,
+        capturedAt: Date.now(),
+      };
+    },
+
+    readScreen: async () => ({ headings: [], visibleText: visibleText(), controls: [] }),
+    hasText: async (text) => {
+      await look(false);
+      return visibleText().toLowerCase().includes(text.toLowerCase());
+    },
+    captureA11ySnapshot: async () =>
+      /SecureTextField/.test(elements) ? null : elements.slice(0, 16_000),
+
+    async click(point) {
+      await act([{ do: "click", ...at(point) }]);
+    },
+    async type(text, opts) {
+      const selectAll = { do: "press" as const, key: "a", modifiers: ["cmd"] };
+      await act([...(opts?.clear ? [selectAll] : []), { do: "type", text }]);
+    },
+    async keyPress(key) {
+      const name = key.toLowerCase();
+      await act([{ do: "press", key: KEYS[name] ?? name }]);
+    },
+    async scroll(point, delta) {
+      await act([{ do: "scroll", ...at(point), direction: delta.dy >= 0 ? "down" : "up" }]);
+    },
+    // A native app keeps its own state; checks carry on from wherever it is.
+    async resetSessionState() {
+      generation += 1;
+    },
+    async close() {
+      await driver.request({ action: "release" }).catch(() => {});
+    },
+  };
+}
+
 export const desktopSurfaceAdapter: TargetSurfaceAdapter = {
   id: "desktop",
-  version: "1.0.0",
-  displayName: "Native desktop app",
-  description:
-    "Test native macOS/Linux/Windows apps via isolated VM/noVNC or explicitly gated local screen control.",
+  version: "2.0.0",
+  displayName: "Desktop app",
+  description: "Tests an app's real window through Desktop control.",
   capabilities: DESKTOP_CAPABILITIES,
 
-  async checkAvailability(): Promise<SurfaceAvailability> {
-    return {
-      available: false,
-      reason: "Testing native desktop apps isn't built yet.",
-      setupAction: null,
-    };
-  },
-
-  async discoverTargets(): Promise<ReadonlyArray<TesterTargetDescriptor>> {
-    return [];
-  },
-
-  async open(options: SurfaceOpenOptions): Promise<TargetSurface> {
-    if (activeDesktopLockRunId !== null && activeDesktopLockRunId !== options.runId) {
-      throw new Error(
-        `Another native desktop test (${activeDesktopLockRunId}) currently holds the desktop input lock. Stop it or use an isolated VM target.`,
-      );
+  async checkAvailability(ctx: AdapterProbeContext): Promise<SurfaceAvailability> {
+    if (ctx.platform !== "darwin" && ctx.platform !== "win32") {
+      return { available: false, reason: "Desktop apps can be tested on Mac and Windows." };
     }
-    activeDesktopLockRunId = options.runId;
-    let generation = 1;
+    return ctx.desktopControl
+      ? { available: true, reason: null }
+      : { available: false, reason: "Desktop control is off.", setupAction: ENABLE };
+  },
 
-    return {
-      id: `desktop:${options.runId}`,
-      kind: "desktop",
-      tabId: null,
-      capabilities: DESKTOP_CAPABILITIES,
-      getGeneration: () => generation,
-
-      async observe(): Promise<AtomicObservation> {
-        return {
-          observationId: `desk_${randomUUID().slice(0, 12)}`,
-          targetId: `desktop:${options.runId}`,
-          generation,
-          screenshotBase64: null,
-          mime: "image/jpeg",
-          shotSize: { width: 1440, height: 900 },
-          logicalSize: { width: 1440, height: 900 },
-          devicePixelRatio: 2,
-          zoom: 1,
-          orientation: "landscape",
-          urlOrScreen: options.setup.url || `desktop://${process.platform}`,
-          title: "Native Desktop Surface",
-          sensitiveVisible: false,
-          capturePausedReason: null,
-          capturedAt: Date.now(),
-        };
+  async discoverTargets(ctx: AdapterProbeContext): Promise<ReadonlyArray<TesterTargetDescriptor>> {
+    const app = projectDesktopApp(ctx.cwd, ctx.platform);
+    if (!app) return [];
+    const availability = await this.checkAvailability(ctx);
+    return [
+      {
+        id: `desktop:${app}`,
+        kind: "desktop",
+        label: `${app} (its own window)`,
+        urlOrRef: app,
+        source: "desktop-host",
+        available: availability.available,
+        detail: "Start the app first. It's used in the background.",
+        ...(availability.setupAction ? { setupHint: availability.setupAction } : {}),
       },
+    ];
+  },
 
-      async click(_point: LogicalPoint): Promise<void> {
-        generation += 1;
-      },
-
-      async type(): Promise<void> {
-        generation += 1;
-      },
-
-      async keyPress(): Promise<void> {
-        generation += 1;
-      },
-
-      async scroll(): Promise<void> {
-        generation += 1;
-      },
-
-      async resetSessionState(): Promise<void> {
-        generation += 1;
-      },
-
-      async close(): Promise<void> {
-        if (activeDesktopLockRunId === options.runId) {
-          activeDesktopLockRunId = null;
-        }
-      },
-    };
+  async open(options: SurfaceOpenOptions, host: TesterHostBridge): Promise<TargetSurface> {
+    if (!host.openDesktop) throw new Error("Testing desktop apps isn't available here.");
+    return openDesktopSurface(options.setup.url, host.openDesktop());
   },
 };

@@ -17,6 +17,7 @@ import {
 } from "@t3tools/contracts";
 import { createAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
 import type * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+import type * as DesktopControl from "../desktop/DesktopControl.ts";
 import type * as DeviceService from "../device/DeviceService.ts";
 import type * as PortScanner from "../preview/PortScanner.ts";
 import type * as ServerBrowser from "../preview/ServerBrowser.ts";
@@ -49,6 +50,8 @@ export interface WsTesterBridgeDeps {
   readonly serverBrowser: ServerBrowser.ServerBrowser["Service"];
   readonly portDiscovery: PortScanner.PortDiscovery["Service"];
   readonly deviceService: DeviceService.DeviceService["Service"];
+  readonly desktop?: DesktopControl.DesktopControl["Service"] | undefined;
+  readonly desktopControlEnabled?: boolean | undefined;
   readonly checkpointStore: Option.Option<CheckpointStore.CheckpointStore["Service"]>;
   readonly serverSettings: ServerSettings.ServerSettingsService["Service"];
   readonly providerInstances: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"];
@@ -151,16 +154,18 @@ export function createWsTesterHostBridge(deps: WsTesterBridgeDeps): TesterHostBr
     const listed = await deps
       .runEffect(deps.deviceService.list.pipe(Effect.orElseSucceed(() => null)))
       .catch(() => null);
-    return (listed?.devices ?? [])
-      // Simulators only: a real phone's screen can hold private messages a model would see.
-      .filter((device) => device.booted && !device.physical)
-      .map((device) => ({
-        hostId: device.hostId,
-        deviceId: device.id,
-        name: device.name,
-        platform: device.platform === "android" ? "android" : "ios",
-        state: "booted",
-      }));
+    return (
+      (listed?.devices ?? [])
+        // Simulators only: a real phone's screen can hold private messages a model would see.
+        .filter((device) => device.booted && !device.physical)
+        .map((device) => ({
+          hostId: device.hostId,
+          deviceId: device.id,
+          name: device.name,
+          platform: device.platform === "android" ? "android" : "ios",
+          state: "booted",
+        }))
+    );
   };
 
   const storeScreenshot = async (image: {
@@ -488,6 +493,7 @@ export function createWsTesterHostBridge(deps: WsTesterBridgeDeps): TesterHostBr
         threadId: deps.threadId,
         platform: process.platform,
         desktopLiveAvailable: deps.desktopLiveAvailable,
+        desktopControl: deps.desktop !== undefined && deps.desktopControlEnabled === true,
         discoveredPorts,
         bootedDevices,
       });
@@ -498,6 +504,17 @@ export function createWsTesterHostBridge(deps: WsTesterBridgeDeps): TesterHostBr
       if (devices === null) onApps?.(context(apps, []));
       return context(apps, await devicesFound);
     },
+
+    ...(deps.desktop
+      ? {
+          openDesktop: () => ({
+            request: (request) =>
+              deps.runEffect(
+                deps.desktop!.perform({ threadId: deps.threadId, title: "Juryrigg test" }, request),
+              ),
+          }),
+        }
+      : {}),
 
     openPhone: (input) =>
       openPhoneDriver({

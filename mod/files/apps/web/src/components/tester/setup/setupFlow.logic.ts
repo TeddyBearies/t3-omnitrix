@@ -308,6 +308,17 @@ export function stepIssue(
 
   switch (step) {
     case "app": {
+      if (setup.surfaceKind === "desktop") {
+        const own = facts.targets.find((target) => target.kind === "desktop");
+        if (own?.available) return blocked("app");
+        return answer(
+          resolve(
+            own
+              ? msg("Turn on Desktop control first.")
+              : msg("Choose an app or enter its address."),
+          ),
+        );
+      }
       if (!hasAddress(setup.surfaceKind)) {
         const running = facts.targets.some(
           (target) => target.kind === setup.surfaceKind && target.available,
@@ -377,7 +388,7 @@ export function stepIssue(
       if (setup.textOnly) {
         return hasAddress(setup.surfaceKind)
           ? null
-          : answer(resolve(msg("Devices need a model that can see screenshots.")));
+          : answer(resolve(msg("This kind of app needs a model that can see screenshots.")));
       }
       const blind = [setup.testerModel, setup.locatorModel].find(
         (selection) => selection && modelSight(selection, facts.modelChecks) === "text-only",

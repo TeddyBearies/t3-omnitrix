@@ -4,6 +4,7 @@ import type {
   TesterSetup,
   TesterTargetDescriptor,
 } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import {
   AppWindowIcon,
@@ -107,6 +108,13 @@ export function AppStep(props: {
   const nothingRunning =
     !hasUrl && !targets.some((target) => target.available && !isUnrelated(target));
 
+  // This project builds a desktop app. Its window needs Desktop control, which starts off.
+  const desktopApp = targets.find((target) => target.kind === "desktop");
+  const desktopLocked = desktopApp !== undefined && !desktopApp.available;
+  const navigate = useNavigate();
+  const openDesktopControl = () =>
+    void navigate({ to: "/settings/omnitrix", hash: "omnitrix-feature-desktopControl" });
+
   const choose = (id: string) => {
     if (id === PHONE_APP) {
       // Which platform it is follows whichever phone starts.
@@ -146,6 +154,18 @@ export function AppStep(props: {
           <Spinner size="md" />
           {gt("Looking for your app. You can already answer the rest.")}
         </p>
+      ) : nothingRunning && desktopLocked ? (
+        <Alert>
+          <AppWindowIcon />
+          <AlertDescription>
+            {gt("To test the app's own window, turn on Desktop control, then choose Look again.")}
+          </AlertDescription>
+          <AlertAction>
+            <Button size="xs" variant="outline" onClick={openDesktopControl}>
+              {gt("Turn on")}
+            </Button>
+          </AlertAction>
+        </Alert>
       ) : nothingRunning && !isDevice(setup.surfaceKind) ? (
         // In a narrow panel the button gets its own line, so the text keeps its width.
         <Alert
@@ -184,7 +204,12 @@ export function AppStep(props: {
               disabled={!target.available}
               {...(target.available
                 ? {}
-                : { status: { tone: "attention" as const, text: gt("Not running") } })}
+                : {
+                    status: {
+                      tone: "attention" as const,
+                      text: target.kind === "desktop" ? gt("Off") : gt("Not running"),
+                    },
+                  })}
             />
           ))}
           <ChoiceCard
@@ -381,7 +406,14 @@ export function AppStep(props: {
           {looking ? <Spinner /> : <RefreshCwIcon />}
           {gt("Look again")}
         </Button>
-        {gettingPhone ? null : (
+        {desktopLocked && !nothingRunning ? (
+          <Button size="sm" variant="ghost-muted" onClick={openDesktopControl}>
+            <AppWindowIcon />
+            {gt("Turn on Desktop control")}
+          </Button>
+        ) : null}
+        {/* A desktop app's project has no use for a phone simulator. */}
+        {gettingPhone || desktopApp ? null : (
           <Button size="sm" variant="ghost-muted" onClick={props.onOpenDevices}>
             <SmartphoneIcon />
             {gt("Start a phone simulator")}

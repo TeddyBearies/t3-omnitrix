@@ -64,12 +64,14 @@ export function OmnitrixSettingsPanel() {
   const linkedPage =
     hash === "omnitrix-updates"
       ? "updates"
-      : hash.includes("omnitrix-open-design") ||
-          hash.includes("omnitrix-brainstorm") ||
-          hash.includes("omnitrix-connections") ||
-          hash.includes("omnitrix-feature-jetray")
-        ? "connections"
-        : "overview";
+      : hash === "omnitrix-feature-desktopControl"
+        ? "features"
+        : hash.includes("omnitrix-open-design") ||
+            hash.includes("omnitrix-brainstorm") ||
+            hash.includes("omnitrix-connections") ||
+            hash.includes("omnitrix-feature-jetray")
+          ? "connections"
+          : "overview";
   const [selection, setSelection] = useState<{ hash: string; page: OmnitrixSettingsPage }>({
     hash,
     page: linkedPage,
