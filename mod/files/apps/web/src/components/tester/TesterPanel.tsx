@@ -178,6 +178,8 @@ function TesterWorkspace({ threadRef, visible }: TesterPanelProps) {
     recommendedModel: models.recommendedModel,
     modelProblem: models.modelProblem,
     modelName: models.modelName,
+    fixerProblem: models.fixers.modelProblem,
+    fixerName: models.fixers.modelName,
   };
   const setup = resolveSetup(preferences, facts);
   const runnable = runnableSetup(setup, facts.testers);
@@ -492,6 +494,7 @@ function TesterWorkspace({ threadRef, visible }: TesterPanelProps) {
           run={run}
           busy={busy}
           notice={notice}
+          fixerName={models.fixers.modelName}
           onCommand={dispatchCommand}
           onOpenThread={openThread}
         />
@@ -502,6 +505,8 @@ function TesterWorkspace({ threadRef, visible }: TesterPanelProps) {
     return (
       <TesterResults
         key={round}
+        environmentId={environmentId}
+        models={models}
         triage={current}
         onTriage={(patch) => go({ triage: { ...current, ...patch, round } })}
         run={run}

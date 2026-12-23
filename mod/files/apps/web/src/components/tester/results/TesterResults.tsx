@@ -1,6 +1,8 @@
 import type {
   BugTicket,
+  EnvironmentId,
   LoopRecord,
+  ModelSelection,
   TesterCommand,
   TesterCommandResult,
   TesterEvidenceResult,
@@ -29,10 +31,14 @@ import {
   runHeadline,
   severityLabel,
 } from "../testerRun.logic";
+import { FixerChoice } from "../setup/FixerChoice";
+import type { TesterModels } from "../setup/useTesterModels";
 import { BugDetail } from "./BugDetail";
 import { SaveTestsDialog, UndoFixDialog } from "./ResultDialogs";
 
 export interface TesterResultsProps {
+  readonly environmentId: EnvironmentId;
+  readonly models: TesterModels;
   readonly run: TesterRun;
   /** An older run opened from Past runs: it can be read and repeated, not changed. */
   readonly readOnly: boolean;
@@ -106,8 +112,12 @@ export function TesterResults(props: TesterResultsProps) {
   };
 
   if (sending && chosen.length > 0) {
+    const { fixModel: picked } = props.triage;
     return (
       <SendFixes
+        environmentId={props.environmentId}
+        models={props.models}
+        fixModel={picked === undefined ? run.setup.fixModel : (picked ?? undefined)}
         bugs={chosen}
         busy={busy}
         threadBusy={props.threadBusy}
@@ -117,13 +127,14 @@ export function TesterResults(props: TesterResultsProps) {
         onChange={onTriage}
         onRemove={(id) => onTriage({ decisions: without(id) })}
         onBack={() => onTriage({ sending: false })}
-        onSend={async (mode, destination, note) => {
+        onSend={async (mode, destination, fixModel, note) => {
           const sent = await onCommand({
             _tag: "review",
             runId: run.id,
             ticketIds: chosen.map((bug) => bug.id),
             mode,
             destination,
+            fixModel: fixModel ?? null,
             ...(note ? { note } : {}),
           });
           if (sent) onTriage(NO_TRIAGE);
@@ -169,10 +180,11 @@ export function TesterResults(props: TesterResultsProps) {
       </li>
     );
   };
-  const bugList = (title: string, bugs: ReadonlyArray<BugTicket>) =>
+  const bugList = (title: string, bugs: ReadonlyArray<BugTicket>, why?: string | null) =>
     bugs.length > 0 ? (
       <section>
         <h4 className="px-3 pb-1 text-muted-foreground text-sm">{title}</h4>
+        {why ? <p className="px-3 pb-1 text-muted-foreground text-xs">{why}</p> : null}
         <ul>{bugs.map(bugRow)}</ul>
       </section>
     ) : null;
@@ -216,7 +228,13 @@ export function TesterResults(props: TesterResultsProps) {
 
       <div className="-mx-3 space-y-4">
         {bugList(gt("Bugs"), groups.confirmed)}
-        {bugList(gt("Worth a look"), groups.worthALook)}
+        {bugList(
+          gt("Worth a look"),
+          groups.worthALook,
+          run.setup.handoffMode === "auto-confirmed" && !readOnly
+            ? gt("Not fixed automatically, because Juryrigg isn't sure. You can still send them.")
+            : null,
+        )}
         {bugList(gt("Fixed"), groups.fixed)}
         {bugList(gt("Couldn't check"), groups.couldNotCheck)}
         {bugList(gt("Not bugs"), groups.notBugs)}
@@ -489,10 +507,19 @@ function Rounds(props: TesterResultsProps) {
           return (
             <li key={loop.loopIndex} className="space-y-1.5 text-sm">
               <p className="text-foreground">
-                {gt("Round {round}: {count, plural, one {# bug} other {# bugs}} sent", {
-                  round: loop.loopIndex,
-                  count: loop.handoffTicketIds.length,
-                })}
+                {loop.fixModel
+                  ? gt(
+                      "Round {round}: {count, plural, one {# bug} other {# bugs}} sent to {model}",
+                      {
+                        round: loop.loopIndex,
+                        count: loop.handoffTicketIds.length,
+                        model: props.models.fixers.modelName(loop.fixModel),
+                      },
+                    )
+                  : gt("Round {round}: {count, plural, one {# bug} other {# bugs}} sent", {
+                      round: loop.loopIndex,
+                      count: loop.handoffTicketIds.length,
+                    })}
                 {after?.finishedAt
                   ? `. ${gt("{fixed} fixed, {open} open", { fixed: after.fixedCount, open: after.openCount })}`
                   : null}
@@ -552,6 +579,10 @@ function Rounds(props: TesterResultsProps) {
 }
 
 function SendFixes(props: {
+  readonly environmentId: EnvironmentId;
+  readonly models: TesterModels;
+  /** Undefined follows the thread. */
+  readonly fixModel: ModelSelection | undefined;
   readonly bugs: ReadonlyArray<BugTicket>;
   readonly busy: boolean;
   readonly threadBusy: boolean;
@@ -564,13 +595,15 @@ function SendFixes(props: {
   readonly onSend: (
     mode: "handoff" | "handoff-and-retest",
     destination: TesterFixDestination,
+    fixModel: ModelSelection | undefined,
     note: string,
   ) => Promise<void>;
 }) {
   const gt = useGT();
-  const { bugs, busy, destination, note, onChange } = props;
+  const { bugs, destination, fixModel, note, onChange } = props;
+  const busy = props.busy || (fixModel && props.models.fixers.modelProblem(fixModel) !== null);
   const send = (mode: "handoff" | "handoff-and-retest") =>
-    void props.onSend(mode, destination, note.trim());
+    void props.onSend(mode, destination, fixModel, note.trim());
   return (
     <Screen
       notice={props.notice}
@@ -609,6 +642,13 @@ function SendFixes(props: {
             </li>
           ))}
         </ul>
+        <FixerChoice
+          environmentId={props.environmentId}
+          models={props.models}
+          value={fixModel}
+          destination={destination}
+          onChange={(next) => onChange({ fixModel: next ?? null })}
+        />
         <Group title={gt("Where")}>
           <Segments
             label={gt("Where")}

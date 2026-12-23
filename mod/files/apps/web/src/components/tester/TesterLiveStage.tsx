@@ -10,6 +10,7 @@ import { type RefObject, useEffect, useRef, useState } from "react";
 
 import { ServerBrowserSurface, type ServerBrowserHandle } from "~/browser/ServerBrowserSurface";
 import { Button } from "~/components/ui/button";
+import { DeviceStreamView } from "~/components/device/DeviceStreamView";
 import { AgentPointer } from "./AgentPointer";
 import { JuryriggDial } from "./Juryrigg";
 import { Segments } from "./parts";
@@ -63,6 +64,16 @@ export function TesterLiveStage(props: TesterLiveStageProps) {
     side === "before"
       ? (evidence?.beforeBase64 ?? evidence?.afterBase64)
       : (evidence?.afterBase64 ?? evidence?.beforeBase64);
+  // Phones have no browser tab: T3's own device viewer shows them.
+  const { surfaceKind, deviceId, deviceHostId } = run.setup;
+  const phone =
+    !selectedStep &&
+    isRunActive(run) &&
+    (surfaceKind === "ios" || surfaceKind === "android") &&
+    deviceId &&
+    deviceHostId
+      ? { platform: surfaceKind, deviceId, hostId: deviceHostId }
+      : null;
   const hasMarkers = Boolean(
     shownStep?.targetRect ?? shownStep?.searchAreaRect ?? shownStep?.logicalPoint,
   );
@@ -114,6 +125,17 @@ export function TesterLiveStage(props: TesterLiveStageProps) {
                   {activity ? <AgentPointer activity={activity} /> : null}
                 </>
               }
+            />
+          </div>
+        ) : phone ? (
+          <div className="relative size-full">
+            <DeviceStreamView
+              environmentId={props.threadRef.environmentId}
+              platform={phone.platform}
+              deviceId={phone.deviceId}
+              hostId={phone.hostId}
+              visible={props.visible}
+              viewId="tester"
             />
           </div>
         ) : (

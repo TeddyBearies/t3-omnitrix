@@ -49,6 +49,33 @@ export interface CachedLocatorFeature {
   readonly xpaths?: ReadonlyArray<string>;
 }
 
+/** What can be read and used on screen, however the app is being driven. */
+export interface ScreenReading {
+  readonly headings: ReadonlyArray<string>;
+  readonly visibleText: string;
+  readonly controls: ReadonlyArray<{
+    readonly index: number;
+    readonly role: string;
+    readonly label: string;
+    readonly value?: string;
+    readonly testId?: string;
+    readonly href?: string | null;
+    readonly rect: LogicalRect;
+  }>;
+}
+
+/** One phone, held for one run. */
+export interface PhoneDriver {
+  readonly deviceId: string;
+  readonly name: string;
+  /** An agent-device command already pointed at this phone. */
+  run(args: ReadonlyArray<string>): Promise<{ ok: boolean; stdout: string; stderr: string }>;
+  screenshot(): Promise<Uint8Array>;
+  /** Runs the user's build-and-install command in the project, and throws if it fails. */
+  build(command: string): Promise<void>;
+  close(): Promise<void>;
+}
+
 export interface SurfaceCapabilities {
   readonly supportsLiveStream: boolean;
   readonly supportsTakeover: boolean;
@@ -74,6 +101,9 @@ export interface TargetSurface {
   actOnPage?<T>(work: (page: Page) => Promise<T>): Promise<T>;
   /** Inspect the underlying Playwright page for passive oracle attachment. */
   getPage?(): Page | null;
+  /** For apps with no web page to read. */
+  readScreen?(): Promise<ScreenReading>;
+  hasText?(text: string): Promise<boolean>;
   /** Current monotonic navigation/tab/resize generation for stale-action guards. */
   getGeneration(): number;
 
@@ -333,6 +363,11 @@ export interface ServerBrowserTesterHandle {
 }
 
 export interface TesterHostBridge {
+  openPhone?(input: {
+    readonly platform: "ios" | "android";
+    readonly deviceId: string;
+    readonly hostId?: string | undefined;
+  }): Promise<PhoneDriver>;
   readonly cwd: string;
   readonly projectId: string;
   readonly threadId: string;
@@ -354,6 +389,8 @@ export interface TesterHostBridge {
     readonly destination: TesterSetup["fixDestination"];
     /** The separate thread an earlier round of this run already uses. */
     readonly fixThreadId?: string | null;
+    /** The model picked for the fix. Missing means the thread's own. */
+    readonly modelSelection?: ModelSelection | undefined;
   }): Promise<{ readonly targetThreadId: string; readonly alreadyDispatched: boolean }>;
   isThreadBusy(): Promise<boolean>;
   hasPendingApprovalRequest(): Promise<boolean>;

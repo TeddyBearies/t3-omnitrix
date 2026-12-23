@@ -209,6 +209,58 @@ export function AppStep(props: {
         </NextUp>
       ) : null}
 
+      {isDevice(setup.surfaceKind) ? (
+        <>
+          <NextUp active={props.next === "phoneApp"}>
+            <Field
+              label={gt("App on this phone")}
+              help={gt("Its bundle or package name, like com.example.shop.")}
+            >
+              {({ id, describedBy }) => (
+                <Input
+                  id={id}
+                  aria-describedby={describedBy}
+                  value={setup.appId ?? ""}
+                  autoCapitalize="off"
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="com.example.shop"
+                  onChange={(event) => onAnswer({ appId: event.target.value }, ["app"])}
+                />
+              )}
+            </Field>
+          </NextUp>
+          <Field
+            label={gt("Build and install command (optional)")}
+            help={gt("Runs before every test, so a re-test checks your fix and not the old app.")}
+          >
+            {({ id, describedBy }) => (
+              <>
+                <Input
+                  id={id}
+                  aria-describedby={describedBy}
+                  value={setup.buildCommand ?? ""}
+                  autoCapitalize="off"
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(event) => onAnswer({ buildCommand: event.target.value }, [])}
+                />
+                {listed?.suggestedBuildCommand && !setup.buildCommand ? (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    className="self-start"
+                    onClick={() => onAnswer({ buildCommand: listed.suggestedBuildCommand }, [])}
+                  >
+                    {gt("Use {command}", { command: listed.suggestedBuildCommand })}
+                  </Button>
+                ) : null}
+              </>
+            )}
+          </Field>
+        </>
+      ) : null}
+
       {site ? (
         <NextUp active={props.next === "site"}>
           <Group

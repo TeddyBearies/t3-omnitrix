@@ -316,7 +316,16 @@ export function SetupFlow(props: SetupFlowProps) {
         onChangeDefault={props.onChangeDefaultModel}
       />
     ),
-    rules: <RulesStep setup={setup} tester={tester} onAnswer={onAnswer} />,
+    rules: (
+      <RulesStep
+        environmentId={props.environmentId}
+        models={props.models}
+        fixerIsNext={next === "fixer"}
+        setup={setup}
+        tester={tester}
+        onAnswer={onAnswer}
+      />
+    ),
   };
 
   const statusOf = (step: SetupStepId): DialStatus => {

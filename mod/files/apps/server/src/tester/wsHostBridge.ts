@@ -24,6 +24,7 @@ import type * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegi
 import type * as ServerSettings from "../serverSettings.ts";
 import type * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import { TesterModelError } from "./modelRoute.ts";
+import { openPhoneDriver } from "./phoneDriver.ts";
 import { isCodingAgent, isInside, processFolders } from "./processFolders.ts";
 import type {
   AdapterProbeContext,
@@ -61,6 +62,8 @@ export interface WsTesterBridgeDeps {
     readonly commandId: CommandId;
     readonly messageId: MessageId;
     readonly text: string;
+    /** Missing keeps the model the thread is on. */
+    readonly modelSelection?: ModelSelection;
     readonly managesProviders: boolean;
   }) => Promise<void>;
   /** Starts a new thread on the same checkout and returns its id. */
@@ -68,6 +71,7 @@ export interface WsTesterBridgeDeps {
     readonly commandId: CommandId;
     readonly messageId: MessageId;
     readonly text: string;
+    readonly modelSelection: ModelSelection;
   }) => Promise<ThreadId>;
 }
 
@@ -148,7 +152,8 @@ export function createWsTesterHostBridge(deps: WsTesterBridgeDeps): TesterHostBr
       .runEffect(deps.deviceService.list.pipe(Effect.orElseSucceed(() => null)))
       .catch(() => null);
     return (listed?.devices ?? [])
-      .filter((device) => device.booted)
+      // Simulators only: a real phone's screen can hold private messages a model would see.
+      .filter((device) => device.booted && !device.physical)
       .map((device) => ({
         hostId: device.hostId,
         deviceId: device.id,
@@ -289,6 +294,7 @@ export function createWsTesterHostBridge(deps: WsTesterBridgeDeps): TesterHostBr
           commandId,
           messageId,
           text: input.text,
+          modelSelection: input.modelSelection ?? deps.modelSelection,
         });
         return { targetThreadId, alreadyDispatched: false };
       }
@@ -296,11 +302,16 @@ export function createWsTesterHostBridge(deps: WsTesterBridgeDeps): TesterHostBr
         input.destination === "fix-subthread" && input.fixThreadId
           ? ThreadId.make(input.fixThreadId)
           : deps.threadId;
+      // An earlier round may have left the separate thread on another model.
+      const modelSelection =
+        input.modelSelection ??
+        (targetThreadId === deps.threadId ? undefined : deps.modelSelection);
       await deps.dispatchMessage({
         threadId: targetThreadId,
         commandId,
         messageId,
         text: input.text,
+        ...(modelSelection ? { modelSelection } : {}),
         managesProviders: deps.managesProviders,
       });
       return { targetThreadId, alreadyDispatched: false };
@@ -487,6 +498,15 @@ export function createWsTesterHostBridge(deps: WsTesterBridgeDeps): TesterHostBr
       if (devices === null) onApps?.(context(apps, []));
       return context(apps, await devicesFound);
     },
+
+    openPhone: (input) =>
+      openPhoneDriver({
+        ...input,
+        deviceService: deps.deviceService,
+        runEffect: deps.runEffect,
+        threadId: deps.threadId,
+        cwd: deps.cwd,
+      }),
 
     getKnownSecrets: collectKnownSecrets,
   };

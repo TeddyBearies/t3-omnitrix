@@ -562,12 +562,13 @@ export class OmnitrixVisionAgent {
 
       // The text may already be on the page at the start, so with a goal it only counts after an action.
       const expectedText = flow.expectedText ?? "";
-      if (expectedText && page && (recipeSteps.length > 0 || !flow.requiresAction)) {
-        const seen = await page
-          .getByText(expectedText, { exact: false })
-          .first()
-          .isVisible({ timeout: 400 })
-          .catch(() => false);
+      const canRead = page !== null && page !== undefined ? true : surface.hasText !== undefined;
+      if (expectedText && canRead && (recipeSteps.length > 0 || !flow.requiresAction)) {
+        const seen = await (
+          page
+            ? page.getByText(expectedText, { exact: false }).first().isVisible({ timeout: 400 })
+            : surface.hasText!(expectedText)
+        ).catch(() => false);
         if (seen) {
           const newSignals = oracle.getSignalsSince(signalStartIdx);
           const step = ctx.recordStep({
@@ -618,7 +619,7 @@ export class OmnitrixVisionAgent {
       // Read visible interactive controls for hybrid Semantic + Vision grounding
       const domState = page
         ? await readVisibleControls(page, allowedOrigins)
-        : { headings: [], visibleText: "", controls: [] };
+        : ((await surface.readScreen?.()) ?? { headings: [], visibleText: "", controls: [] });
 
       // If no goal & smoke check only (step 0 with no configured model needed for basic audit)
       const isInitialSmokeOnly =
@@ -729,6 +730,7 @@ export class OmnitrixVisionAgent {
       if (action.type === "report_defect") {
         flowFailed = true;
         const newSignals = oracle.getSignalsSince(signalStartIdx);
+        const proven = newSignals.length > 0 || (flow.statedByUser === true && action.failsGoal);
         const step = ctx.recordStep({
           loopIndex: ctx.loopIndex,
           attemptId: ctx.attemptId,
@@ -752,9 +754,9 @@ export class OmnitrixVisionAgent {
           causalKey: `defect:${safeRoute(beforeObs.urlOrScreen)}:${action.title}`,
           title: action.title,
           summary: action.actual,
-          category: newSignals.length > 0 ? "app_defect" : "visual_ux",
+          category: proven ? "app_defect" : "visual_ux",
           severity: action.severity,
-          confidence: newSignals.length > 0 ? "confirmed" : "suspected",
+          confidence: proven ? "confirmed" : "suspected",
           expected: action.expected,
           actual: action.actual,
           routeOrScreen: safeRoute(beforeObs.urlOrScreen),
@@ -780,7 +782,9 @@ export class OmnitrixVisionAgent {
         const expected = expectedText || action.expectedText || "";
         ctx.setActivity("checking", shortTitle(`Checking: ${action.assertion}`, 80));
         let verified = true;
-        if (expected && page) {
+        if (expected && !page && surface.hasText) {
+          verified = await surface.hasText(expected);
+        } else if (expected && page) {
           verified = await page
             .getByText(expected, { exact: false })
             .first()

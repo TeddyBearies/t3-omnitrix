@@ -1,4 +1,5 @@
 import type {
+  ModelSelection,
   TesterEvidenceResult,
   TesterFixDestination,
   TesterState,
@@ -18,6 +19,8 @@ export interface TesterTriage {
   readonly sending: boolean;
   /** Null until they choose one other than the setup's. */
   readonly destination: TesterFixDestination | null;
+  /** Who fixes them: undefined until they choose, null for the thread's own model. */
+  readonly fixModel: ModelSelection | null | undefined;
   readonly note: string;
 }
 
@@ -26,6 +29,7 @@ export const NO_TRIAGE: TesterTriage = {
   opened: null,
   sending: false,
   destination: null,
+  fixModel: undefined,
   note: "",
 };
 

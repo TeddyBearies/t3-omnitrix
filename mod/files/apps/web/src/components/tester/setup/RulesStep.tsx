@@ -1,4 +1,4 @@
-import type { TesterAdapterDescriptor, TesterSetup } from "@t3tools/contracts";
+import type { EnvironmentId, TesterAdapterDescriptor, TesterSetup } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
 import { XIcon } from "lucide-react";
 import { useState } from "react";
@@ -13,7 +13,17 @@ import {
   NumberFieldInput,
 } from "~/components/ui/number-field";
 import type { TesterSetupPatch } from "~/testerPreferencesStore";
-import { CardChoices, ChoiceCard, Field, Group, MoreOptions, Segments, SwitchRow } from "../parts";
+import {
+  CardChoices,
+  ChoiceCard,
+  Field,
+  Group,
+  MoreOptions,
+  NextUp,
+  Segments,
+  SwitchRow,
+} from "../parts";
+import { FixerChoice } from "./FixerChoice";
 import {
   activeLimits,
   type Depth,
@@ -26,8 +36,13 @@ import {
   hasAddress,
   parseAddress,
 } from "./setupFlow.logic";
+import type { TesterModels } from "./useTesterModels";
 
 export function RulesStep(props: {
+  readonly environmentId: EnvironmentId;
+  readonly models: TesterModels;
+  /** The AI that fixes the bugs needs the person now. */
+  readonly fixerIsNext: boolean;
   readonly setup: TesterSetup;
   readonly tester: TesterAdapterDescriptor | null;
   readonly onAnswer: (patch: TesterSetupPatch) => void;
@@ -86,6 +101,15 @@ export function RulesStep(props: {
             <p className="text-muted-foreground text-xs">
               {gt("A round is one set of fixes and the test that checks them.")}
             </p>
+            <NextUp active={props.fixerIsNext}>
+              <FixerChoice
+                environmentId={props.environmentId}
+                models={props.models}
+                value={setup.fixModel}
+                destination={setup.fixDestination}
+                onChange={(fixModel) => onAnswer({ fixModel })}
+              />
+            </NextUp>
             <Group title={gt("Fix them in")}>
               <Segments
                 label={gt("Fix them in")}

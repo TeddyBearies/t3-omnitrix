@@ -39,6 +39,9 @@ export interface SetupFacts {
   /** Why a model can't be used right now, or null. */
   readonly modelProblem: (selection: ModelSelection) => string | null;
   readonly modelName: (selection: ModelSelection) => string;
+  /** The same for the coding agents, which are the ones that can fix bugs. */
+  readonly fixerProblem: (selection: ModelSelection) => string | null;
+  readonly fixerName: (selection: ModelSelection) => string;
 }
 
 export interface StepIssue {
@@ -89,6 +92,8 @@ export function targetPatch(target: TesterTargetDescriptor): TesterSetupPatch {
     targetId: target.id,
     deviceHostId: target.deviceHostId,
     deviceId: target.deviceId,
+    // Only the app's id is filled in. A command from the project is offered, never taken.
+    ...(target.suggestedAppId ? { appId: target.suggestedAppId } : {}),
   };
 }
 
@@ -273,9 +278,11 @@ export function stepIssue(
         const running = facts.targets.some(
           (target) => target.kind === setup.surfaceKind && target.available,
         );
-        return running
-          ? blocked("app")
-          : answer(resolve(msg("That device isn't running anymore.")));
+        if (!running) return answer(resolve(msg("That device isn't running anymore.")));
+        if (isDevice(setup.surfaceKind) && !setup.appId?.trim()) {
+          return answer(resolve(msg("Say which app on the phone to test.")));
+        }
+        return blocked("app");
       }
       if (!setup.url.trim()) return answer(resolve(msg("Choose an app or enter its address.")));
       if (!parseAddress(setup.url)) {
@@ -337,8 +344,12 @@ export function stepIssue(
         ? answer(resolve(msg("{model} can't see screenshots.", { model: facts.modelName(blind) })))
         : null;
     }
-    case "rules":
-      return null;
+    case "rules": {
+      // Someone who goes through the bugs first picks who fixes them then.
+      if (setup.handoffMode === "review" || !setup.fixModel) return null;
+      const problem = facts.fixerProblem(setup.fixModel);
+      return problem ? answer(`${facts.fixerName(setup.fixModel)}: ${problem}`) : null;
+    }
   }
 }
 
@@ -347,10 +358,12 @@ export type NextField =
   | "app"
   | "address"
   | "site"
+  | "phoneApp"
   | "goal"
   | "checks"
   | "tester"
   | "model"
+  | "fixer"
   | { readonly setupField: string };
 
 export function nextField(
@@ -362,7 +375,10 @@ export function nextField(
   if (stepIssue(step, setup, facts, preflight)?.kind !== "answer") return null;
   switch (step) {
     case "app": {
-      if (!hasAddress(setup.surfaceKind)) return "app";
+      if (!hasAddress(setup.surfaceKind)) {
+        const running = facts.targets.some((t) => t.kind === setup.surfaceKind && t.available);
+        return isDevice(setup.surfaceKind) && running ? "phoneApp" : "app";
+      }
       if (parseAddress(setup.url)) return "site";
       const canPick = facts.targets.some((target) => target.available && !target.isCodingAgent);
       return !setup.url.trim() && canPick ? "app" : "address";
@@ -378,7 +394,7 @@ export function nextField(
     case "ai":
       return "model";
     case "rules":
-      return null;
+      return "fixer";
   }
 }
 
@@ -585,11 +601,18 @@ export function readySentence(
   const after =
     setup.handoffMode === "review"
       ? resolve(msg("You decide what gets fixed."))
-      : resolve(
-          msg(
-            "Bugs are fixed and re-tested for you, up to {rounds, plural, one {# round} other {# rounds}}.",
-            { rounds: setup.maxLoops },
-          ),
-        );
+      : setup.fixModel
+        ? resolve(
+            msg(
+              "{model} fixes the bugs and they're re-tested for you, up to {rounds, plural, one {# round} other {# rounds}}.",
+              { model: facts.fixerName(setup.fixModel), rounds: setup.maxLoops },
+            ),
+          )
+        : resolve(
+            msg(
+              "Bugs are fixed and re-tested for you, up to {rounds, plural, one {# round} other {# rounds}}.",
+              { rounds: setup.maxLoops },
+            ),
+          );
   return [what, model, stop, after].filter(Boolean).join(" ");
 }

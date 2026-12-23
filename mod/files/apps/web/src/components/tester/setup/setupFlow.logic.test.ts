@@ -22,6 +22,7 @@ import {
   firstIssue,
   groupTesters,
   handoffPatch,
+  nextField,
   normalizeAddress,
   readySentence,
   resolveSetup,
@@ -29,6 +30,7 @@ import {
   type SetupFacts,
   stepIssue,
   stepSummary,
+  targetPatch,
   type TesterPreflight,
   uncheckedModels,
 } from "./setupFlow.logic";
@@ -41,6 +43,8 @@ const FACTS: SetupFacts = {
   recommendedModel: { selection: TEST_MODEL, reason: "thread" },
   modelProblem: () => null,
   modelName: () => "Claude Test",
+  fixerProblem: () => null,
+  fixerName: () => "Codex Test",
 };
 const PASS: TesterPreflight = { status: "done", capabilities: READY };
 const DEFAULTS = resolveTesterPreferences({}, "env:project");
@@ -241,6 +245,22 @@ describe("rules and words", () => {
     );
   });
 
+  it("names the AI that fixes the bugs, and asks again when it's gone", () => {
+    const setup = { ...answers({}), fixModel: TEST_MODEL };
+    const auto = { ...setup, handoffMode: "auto-confirmed" as const, maxLoops: 3 };
+    expect(readySentence(auto, FACTS)).toContain(
+      "Codex Test fixes the bugs and they're re-tested for you, up to 3 rounds.",
+    );
+    const gone = { ...FACTS, fixerProblem: () => "This account is turned off." };
+    expect(stepIssue("rules", auto, gone, PASS)).toMatchObject({
+      kind: "answer",
+      message: "Codex Test: This account is turned off.",
+    });
+    expect(nextField("rules", auto, gone, PASS)).toBe("fixer");
+    // Nobody fixes anything by themselves here, so it isn't in the way of the test.
+    expect(stepIssue("rules", setup, gone, PASS)).toBeNull();
+  });
+
   it("sums up each step in a line", () => {
     const setup = answers({});
     expect(stepSummary("app", setup, FACTS)).toBe("localhost:5173, desktop and phone");
@@ -271,5 +291,36 @@ describe("saved answers", () => {
   it("removes an answer that is patched away", () => {
     const setup = patchTesterSetup({ ...DEFAULTS.setup, textOnly: true }, { textOnly: undefined });
     expect(setup).not.toHaveProperty("textOnly");
+  });
+});
+
+describe("an app on a phone", () => {
+  const phone = {
+    ...TEST_TARGET,
+    id: "ios:local:sim-1",
+    kind: "ios" as const,
+    source: "device-service" as const,
+    deviceId: "sim-1",
+    deviceHostId: "local",
+    suggestedAppId: "com.tiny.shop",
+    suggestedBuildCommand: "npx expo run:ios",
+  };
+  const facts = { ...FACTS, targets: [phone] };
+
+  it("fills in the app's id from the project, but never a command to run", () => {
+    const patch = targetPatch(phone);
+    expect(patch.appId).toBe("com.tiny.shop");
+    expect(patch.buildCommand).toBeUndefined();
+  });
+
+  it("asks which app when the project doesn't say", () => {
+    const setup = patchTesterSetup(DEFAULTS.setup, {
+      ...targetPatch({ ...phone, suggestedAppId: undefined }),
+    });
+    expect(stepIssue("app", setup, facts, PASS)?.message).toBe(
+      "Say which app on the phone to test.",
+    );
+    expect(nextField("app", setup, facts, PASS)).toBe("phoneApp");
+    expect(stepIssue("app", { ...setup, appId: "com.tiny.shop" }, facts, PASS)).toBeNull();
   });
 });

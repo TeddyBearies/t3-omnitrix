@@ -1,9 +1,8 @@
-import { randomUUID } from "node:crypto";
-import { spawnSync } from "node:child_process";
 import type { LogicalPoint, TesterSurfaceKind, TesterTargetDescriptor } from "@t3tools/contracts";
 import type {
   AdapterProbeContext,
   AtomicObservation,
+  PhoneDriver,
   SurfaceAvailability,
   SurfaceCapabilities,
   SurfaceOpenOptions,
@@ -11,31 +10,142 @@ import type {
   TargetSurfaceAdapter,
   TesterHostBridge,
 } from "../types.ts";
+import { suggestPhoneApp } from "./phoneApps.ts";
+import { parsePhoneNodes, readPhoneScreen, type PhoneScreen } from "./phoneScreen.ts";
 
 const MOBILE_CAPABILITIES: SurfaceCapabilities = {
   supportsLiveStream: true,
   supportsTakeover: true,
   supportsVisionOverlay: true,
-  supportsSemanticLocators: true,
+  supportsSemanticLocators: false,
   supportsMultiTab: false,
   supportsAuthProfiles: false,
   supportsA11yTree: true,
 };
 
-function runAgentDevice(
-  args: ReadonlyArray<string>,
-  cwd: string,
-): { ok: boolean; stdout: string; stderr: string } {
-  const res = spawnSync("npx", ["--no-install", "agent-device", ...args], {
-    cwd,
-    encoding: "utf8",
-    timeout: 15_000,
-    windowsHide: true,
-  });
+/** Width and height from a PNG's header, so a screen with no readable tree still has a size. */
+function pngSize(png: Uint8Array) {
+  if (png.length < 24) return null;
+  const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+  return { width: view.getUint32(16), height: view.getUint32(20) };
+}
+
+export async function openPhoneSurface(
+  platform: "ios" | "android",
+  driver: PhoneDriver,
+  input: { readonly appId: string; readonly buildCommand: string },
+): Promise<TargetSurface> {
+  let generation = 1;
+  let screen: PhoneScreen | null = null;
+  let lastPoint: LogicalPoint | null = null;
+
+  const run = async (args: ReadonlyArray<string>, failure: string) => {
+    const result = await driver.run(args);
+    if (!result.ok) throw new Error(`${failure} ${result.stderr.trim()}`.trim());
+    return result.stdout;
+  };
+  const act = async (args: ReadonlyArray<string>, failure: string) => {
+    await run(args, failure);
+    generation += 1;
+  };
+  const launch = () =>
+    run(["open", input.appId, "--relaunch"], `Couldn't open ${input.appId} on ${driver.name}.`);
+  const readScreen = async () => {
+    const nodes = parsePhoneNodes(
+      await run(["snapshot", "--json"], `Couldn't read ${driver.name}'s screen.`),
+    );
+    if (!nodes) throw new Error(`Couldn't read ${driver.name}'s screen.`);
+    screen = readPhoneScreen(nodes);
+    return screen;
+  };
+  const at = (point: LogicalPoint) => [String(Math.round(point.x)), String(Math.round(point.y))];
+
+  try {
+    // Before every test and re-test, so a fix is checked against the new build.
+    if (input.buildCommand) await driver.build(input.buildCommand);
+    await launch();
+  } catch (error) {
+    await driver.close();
+    throw error;
+  }
+
   return {
-    ok: res.status === 0,
-    stdout: res.stdout ?? "",
-    stderr: res.stderr ?? "",
+    id: `${platform}:${driver.deviceId}`,
+    kind: platform,
+    tabId: null,
+    capabilities: MOBILE_CAPABILITIES,
+    getGeneration: () => generation,
+
+    async observe(): Promise<AtomicObservation> {
+      const read = await readScreen();
+      // Checked before the picture is taken, so a password screen is never captured.
+      const png = read.sensitive ? null : await driver.screenshot();
+      const shot = png ? pngSize(png) : null;
+      const logical = read.size ?? shot ?? { width: 1, height: 1 };
+      return {
+        observationId: `phone_${generation}`,
+        targetId: `${platform}:${driver.deviceId}`,
+        generation,
+        screenshotBase64: png ? Buffer.from(png).toString("base64") : null,
+        mime: "image/png",
+        shotSize: shot ?? logical,
+        logicalSize: logical,
+        devicePixelRatio: shot ? shot.width / logical.width : 1,
+        zoom: 1,
+        orientation: logical.width > logical.height ? "landscape" : "portrait",
+        urlOrScreen: input.appId,
+        title: driver.name,
+        sensitiveVisible: read.sensitive,
+        capturePausedReason: read.sensitive ? "A password field is on screen." : null,
+        capturedAt: Date.now(),
+      };
+    },
+
+    readScreen: async () => screen ?? readScreen(),
+    hasText: async (text) =>
+      (await readScreen()).visibleText.toLowerCase().includes(text.toLowerCase()),
+    captureA11ySnapshot: async () => {
+      const result = await driver.run(["snapshot"]);
+      return result.ok && !screen?.sensitive ? result.stdout.slice(0, 16_000) : null;
+    },
+
+    async click(point) {
+      await act(["press", ...at(point)], `Tap failed on ${driver.name}.`);
+      lastPoint = point;
+    },
+    async type(text, opts) {
+      // `fill` replaces what's there; `type` adds to the focused field.
+      const args = opts?.clear && lastPoint ? ["fill", ...at(lastPoint), text] : ["type", text];
+      await act(args, `Typing failed on ${driver.name}.`);
+    },
+    async keyPress(key) {
+      const name = key.toLowerCase();
+      const args =
+        name === "enter" || name === "return"
+          ? ["keyboard", "enter"]
+          : name === "escape"
+            ? ["keyboard", "dismiss"]
+            : name === "back"
+              ? ["back"]
+              : null;
+      if (!args) throw new Error(`Phones have no ${key} key.`);
+      await act(args, `Couldn't press ${key} on ${driver.name}.`);
+    },
+    async scroll(_point, delta) {
+      await act(["scroll", delta.dy >= 0 ? "down" : "up"], `Scrolling failed on ${driver.name}.`);
+    },
+    async dismissKeyboard() {
+      await driver.run(["keyboard", "dismiss"]);
+    },
+    async handleSystemAlert(action) {
+      await act(["alert", action], `Couldn't answer the alert on ${driver.name}.`);
+    },
+    async resetSessionState() {
+      await launch();
+      screen = null;
+      generation += 1;
+    },
+    close: () => driver.close(),
   };
 }
 
@@ -43,26 +153,26 @@ function createMobileSurfaceAdapter(platform: "ios" | "android"): TargetSurfaceA
   const label = platform === "ios" ? "iOS Simulator" : "Android Emulator";
   return {
     id: platform,
-    version: "2.0.0",
+    version: "3.0.0",
     displayName: label,
-    description: `Native ${label} surface backed by T3 DeviceService and bundled agent-device.`,
+    description: `Tests an app on an ${label} through T3's device tools.`,
     capabilities: MOBILE_CAPABILITIES,
 
     async checkAvailability(ctx: AdapterProbeContext): Promise<SurfaceAvailability> {
-      const devices = ctx.bootedDevices.filter((d) => d.platform === platform);
-      if (devices.length === 0) {
-        return {
-          available: false,
-          reason: `No booted ${label} detected in T3 DeviceService.`,
-          setupAction: `Open the Device panel to boot an ${label}, then select it as your target.`,
-        };
+      if (ctx.bootedDevices.some((d) => d.platform === platform)) {
+        return { available: true, reason: null };
       }
-      return { available: true, reason: null };
+      return {
+        available: false,
+        reason: `No ${label} is running.`,
+        setupAction: `Start one in the Device panel.`,
+      };
     },
 
     async discoverTargets(
       ctx: AdapterProbeContext,
     ): Promise<ReadonlyArray<TesterTargetDescriptor>> {
+      const suggestion = suggestPhoneApp(ctx.cwd, platform);
       return ctx.bootedDevices
         .filter((d) => d.platform === platform)
         .map((device) => ({
@@ -71,117 +181,24 @@ function createMobileSurfaceAdapter(platform: "ios" | "android"): TargetSurfaceA
           label: `${device.name} (${label})`,
           urlOrRef: device.deviceId,
           source: "device-service" as const,
-          available:
-            device.state.toLowerCase() === "booted" || device.state.toLowerCase() === "online",
-          detail: `${device.hostId} · ${device.state}`,
+          available: true,
+          detail: device.state,
           deviceHostId: device.hostId,
           deviceId: device.deviceId,
+          ...suggestion,
         }));
     },
 
     async open(options: SurfaceOpenOptions, host: TesterHostBridge): Promise<TargetSurface> {
-      const deviceId = options.setup.deviceId || options.setup.url;
-      if (!deviceId) {
-        throw new Error(`Select a booted ${label} target before starting a mobile run.`);
-      }
-      let generation = 1;
-      const scopeFlags =
-        platform === "android"
-          ? ["--platform", "android", "--device", deviceId]
-          : ["--platform", "ios", "--device", deviceId];
-
-      return {
-        id: `${platform}:${deviceId}`,
-        kind: platform,
-        tabId: null,
-        capabilities: MOBILE_CAPABILITIES,
-        getGeneration: () => generation,
-
-        async observe(): Promise<AtomicObservation> {
-          const snap = runAgentDevice(["snapshot", "--json", ...scopeFlags], host.cwd);
-          const logicalSize =
-            platform === "ios" ? { width: 393, height: 852 } : { width: 412, height: 915 };
-          return {
-            observationId: `mob_${randomUUID().slice(0, 12)}`,
-            targetId: `${platform}:${deviceId}`,
-            generation,
-            screenshotBase64: null,
-            mime: "image/jpeg",
-            shotSize: logicalSize,
-            logicalSize,
-            devicePixelRatio: 3,
-            zoom: 1,
-            orientation: "portrait",
-            urlOrScreen: snap.ok
-              ? `${platform}://${deviceId}`
-              : `${platform}://${deviceId} (unattached)`,
-            title: `${label} · ${deviceId}`,
-            sensitiveVisible: false,
-            capturePausedReason: null,
-            capturedAt: Date.now(),
-          };
-        },
-
-        async captureA11ySnapshot(): Promise<string | null> {
-          const snap = runAgentDevice(["snapshot", ...scopeFlags], host.cwd);
-          return snap.ok ? snap.stdout.slice(0, 16_000) : null;
-        },
-
-        async click(point: LogicalPoint): Promise<void> {
-          const res = runAgentDevice(
-            ["tap", String(Math.round(point.x)), String(Math.round(point.y)), ...scopeFlags],
-            host.cwd,
-          );
-          if (!res.ok) throw new Error(res.stderr.trim() || `Tap failed on ${label}.`);
-          generation += 1;
-        },
-
-        async type(text: string): Promise<void> {
-          const res = runAgentDevice(["type", text, ...scopeFlags], host.cwd);
-          if (!res.ok) throw new Error(res.stderr.trim() || `Type failed on ${label}.`);
-          generation += 1;
-        },
-
-        async keyPress(key: string): Promise<void> {
-          const res = runAgentDevice(["press", key, ...scopeFlags], host.cwd);
-          if (!res.ok) throw new Error(res.stderr.trim() || `Key press failed on ${label}.`);
-          generation += 1;
-        },
-
-        async scroll(
-          point: LogicalPoint,
-          delta: { readonly dx: number; readonly dy: number },
-        ): Promise<void> {
-          const dir = delta.dy >= 0 ? "down" : "up";
-          runAgentDevice(
-            [
-              "scroll",
-              dir,
-              String(Math.round(point.x)),
-              String(Math.round(point.y)),
-              ...scopeFlags,
-            ],
-            host.cwd,
-          );
-          generation += 1;
-        },
-
-        async dismissKeyboard(): Promise<void> {
-          runAgentDevice(["press", "Escape", ...scopeFlags], host.cwd);
-        },
-
-        async handleSystemAlert(action: "accept" | "dismiss"): Promise<void> {
-          runAgentDevice(["alert", action, ...scopeFlags], host.cwd);
-        },
-
-        async resetSessionState(): Promise<void> {
-          generation += 1;
-        },
-
-        async close(): Promise<void> {
-          // Daemon session cleanup is managed by DeviceService
-        },
-      };
+      const { deviceId, deviceHostId, appId, buildCommand } = options.setup;
+      if (!deviceId) throw new Error(`Pick a running ${label} first.`);
+      if (!appId?.trim()) throw new Error("Say which app on the phone to test.");
+      if (!host.openPhone) throw new Error("Testing phone apps isn't available here.");
+      const driver = await host.openPhone({ platform, deviceId, hostId: deviceHostId });
+      return openPhoneSurface(platform, driver, {
+        appId: appId.trim(),
+        buildCommand: buildCommand?.trim() ?? "",
+      });
     },
   };
 }

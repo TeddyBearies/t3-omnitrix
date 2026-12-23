@@ -1464,6 +1464,7 @@ export class TesterService {
         destination,
         commandId,
         userNote: null,
+        fixModel: setup.fixModel,
         host,
       });
 
@@ -1553,6 +1554,7 @@ export class TesterService {
           commandId: buildCmdId,
           destination,
           fixThreadId: dispatched.targetThreadId,
+          modelSelection: setup.fixModel,
           text: [
             `## Juryrigg Tester Build Gate Error (Loop ${currentLoop}, Retry ${buildRetry + 1})`,
             `Your previous fix broke compilation or the dev server before re-testing could run:`,
@@ -1853,13 +1855,21 @@ export class TesterService {
       }
 
       const loopIndex = run.activeLoop;
+      const fixModel =
+        action.fixModel === undefined ? run.setup.fixModel : (action.fixModel ?? undefined);
+      const lastFix = run.loops.find((l) => l.loopIndex === loopIndex);
+      // A double click is one request. Asking again once the agent is done is another try.
+      const attempt =
+        lastFix?.fixState === "done" || lastFix?.fixState === "stopped"
+          ? `:after:${lastFix.handoffCommandId}`
+          : "";
       const commandId =
         action.commandId ||
         `tester:${stableId(
           `${run.id}:review:${loopIndex}:${selectedTickets
             .map((t) => t.id)
             .sort()
-            .join(",")}`,
+            .join(",")}${fixModel ? `:${JSON.stringify(fixModel)}` : ""}${attempt}`,
         )}`;
       const alreadySent = run.loops.some((l) => l.handoffCommandId === commandId);
       if (this.activeRuns.has(threadId)) {
@@ -1877,11 +1887,12 @@ export class TesterService {
           destination: action.destination ?? run.setup.fixDestination,
           commandId,
           userNote: action.note ?? null,
+          fixModel,
           host,
         });
 
       if (action.mode === "handoff-and-retest") {
-        await this.fixAndRetest(run, commandId, send, host);
+        await this.fixAndRetest(run, commandId, fixModel, send, host);
         return;
       }
 
@@ -1928,6 +1939,7 @@ export class TesterService {
     readonly destination: TesterSetup["fixDestination"];
     readonly commandId: string;
     readonly userNote: string | null;
+    readonly fixModel: ModelSelection | undefined;
     readonly host: TesterHostBridge;
   }): Promise<{
     readonly targetThreadId: string;
@@ -1943,6 +1955,7 @@ export class TesterService {
       destination,
       commandId,
       userNote,
+      fixModel,
       host,
     } = input;
     const journal = this.store.readJournal(threadId, this.activeRuns.get(threadId)?.runId ?? null);
@@ -2024,6 +2037,7 @@ export class TesterService {
       text: digest,
       destination,
       fixThreadId: separateThread ?? null,
+      modelSelection: fixModel,
     });
 
     // Clear pending handoff & record receipt on the loop and tickets
@@ -2046,6 +2060,7 @@ export class TesterService {
           l.loopIndex === loopIndex
             ? {
                 ...l,
+                fixModel,
                 preFixCheckpointRef: captured ? preFixCheckpointRef : l.preFixCheckpointRef,
                 handoffCommandId: commandId,
                 handoffThreadId: dispatched.targetThreadId,
@@ -2324,6 +2339,7 @@ export class TesterService {
   private async fixAndRetest(
     run: TesterRun,
     commandId: string,
+    fixModel: ModelSelection | undefined,
     send: () => Promise<{
       readonly targetThreadId: string;
       readonly preFixCheckpointRef: string | null;
@@ -2334,8 +2350,11 @@ export class TesterService {
     const { threadId, projectId } = host;
     const fixedLoop = run.activeLoop;
     const nextLoop = fixedLoop + 1;
+    const { fixModel: _before, ...sameSetup } = run.setup;
     const setup: TesterSetup = {
-      ...run.setup,
+      ...sameSetup,
+      // Automatic rounds after this one keep the model the person just picked.
+      ...(fixModel ? { fixModel } : {}),
       maxLoops: Math.min(10, Math.max(run.setup.maxLoops, nextLoop)),
     };
     const controller = createController(run.id, threadId, projectId, setup);

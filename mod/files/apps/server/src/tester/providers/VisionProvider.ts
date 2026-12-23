@@ -87,6 +87,25 @@ export function createVisionProvider(cacheDir?: string): TesterProviderAdapter {
         }
       }
 
+      const phone = setup.surfaceKind === "ios" || setup.surfaceKind === "android";
+      if (phone && !setup.appId?.trim()) {
+        return {
+          ready: false,
+          targetLabel: setup.deviceId || setup.surfaceKind,
+          providerLabel: "AI tester",
+          executionMode: setup.runMode,
+          setupReason: "Say which app on the phone to test.",
+          setupAction: null,
+          blockedBy: "app",
+          mediaMode: "live",
+          controls: ["pause", "takeover"],
+          evidenceKinds: ["frames", "a11y"],
+          exportFormats: [],
+          supportsVisionOverlay: true,
+          supportsKnownStepTotal: false,
+        };
+      }
+
       return {
         ready: true,
         targetLabel: setup.url || setup.deviceId || setup.surfaceKind,

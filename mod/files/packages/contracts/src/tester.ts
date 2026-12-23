@@ -226,6 +226,9 @@ export const TesterTargetDescriptor = Schema.Struct({
   /** A coding agent's own server. It can be tested when asked for, but is never the guess. */
   isCodingAgent: Schema.optional(Schema.Boolean),
   setupHint: Schema.optional(Schema.String),
+  /** Read from the project's own files, for phones. */
+  suggestedAppId: Schema.optional(Schema.String),
+  suggestedBuildCommand: Schema.optional(Schema.String),
   deviceHostId: Schema.optional(Schema.String),
   deviceId: Schema.optional(Schema.String),
 });
@@ -241,6 +244,10 @@ export const TesterSetup = Schema.Struct({
   targetId: Schema.optional(Schema.String),
   deviceHostId: Schema.optional(Schema.String),
   deviceId: Schema.optional(Schema.String),
+  /** The app on the phone: a bundle or package id. */
+  appId: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+  /** Builds and installs it, before every test and re-test. */
+  buildCommand: Schema.optional(Schema.String.check(Schema.isMaxLength(1000))),
   goal: Schema.String.check(Schema.isMaxLength(1500)),
   hint: Schema.String.check(Schema.isMaxLength(800)),
   successCriteria: Schema.String.check(Schema.isMaxLength(800)),
@@ -272,6 +279,8 @@ export const TesterSetup = Schema.Struct({
   testerModel: Schema.optional(ModelSelection),
   /** A second model that only finds things on screen. Missing means `testerModel`. */
   locatorModel: Schema.optional(ModelSelection),
+  /** The coding agent that fixes the bugs. Missing means the thread's own. */
+  fixModel: Schema.optional(ModelSelection),
   /** Work from page text and controls only; no screenshot is sent to a model. */
   textOnly: Schema.optional(Schema.Boolean),
   /** What the user pays per million tokens. `maxCostUsd` applies only when this is set. */
@@ -528,6 +537,8 @@ export const LoopRecord = Schema.Struct({
   undo: LoopUndoState,
   /** Where the coding agent is with this round's fixes. Missing means none were sent. */
   fixState: Schema.optional(Schema.Literals(["working", "done", "stopped"])),
+  /** The model picked for this round's fixes. Missing means the thread's own. */
+  fixModel: Schema.optional(ModelSelection),
 });
 export type LoopRecord = typeof LoopRecord.Type;
 
@@ -756,6 +767,8 @@ export const TesterCommand = Schema.Struct({
       mode: Schema.Literals(["dismiss", "reopen", "handoff", "handoff-and-retest", "note"]),
       note: Schema.optional(LongText),
       destination: Schema.optional(TesterFixDestination),
+      /** Who fixes the bugs. Null means the thread's own model; missing means the setup's choice. */
+      fixModel: Schema.optional(Schema.NullOr(ModelSelection)),
       commandId: Schema.optional(ShortId),
     }),
     Schema.TaggedStruct("undoFix", {

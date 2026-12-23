@@ -140,6 +140,39 @@ describe("the model route", () => {
     });
   });
 
+  it("sends the bugs to the model that was picked to fix them", async () => {
+    const dispatchMessage = vi.fn(async (_message: unknown) => {});
+    const launchFixThread = vi.fn(async (_launch: unknown) => ThreadId.make("fix-thread"));
+    const bridge = makeBridge({ dispatchMessage, launchFixThread });
+    const fix = { commandId: "fix-1", text: "Fix it" };
+
+    await bridge.dispatchFixTurn({
+      ...fix,
+      destination: "active-thread",
+      modelSelection: codex,
+    });
+    expect(dispatchMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ threadId, modelSelection: codex }),
+    );
+    // Without a pick, this thread keeps whatever model it's on.
+    await bridge.dispatchFixTurn({ ...fix, destination: "active-thread" });
+    expect(dispatchMessage.mock.lastCall![0]).not.toHaveProperty("modelSelection");
+
+    await bridge.dispatchFixTurn({ ...fix, destination: "fix-subthread", modelSelection: codex });
+    expect(launchFixThread).toHaveBeenLastCalledWith(
+      expect.objectContaining({ modelSelection: codex }),
+    );
+    // A later round goes to the same thread, and back to this thread's model once that's chosen.
+    await bridge.dispatchFixTurn({
+      ...fix,
+      destination: "fix-subthread",
+      fixThreadId: "fix-thread",
+    });
+    expect(dispatchMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ threadId: "fix-thread", modelSelection: claude }),
+    );
+  });
+
   it("reports a missing model instead of using another one", async () => {
     await expect(makeBridge({}).askModel(request, signal)).rejects.toMatchObject({
       name: "TesterModelError",
@@ -266,6 +299,25 @@ describe("an AI run", () => {
     ]);
     // Not keeping screenshots only affects replay.
     expect(run.steps.some((s) => s.hasAfterFrame)).toBe(false);
+  });
+
+  // While looking around nobody said what should happen, so the model can't settle it alone.
+  it.each([
+    ["the person's own check fails", true, "goal", "app_defect confirmed"],
+    ["it noticed something else", false, "goal", "visual_ux suspected"],
+    ["it was only looking around", true, "exploratory", "visual_ux suspected"],
+  ] as const)("when %s, knows how sure to be", async (_when, failsGoal, runMode, expected) => {
+    const { run } = await runVision({
+      setup: {
+        checks: ["A wrong coupon shows a message"],
+        continueOnError: false,
+        viewport: "desktop",
+        runMode,
+      },
+      replies: () =>
+        JSON.stringify({ type: "report_defect", title: "No message", severity: "high", failsGoal }),
+    });
+    expect(run.tickets.map((bug) => `${bug.category} ${bug.confidence}`)).toEqual([expected]);
   });
 
   it("sends no picture when the user chose text only", async () => {
@@ -450,6 +502,126 @@ describe("an AI run", () => {
     expect(new TesterService(dir, () => true).store.readModelChecks()).toMatchObject([
       { instanceId: "claude", model: "opus", result: "text-only" },
     ]);
+  });
+});
+
+describe("who fixes the bugs", () => {
+  /** A tester that finds the same bug every time, and a coding agent that never fixes it. */
+  async function startRun(patch: Partial<TesterSetup>) {
+    const app = createServer((_request, response) => response.end("<h1>Shop</h1>"));
+    await new Promise<void>((resolve) => app.listen(0, "127.0.0.1", resolve));
+    const url = `http://127.0.0.1:${(app.address() as AddressInfo).port}/`;
+    const registry = createDefaultTesterRegistry(dir);
+    const vision = registry.getProvider("omnitrix-vision")!;
+    registry.registerProvider({
+      ...vision,
+      run: async (ctx) => {
+        ctx.recordFinding({
+          causalKey: "coupon",
+          title: "The coupon does nothing",
+          summary: "",
+          category: "app_defect",
+          severity: "high",
+          confidence: "confirmed",
+          expected: "A lower total",
+          actual: "The same total",
+          routeOrScreen: "/",
+          reproSteps: ["Apply SAVE20"],
+        });
+        return {
+          completedChecks: 1,
+          passedChecks: 0,
+          failedChecks: 1,
+          blockedChecks: 0,
+          skippedChecks: 0,
+          summary: "1 failed",
+        };
+      },
+    });
+    const fixes: Array<ModelSelection | undefined> = [];
+    const host = {
+      cwd: dir,
+      projectId: "project-1",
+      threadId,
+      worktreePath: null,
+      isIsolatedWorktree: false,
+      desktopLiveAvailable: true,
+      dispatchFixTurn: async ({ modelSelection }) => {
+        fixes.push(modelSelection);
+        return { targetThreadId: threadId, alreadyDispatched: false };
+      },
+      isThreadBusy: async () => false,
+      waitForFixTurnCompletion: async () => ({ completed: true, summary: "Done" }),
+      captureCheckpoint: async () => false,
+      listAuthoredPaths: async () => [],
+      getGitDiff: async () => ({ diffText: "", touchedFiles: [] }),
+      probeContext: async () => ({
+        cwd: dir,
+        projectId: "project-1",
+        threadId,
+        platform: process.platform,
+        desktopLiveAvailable: true,
+        discoveredPorts: [],
+        bootedDevices: [],
+      }),
+      getKnownSecrets: () => [],
+    } as Partial<TesterHostBridge> as TesterHostBridge;
+    const service = new TesterService(dir, () => true, registry);
+    const setup = { ...createDefaultTesterSetup(url), ...patch };
+    await service.command({ threadId, action: { _tag: "start", id: "run-1", setup } }, host);
+    const read = async () => (await service.readState(threadId, "project-1")).runs[0]!;
+    await vi.waitFor(async () => expect((await read()).finishedAt).not.toBeNull(), {
+      timeout: 15_000,
+      interval: 50,
+    });
+    return {
+      fixes,
+      read,
+      send: async (fixModel?: ModelSelection | null) => {
+        const { tickets } = await read();
+        await service.command(
+          {
+            threadId,
+            action: {
+              _tag: "review",
+              runId: "run-1",
+              ticketIds: tickets.map((bug) => bug.id),
+              mode: "handoff",
+              ...(fixModel === undefined ? {} : { fixModel }),
+            },
+          },
+          host,
+        );
+        await vi.waitFor(async () => expect((await read()).loops[0]?.fixState).toBe("done"));
+      },
+      [Symbol.asyncDispose]: async () => {
+        await service.shutdown();
+        app.close();
+      },
+    };
+  }
+
+  it("keeps the chosen model for every round of the loop", async () => {
+    await using run = await startRun({
+      handoffMode: "auto-confirmed",
+      maxLoops: 2,
+      fixModel: codex,
+    });
+    expect(run.fixes).toEqual([codex]);
+    expect((await run.read()).loops.map((round) => round.fixModel)).toEqual([codex, undefined]);
+  }, 20_000);
+
+  it("lets the person pick at the end, and try again with another model", async () => {
+    await using run = await startRun({ fixModel: codex });
+    await run.send();
+    await run.send(claude);
+    expect((await run.read()).loops[0]?.fixModel).toEqual(claude);
+    await run.send(null);
+    expect(run.fixes).toEqual([codex, claude, undefined]);
+    expect((await run.read()).loops[0]?.fixModel).toBeUndefined();
+    // The same model again is another try too, once the first one is over.
+    await run.send(null);
+    expect(run.fixes).toHaveLength(4);
   });
 });
 

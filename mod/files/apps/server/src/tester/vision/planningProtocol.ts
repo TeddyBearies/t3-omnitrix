@@ -14,6 +14,8 @@ export interface PlannedFlow {
   readonly requiresAction?: boolean;
   /** Text that proves the check passed. */
   readonly expectedText?: string;
+  /** The person wrote what should happen here, so breaking it is a bug and not an opinion. */
+  readonly statedByUser?: boolean;
 }
 
 /** Actions that could change something in the app, refused when the test may only look. */
@@ -58,6 +60,8 @@ export type PlannedAction =
       readonly expected: string;
       readonly actual: string;
       readonly severity: "blocker" | "high" | "medium" | "low";
+      /** What the goal asks for was tried and didn't happen. */
+      readonly failsGoal: boolean;
       readonly rationale: string;
     }
   | {
@@ -162,8 +166,11 @@ export function buildDiffSuggestions(
  * Synthesizes 1..N focused flows for a run based on `runMode` and `viewport`.
  */
 export function synthesizeRunFlows(setup: TesterSetup): PlannedFlow[] {
-  const viewports: ReadonlyArray<"desktop" | "mobile-web"> =
-    setup.viewport === "both"
+  // A phone has one screen size: its own.
+  const phone = setup.surfaceKind === "ios" || setup.surfaceKind === "android";
+  const viewports: ReadonlyArray<"desktop" | "mobile-web"> = phone
+    ? ["desktop"]
+    : setup.viewport === "both"
       ? ["desktop", "mobile-web"]
       : [setup.viewport === "mobile-web" ? "mobile-web" : "desktop"];
 
@@ -181,6 +188,7 @@ export function synthesizeRunFlows(setup: TesterSetup): PlannedFlow[] {
           setup.successCriteria.trim() || expectedText || "It works as described, without errors.",
         viewport: vp,
         requiresAction: true,
+        statedByUser: true,
         // One text can't prove several different checks.
         ...(checks.length === 1 && expectedText ? { expectedText } : {}),
       })),
@@ -198,6 +206,7 @@ export function synthesizeRunFlows(setup: TesterSetup): PlannedFlow[] {
         "Goal completes with expected visible state and no runtime errors.",
       viewport: vp,
       requiresAction: true,
+      statedByUser: true,
       ...(expectedText ? { expectedText } : {}),
     }));
   }
@@ -294,7 +303,8 @@ export async function planNextAction(input: {
         ]),
     '  {"type":"scroll","direction":"down"|"up","amountPx":400,"rationale":"why"}',
     '  {"type":"verify","assertion":"what passed","expectedText":"exact visible text","rationale":"why"}',
-    '  {"type":"report_defect","title":"short bug","expected":"expected","actual":"observed","severity":"blocker"|"high"|"medium"|"low","rationale":"why"}',
+    '  {"type":"report_defect","title":"short bug","expected":"expected","actual":"observed","severity":"blocker"|"high"|"medium"|"low","failsGoal":true|false,"rationale":"why"}',
+    "  failsGoal is true only when you tried what the goal asks for and it did not happen. Use false for anything else you notice, and for matters of taste.",
     '  {"type":"takeover","reason":"captcha_or_2fa"|"sensitive_input","message":"why human help is needed","rationale":"why"}',
     '  {"type":"done","summary":"short verdict","rationale":"why"}',
   ].join("\n");
@@ -402,6 +412,7 @@ export async function planNextAction(input: {
               : input.flow.expectedAssertion,
           actual: typeof obj.actual === "string" ? obj.actual.slice(0, 500) : obj.title,
           severity,
+          failsGoal: obj.failsGoal === true,
           rationale,
         };
       }

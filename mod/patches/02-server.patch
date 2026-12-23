@@ -97,6 +97,26 @@ index 859beb21d354a8e92776d0b94a17a316614c6934..4a1dbb1775c7fdd3b2146d59fc753e7e
    [WS_METHODS.assetsCreateUrl]: AuthOrchestrationReadScope,
    [WS_METHODS.assetsPersistChatAttachments]: AuthOrchestrationOperateScope,
    [WS_METHODS.attachmentsCreateUploadUrl]: AuthOrchestrationOperateScope,
+diff --git a/apps/server/src/device/AgentDeviceTarget.ts b/apps/server/src/device/AgentDeviceTarget.ts
+index db3e2819f20df41854149e33c6895f2348cdb658..71b9569fceedc6132b0ae526d62cab7f23660fb2 100644
+--- a/apps/server/src/device/AgentDeviceTarget.ts
++++ b/apps/server/src/device/AgentDeviceTarget.ts
+@@ -1,4 +1,4 @@
+-import { DeviceOperationError } from "@t3tools/contracts";
++import { DeviceOperationError, type DeviceSummary } from "@t3tools/contracts";
+ import * as Digest from "effect/crypto/Digest";
+ import * as Duration from "effect/Duration";
+ import * as Effect from "effect/Effect";
+@@ -98,3 +98,9 @@ export const releaseAgentDeviceSession =
+           new DeviceOperationError({ operation: "close", reason: "request_failed", cause }),
+       ),
+     );
++
++export function agentDeviceTargetArgs(device: DeviceSummary): ReadonlyArray<string> {
++  return device.platform === "ios"
++    ? ["--platform", "ios", "--udid", device.id]
++    : ["--platform", "android", "--serial", device.id];
++}
 diff --git a/apps/server/src/environment/ServerEnvironment.ts b/apps/server/src/environment/ServerEnvironment.ts
 index a9dfdcb6e60486290eee95367d1d56005a4c2443..c4906ccd2629df89d0248f957501a6c45382f46c 100644
 --- a/apps/server/src/environment/ServerEnvironment.ts
@@ -340,6 +360,30 @@ index 9a7142cea3dfa296daae309be5bc13e459e36d9c..d5720ec6ae8f57925bc010e1aeddb55a
            capabilities: scope.capabilities,
          },
        };
+diff --git a/apps/server/src/mcp/toolkits/device/handlers.ts b/apps/server/src/mcp/toolkits/device/handlers.ts
+index 099a9bae9e2d3225d5dddd8006d7107995bc890e..88bed3ce910ff5c5f55514ecc16d36870e17f7ad 100644
+--- a/apps/server/src/mcp/toolkits/device/handlers.ts
++++ b/apps/server/src/mcp/toolkits/device/handlers.ts
+@@ -11,18 +11,13 @@ import {
+ } from "@t3tools/contracts";
+ import * as Effect from "effect/Effect";
+ import * as Option from "effect/Option";
++import { agentDeviceTargetArgs } from "../../../device/AgentDeviceTarget.ts";
+ import * as DeviceService from "../../../device/DeviceService.ts";
+ import { threadWorkspaceRoot } from "../../../project/threadWorkspaceRoot.ts";
+ import * as McpInvocationContext from "../../McpInvocationContext.ts";
+ import * as McpToolAccess from "../../McpToolAccess.ts";
+ import { DeviceScreenshotToolkit, DeviceStandardToolkit, DeviceToolkit } from "./tools.ts";
+ 
+-function agentDeviceTargetArgs(device: DeviceSummary): ReadonlyArray<string> {
+-  return device.platform === "ios"
+-    ? ["--platform", "ios", "--udid", device.id]
+-    : ["--platform", "android", "--serial", device.id];
+-}
+-
+ const shellWord = (value: string) =>
+   /^[a-zA-Z0-9_./:-]+$/.test(value) ? value : "'" + value.replaceAll("'", "'\"'\"'") + "'";
+ 
 diff --git a/apps/server/src/observability/RpcInstrumentation.ts b/apps/server/src/observability/RpcInstrumentation.ts
 index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..fd76b49da6f269fed522c468fac26dbb8d034a9e 100644
 --- a/apps/server/src/observability/RpcInstrumentation.ts
@@ -4169,7 +4213,7 @@ index c96497c76a2c3f86de29ea35a31648ec896cc336..35933c4ea0c405db0391e6e0769adc2c
    Layer.mock(SourceControlDiscovery.SourceControlDiscovery)({}),
    Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
 diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
-index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a4ad4b447 100644
+index 7b4c232b92680e2d8f80199b61bfa58484f28d05..3a82b8fa0675320f553258a6a0c3ae049233b52e 100644
 --- a/apps/server/src/ws.ts
 +++ b/apps/server/src/ws.ts
 @@ -1,4 +1,10 @@
@@ -4284,7 +4328,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
        const checkpointDiffQuery = yield* CheckpointDiffQuery.CheckpointDiffQuery;
        const nativeChildWork = yield* NativeChildWorkQuery.NativeChildWorkQuery;
        const keybindings = yield* Keybindings.Keybindings;
-@@ -1553,6 +1581,111 @@ export const layerWsRpc = (
+@@ -1553,6 +1581,112 @@ export const layerWsRpc = (
        const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
        const npmRelease = yield* NpmRelease.NpmRelease;
        const config = yield* ServerConfig.ServerConfig;
@@ -4359,6 +4403,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
 +                    messageId: msg.messageId,
 +                    text: msg.text,
 +                    attachments: [],
++                    ...(msg.modelSelection ? { modelSelection: msg.modelSelection } : {}),
 +                    dispatchMode: { type: "queue_after_active" },
 +                    createdBy: "user",
 +                    creationSource: "web",
@@ -4375,7 +4420,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
 +                  commandId: launch.commandId,
 +                  projectId: t.projectId,
 +                  title: "Fix bugs found by Juryrigg",
-+                  modelSelection: t.modelSelection,
++                  modelSelection: launch.modelSelection,
 +                  runtimeMode: t.runtimeMode,
 +                  interactionMode: "default",
 +                  workspaceStrategy: t.worktreePath
@@ -4396,7 +4441,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
        const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
        const storageCleanup = yield* StorageCleanup.StorageCleanup;
        const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
-@@ -2338,6 +2471,12 @@ export const layerWsRpc = (
+@@ -2338,6 +2472,12 @@ export const layerWsRpc = (
            providerSessionManager.subscribePromptSuggestion(input.threadId),
          [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
            scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
@@ -4409,7 +4454,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
          [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
          [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
            Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
-@@ -2747,6 +2886,172 @@ export const layerWsRpc = (
+@@ -2747,6 +2887,172 @@ export const layerWsRpc = (
          [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
          [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
          [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
@@ -4582,7 +4627,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
          [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
          [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
          [WS_METHODS.serverReportClientActivity]: (input, metadata) =>
-@@ -3012,6 +3317,17 @@ export const layerWsRpc = (
+@@ -3012,6 +3318,17 @@ export const layerWsRpc = (
                  }),
              ),
            ),
@@ -4600,7 +4645,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
          [WS_METHODS.projectsReadFile]: (input) =>
            workspaceFileSystem.readFile(input).pipe(
              Effect.mapError(
-@@ -3067,6 +3383,17 @@ export const layerWsRpc = (
+@@ -3067,6 +3384,17 @@ export const layerWsRpc = (
          [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,
          [WS_METHODS.agentSessionsImport]: (input) =>
            agentSessionImporter.importRecentAgentThreads(input),
@@ -4618,7 +4663,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
          [WS_METHODS.assetsCreateUrl]:
            /* Request instrumentation already owns the span; keep this helper in that context. */
            Effect.fnUntraced(function* (input) {
-@@ -3287,6 +3614,67 @@ export const layerWsRpc = (
+@@ -3287,6 +3615,67 @@ export const layerWsRpc = (
                (unsubscribe) => Effect.sync(unsubscribe),
              ),
            ),
@@ -4686,7 +4731,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
          [WS_METHODS.previewOpen]: (input) => previewManager.open(input),
          [WS_METHODS.previewResize]: (input) => previewManager.resize(input),
          [WS_METHODS.previewAdjust]: (input) => previewManager.adjust(input),
-@@ -3609,8 +3997,15 @@ export const WS_RPC_SERVER_OPTIONS = {
+@@ -3609,8 +3998,15 @@ export const WS_RPC_SERVER_OPTIONS = {
  export const layer = Layer.unwrap(
    Effect.gen(function* () {
      const serverBrowser = yield* ServerBrowser.ServerBrowser;
@@ -4702,7 +4747,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
      const pullRequests = yield* PullRequestService.PullRequestService;
      const issues = yield* IssueService.IssueService;
      const threadIssues = yield* ThreadIssueService.ThreadIssueService;
-@@ -3693,6 +4088,7 @@ export const layer = Layer.unwrap(
+@@ -3693,6 +4089,7 @@ export const layer = Layer.unwrap(
                serverBrowser,
                reportProfiles,
                readSettingsClient(url.value),
@@ -4710,7 +4755,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
              ).pipe(
                Layer.provideMerge(RpcSerialization.layerJson),
                // Handler-context reporters see only request defects, not server-wide defects.
-@@ -3701,6 +4097,9 @@ export const layer = Layer.unwrap(
+@@ -3701,6 +4098,9 @@ export const layer = Layer.unwrap(
                Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
                Layer.provide(ProviderMaintenanceRunner.layer),
                Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
@@ -4720,7 +4765,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
                Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
                // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
                Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
-@@ -3771,4 +4170,12 @@ export const layer = Layer.unwrap(
+@@ -3771,4 +4171,12 @@ export const layer = Layer.unwrap(
        ),
      );
    }),
