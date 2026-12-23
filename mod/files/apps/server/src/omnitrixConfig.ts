@@ -6,6 +6,9 @@ import * as path from "node:path";
 
 export type OmnitrixPresetId = "full" | "essentials" | "vanilla" | "custom";
 
+const TESTER_KEEP_RECORDINGS = ["all", "month", "week"] as const;
+export type TesterKeepRecordings = (typeof TESTER_KEEP_RECORDINGS)[number];
+
 export interface OmnitrixServerModules {
   readonly flyingWatch: { readonly enabled: boolean };
   readonly notchHud: {
@@ -36,6 +39,8 @@ export interface OmnitrixServerModules {
     readonly desktopLiveView: boolean;
     /** Whether a thread's agent may start a test. */
     readonly agentTests: boolean;
+    /** How long the pictures a test saves are kept. Results stay either way. */
+    readonly keepRecordings: TesterKeepRecordings;
   };
   readonly promptEnhancer: { readonly enabled: boolean };
   readonly previewStudio: {
@@ -232,6 +237,7 @@ export type OmnitrixServerConfigPatch = {
               readonly enabled?: boolean | undefined;
               readonly desktopLiveView?: boolean | undefined;
               readonly agentTests?: boolean | undefined;
+              readonly keepRecordings?: TesterKeepRecordings | undefined;
             }
           | undefined;
         readonly promptEnhancer?: { readonly enabled?: boolean | undefined } | undefined;
@@ -289,7 +295,12 @@ export function createDefaultOmnitrixServerConfig(
       openDesignStudio: { enabled: power, autoStartHeadlessDaemon: power },
       brainstorm: { enabled: power },
       desktopControl: { enabled: false, ownScreen: true, replaceProviderTools: true },
-      appTester: { enabled: power, desktopLiveView: power, agentTests: true },
+      appTester: {
+        enabled: power,
+        desktopLiveView: power,
+        agentTests: true,
+        keepRecordings: "all",
+      },
       promptEnhancer: { enabled: mod },
       previewStudio: { enabled: mod, autoApplyLiveCode: false },
       inlineMediaAndReasoning: { enabled: mod },
@@ -559,6 +570,9 @@ function normalizeOmnitrixServerConfig(raw: unknown): OmnitrixServerConfig {
           def.modules.appTester.desktopLiveView,
         ),
         agentTests: asBool(asObj(m.appTester).agentTests, def.modules.appTester.agentTests),
+        keepRecordings:
+          TESTER_KEEP_RECORDINGS.find((value) => value === asObj(m.appTester).keepRecordings) ??
+          def.modules.appTester.keepRecordings,
       },
       promptEnhancer: { enabled: asBool(pe["enabled"], def.modules.promptEnhancer.enabled) },
       previewStudio: {
@@ -707,6 +721,9 @@ export function updateOmnitrixServerConfig(
                 current.modules.appTester.desktopLiveView,
               agentTests:
                 patch.modules?.appTester?.agentTests ?? current.modules.appTester.agentTests,
+              keepRecordings:
+                patch.modules?.appTester?.keepRecordings ??
+                current.modules.appTester.keepRecordings,
             },
             promptEnhancer: {
               enabled:

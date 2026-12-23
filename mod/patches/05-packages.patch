@@ -1320,7 +1320,7 @@ index 446d4f1f318496b5ec0747b1eac33875d557122e..df9669bdcca448de48f451d25620ccad
  export const ServerProviderResetCreditOption = Schema.Struct({
    creditId: TrimmedNonEmptyString,
 diff --git a/packages/contracts/src/rpc.ts b/packages/contracts/src/rpc.ts
-index 41733dae5641731176842e06382d42ebc9b2644b..afaf8ddfbd429c34f351773de93f766fc156147c 100644
+index 41733dae5641731176842e06382d42ebc9b2644b..c390db93f59639ea1b0fe24941fbcf2365ad603b 100644
 --- a/packages/contracts/src/rpc.ts
 +++ b/packages/contracts/src/rpc.ts
 @@ -1,3 +1,4 @@
@@ -1484,7 +1484,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..afaf8ddfbd429c34f351773de93f766f
    scheduledTasksUpsert: "scheduledTasks.upsert",
    scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
    scheduledTasksDelete: "scheduledTasks.delete",
-@@ -1058,6 +1147,661 @@ const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGen
+@@ -1058,6 +1147,670 @@ const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGen
    error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
  });
  
@@ -1658,9 +1658,17 @@ index 41733dae5641731176842e06382d42ebc9b2644b..afaf8ddfbd429c34f351773de93f766f
 +      enabled: Schema.Boolean,
 +      desktopLiveView: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
 +      agentTests: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
++      keepRecordings: Schema.Literals(["all", "month", "week"]).pipe(
++        Schema.withDecodingDefaultKey(Effect.succeed("all" as const)),
++      ),
 +    }).pipe(
 +      Schema.withDecodingDefaultKey(
-+        Effect.succeed({ enabled: false, desktopLiveView: true, agentTests: true }),
++        Effect.succeed({
++          enabled: false,
++          desktopLiveView: true,
++          agentTests: true,
++          keepRecordings: "all" as const,
++        }),
 +      ),
 +    ),
 +    promptEnhancer: Schema.Struct({ enabled: Schema.Boolean }),
@@ -1766,6 +1774,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..afaf8ddfbd429c34f351773de93f766f
 +              enabled: Schema.optional(Schema.Boolean),
 +              desktopLiveView: Schema.optional(Schema.Boolean),
 +              agentTests: Schema.optional(Schema.Boolean),
++              keepRecordings: Schema.optional(Schema.Literals(["all", "month", "week"])),
 +            }),
 +          ),
 +          promptEnhancer: Schema.optional(
@@ -2146,7 +2155,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..afaf8ddfbd429c34f351773de93f766f
  const WsServerPrepareTriageRpc = Rpc.make(WS_METHODS.serverPrepareTriage, {
    payload: ServerPrepareTriageInput,
    success: ServerPrepareTriageResult,
-@@ -1540,6 +2284,12 @@ const WsProjectsListIgnoredFilesRpc = Rpc.make(WS_METHODS.projectsListIgnoredFil
+@@ -1540,6 +2293,12 @@ const WsProjectsListIgnoredFilesRpc = Rpc.make(WS_METHODS.projectsListIgnoredFil
    error: Schema.Union([ProjectListEntriesError, EnvironmentAuthorizationError]),
  });
  
@@ -2159,7 +2168,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..afaf8ddfbd429c34f351773de93f766f
  const WsProjectsReadFileRpc = Rpc.make(WS_METHODS.projectsReadFile, {
    payload: ProjectReadFileInput,
    success: ProjectReadFileResult,
-@@ -1610,6 +2360,43 @@ const WsAgentSessionsImportRpc = Rpc.make(WS_METHODS.agentSessionsImport, {
+@@ -1610,6 +2369,43 @@ const WsAgentSessionsImportRpc = Rpc.make(WS_METHODS.agentSessionsImport, {
    ]),
  });
  
@@ -2203,7 +2212,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..afaf8ddfbd429c34f351773de93f766f
  const WsAssetsCreateUrlRpc = Rpc.make(WS_METHODS.assetsCreateUrl, {
    payload: AssetCreateUrlInput,
    success: AssetCreateUrlResult,
-@@ -2173,6 +2960,40 @@ const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe
+@@ -2173,6 +2969,40 @@ const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe
    stream: true,
  });
  
@@ -2244,7 +2253,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..afaf8ddfbd429c34f351773de93f766f
  const WsScheduledTasksUpsertRpc = Rpc.make(WS_METHODS.scheduledTasksUpsert, {
    payload: ScheduledTaskUpsertInput,
    success: ScheduledTaskMutationResult,
-@@ -2326,11 +3147,29 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2326,11 +3156,29 @@ export const WsRpcGroup = RpcGroup.make(
    WsServerRetryResourceTelemetryRpc,
    WsServerCheckOtlpEndpointRpc,
    WsServerListTextGeneratorModelsRpc,
@@ -2274,7 +2283,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..afaf8ddfbd429c34f351773de93f766f
    WsScheduledTasksUpsertRpc,
    WsScheduledTasksSetEnabledRpc,
    WsScheduledTasksDeleteRpc,
-@@ -2392,6 +3231,7 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2392,6 +3240,7 @@ export const WsRpcGroup = RpcGroup.make(
    WsSubscribeProjectClonesRpc,
    WsProjectsListEntriesRpc,
    WsProjectsListIgnoredFilesRpc,
@@ -2282,7 +2291,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..afaf8ddfbd429c34f351773de93f766f
    WsProjectsReadFileRpc,
    WsProjectsSearchContentsRpc,
    WsProjectsSearchEntriesRpc,
-@@ -2405,6 +3245,12 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2405,6 +3254,12 @@ export const WsRpcGroup = RpcGroup.make(
    WsFilesystemGetMetadataRpc,
    WsAgentSessionsScanRpc,
    WsAgentSessionsImportRpc,
@@ -2295,7 +2304,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..afaf8ddfbd429c34f351773de93f766f
    WsAssetsCreateUrlRpc,
    WsAssetsPersistChatAttachmentsRpc,
    WsAttachmentsCreateUploadUrlRpc,
-@@ -2450,6 +3296,43 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2450,6 +3305,43 @@ export const WsRpcGroup = RpcGroup.make(
    WsPreviewReportProfilesRpc,
    WsPreviewReportStatusRpc,
    WsSubscribePreviewEventsRpc,

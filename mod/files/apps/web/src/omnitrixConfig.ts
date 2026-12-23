@@ -42,6 +42,10 @@ export interface OmnitrixServerModules {
   readonly appTester: {
     readonly enabled: boolean;
     readonly desktopLiveView: boolean;
+    /** Whether a thread's agent may start a test. */
+    readonly agentTests: boolean;
+    /** How long the pictures a test saves are kept. */
+    readonly keepRecordings: "all" | "month" | "week";
   };
   readonly promptEnhancer: { readonly enabled: boolean };
   readonly previewStudio: {
@@ -100,7 +104,12 @@ export function createDefaultOmnitrixConfig(
       openDesignStudio: { enabled: power, autoStartHeadlessDaemon: power },
       brainstorm: { enabled: power },
       desktopControl: { enabled: false, ownScreen: true, replaceProviderTools: true },
-      appTester: { enabled: power, desktopLiveView: power },
+      appTester: {
+        enabled: power,
+        desktopLiveView: power,
+        agentTests: true,
+        keepRecordings: "all",
+      },
       promptEnhancer: { enabled: mod },
       previewStudio: { enabled: mod, autoApplyLiveCode: false },
       inlineMediaAndReasoning: { enabled: mod },

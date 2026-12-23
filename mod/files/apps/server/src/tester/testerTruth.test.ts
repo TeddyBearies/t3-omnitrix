@@ -884,7 +884,9 @@ describe("looking for the app", () => {
     } as unknown as TesterHostBridge;
     const service = new TesterService(dir, () => true);
     const found: TesterState[] = [];
-    service.subscribe(threadId, ({ state }) => found.push(state));
+    service.subscribe(threadId, ({ state }) => {
+      if (state) found.push(state);
+    });
 
     const first = await service.open(threadId, host);
     expect(first).toMatchObject({ looking: true, targets: [] });

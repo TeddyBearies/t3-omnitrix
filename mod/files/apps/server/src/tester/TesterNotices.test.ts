@@ -43,7 +43,7 @@ describe("what is said about a test outside its panel", () => {
   });
 
   it("counts only proven bugs once done, then goes quiet", () => {
-    const done = state([run({ phase: "completed", outcome: "failed", finishedAt: 1_000 })], null);
+    const done = state([run({ phase: "completed", outcome: "findings", finishedAt: 1_000 })], null);
     expect(noticeFor("t", done, null, 2_000)).toMatchObject({ kind: "done", bugs: 1 });
     expect(noticeFor("t", done, null, 1_001 + DONE_NOTICE_MS)).toBeNull();
   });

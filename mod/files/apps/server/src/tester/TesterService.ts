@@ -540,6 +540,8 @@ export class TesterService {
     }
 
     switch (action._tag) {
+      case "answerAgent":
+        throw new Error("Approvals for an agent's test are answered by the server that asked.");
       case "profile": {
         const settings = this.store.readProjectSettings(host.projectId);
         const filtered = settings.profiles.filter((p) => p.name !== action.name);
@@ -671,6 +673,7 @@ export class TesterService {
   ): Promise<void> {
     const journal = this.store.readJournal(threadId, this.activeRuns.get(threadId)?.runId ?? null);
     if (journal.runs.some((r) => r.id === runId)) return; // Idempotent duplicate start
+    this.store.sweepRecordings(Date.now());
     if (this.activeRuns.has(threadId)) {
       throw new Error("Stop the active test run before starting another.");
     }

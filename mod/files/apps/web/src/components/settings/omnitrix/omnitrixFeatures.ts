@@ -781,7 +781,32 @@ export const OMNITRIX_FEATURES: ReadonlyArray<OmnitrixFeature> = [
       "loop",
     ],
     enabled: moduleBinding("appTester", "enabled"),
-    options: [],
+    options: [
+      {
+        kind: "switch",
+        id: "testerAgentTests",
+        section: "Agents",
+        label: "Agents can start tests",
+        description:
+          "A thread's agent can test the app it's building. Subscription models start right away and use your plan's limits. Models billed to an API account always ask you first.",
+        keywords: ["agent", "automatic", "cost", "subscription", "api"],
+        binding: moduleBinding("appTester", "agentTests"),
+      },
+      {
+        kind: "choice",
+        id: "testerKeepRecordings",
+        section: "Storage",
+        label: "Keep pictures from tests",
+        description: "Results and bugs stay either way. Older pictures go when a test starts.",
+        keywords: ["recordings", "screenshots", "storage", "delete", "retention"],
+        choices: [
+          { value: "all", label: "Last 20 runs", hint: "Per thread" },
+          { value: "month", label: "30 days" },
+          { value: "week", label: "7 days" },
+        ],
+        binding: moduleBinding("appTester", "keepRecordings") as FeatureBinding<string>,
+      },
+    ],
   },
   {
     id: "testerLiveView",

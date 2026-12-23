@@ -67,7 +67,7 @@ interface Pending {
   readonly threadId: string;
   readonly host: TesterHostBridge;
   readonly setup: TesterSetup;
-  readonly billing: Billing;
+  readonly billing: Billing | null;
   readonly at: number;
   readonly timer: ReturnType<typeof setTimeout>;
 }
@@ -81,15 +81,18 @@ export class AgentTests {
   /** How each thread's last agent test is paid for, for the line that says so. */
   private readonly billed = new Map<string, Billing | null>();
 
-  constructor(
-    private readonly tester: TesterService,
-    private readonly options: {
-      readonly enabled: () => boolean;
-      readonly billing: (model: ModelSelection) => Promise<Billing>;
-      readonly newId: () => string;
-      readonly approvalTimeoutMs?: number;
-    },
-  ) {}
+  private readonly tester: TesterService;
+  private readonly options: {
+    readonly enabled: () => boolean;
+    readonly billing: (model: ModelSelection) => Promise<Billing>;
+    readonly newId: () => string;
+    readonly approvalTimeoutMs?: number;
+  };
+
+  constructor(tester: TesterService, options: AgentTests["options"]) {
+    this.tester = tester;
+    this.options = options;
+  }
 
   onChange(listener: () => void): () => void {
     this.listeners.add(listener);

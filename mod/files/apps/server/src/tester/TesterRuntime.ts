@@ -77,6 +77,9 @@ export const make = Effect.gen(function* () {
 
   const tester = new TesterService(config.stateDir, () => appTester().enabled);
   offerTesterTool(() => appTester().enabled && appTester().agentTests);
+  tester.store.keepRecordingDays = () =>
+    ({ all: null, month: 30, week: 7 })[appTester().keepRecordings];
+  tester.store.sweepRecordings(yield* Clock.currentTimeMillis);
   yield* Effect.addFinalizer(() => Effect.promise(() => tester.shutdown()));
 
   const billing = (model: ModelSelection): Promise<Billing> =>

@@ -5,10 +5,11 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
+  readdirSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -131,6 +132,27 @@ export class RunBundleStore {
 
   constructor(stateDir: string) {
     this.stateDir = stateDir;
+  }
+
+  /** How many days a test's pictures are kept. Null keeps them while the run is listed. */
+  keepRecordingDays: () => number | null = () => null;
+
+  /** Deletes pictures older than the person asked to keep. Results and bugs stay. */
+  sweepRecordings(now: number): void {
+    const days = this.keepRecordingDays();
+    if (days === null) return;
+    const cutoff = now - days * 86_400_000;
+    const list = (dir: string) => (existsSync(dir) ? readdirSync(dir) : []);
+    const threads = join(this.stateDir, "tester-runs", "threads");
+    for (const thread of list(threads)) {
+      const runs = join(threads, thread, "runs");
+      for (const run of list(runs)) {
+        const frames = join(runs, run, "frames");
+        if (existsSync(frames) && statSync(frames).mtimeMs < cutoff) {
+          rmSync(frames, { recursive: true, force: true });
+        }
+      }
+    }
   }
 
   private threadDir(threadId: string): string {

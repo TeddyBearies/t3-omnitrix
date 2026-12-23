@@ -557,7 +557,7 @@ function FeaturesPage({ controller }: { readonly controller: OmnitrixSettingsCon
               .map((feature) => (
                 <FeatureCard key={feature.id} controller={controller} feature={feature}>
                   {feature.id === "testerCore" && isFeatureEnabled(feature, controller.state) ? (
-                    <OmnitrixTesterSection />
+                    <OmnitrixTesterSection environmentId={controller.environmentId} />
                   ) : null}
                   {feature.id === "desktopControl" &&
                   isFeatureEnabled(feature, controller.state) ? (

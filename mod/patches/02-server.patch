@@ -3493,7 +3493,7 @@ index 91ef48adae53eda3d9f0927d6b587ba7cafac349..d99b6044f5946acbb0808d3f807e9250
            .moveThreadTasks({ threadIds: [...moveSet.keys()], projectId })
            .pipe(Effect.mapError(fail("Could not move the thread's scheduled tasks.")));
 diff --git a/apps/server/src/provider/AgentContextBudget.test.ts b/apps/server/src/provider/AgentContextBudget.test.ts
-index c0a11aa3e6114caf1347a36bbb3a107fe7982124..85bee8c840ce00c264f397878029e4585d7849cb 100644
+index c0a11aa3e6114caf1347a36bbb3a107fe7982124..07ff54e62443b9772208a482261a10316a02f3ca 100644
 --- a/apps/server/src/provider/AgentContextBudget.test.ts
 +++ b/apps/server/src/provider/AgentContextBudget.test.ts
 @@ -10,6 +10,8 @@ import { McpServer } from "effect/ai";
@@ -3505,12 +3505,16 @@ index c0a11aa3e6114caf1347a36bbb3a107fe7982124..85bee8c840ce00c264f397878029e458
  import { DeviceService } from "../device/DeviceService.ts";
  import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
  import { GitManager } from "../git/GitManager.ts";
-@@ -54,6 +56,8 @@ import budget from "./agentContextBudget.json" with { type: "json" };
+@@ -54,6 +56,12 @@ import budget from "./agentContextBudget.json" with { type: "json" };
  // Registration only stores tool definitions, so the handlers' services are never called.
  const toolHandlerServices = Layer.mergeAll(
    Layer.mock(AssetSigner)({}),
 +  Layer.mock(DesktopControl)({}),
-+  Layer.mock(TesterRuntime)({}),
++  Layer.mock(TesterRuntime)({
++    tester: {} as never,
++    agentTests: {} as never,
++    watchNotices: () => () => undefined,
++  }),
    Layer.mock(DeviceService)({}),
    Layer.mock(DocumentText)({}),
    Layer.mock(EnvironmentThemeService)({}),
@@ -4572,7 +4576,7 @@ index 8c3121aed6dbbec9046625bc4ed33efce816b181..4dea41f7374cb21160940e0857d27d63
          }),
        catch: (cause) =>
 diff --git a/apps/server/src/ws.test.ts b/apps/server/src/ws.test.ts
-index c96497c76a2c3f86de29ea35a31648ec896cc336..bc3d815c26770ac1760cafe26e3cf828cd8785cd 100644
+index c96497c76a2c3f86de29ea35a31648ec896cc336..e950fb6b33c17abad87d053992396d5cf44e52b2 100644
 --- a/apps/server/src/ws.test.ts
 +++ b/apps/server/src/ws.test.ts
 @@ -100,6 +100,8 @@ import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
@@ -4592,16 +4596,20 @@ index c96497c76a2c3f86de29ea35a31648ec896cc336..bc3d815c26770ac1760cafe26e3cf828
  import * as SessionStore from "./auth/SessionStore.ts";
  import * as SourceControlDiscovery from "./sourceControl/SourceControlDiscovery.ts";
  import * as SourceControlRepositoryService from "./sourceControl/SourceControlRepositoryService.ts";
-@@ -847,6 +850,8 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
+@@ -847,6 +850,12 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
    Layer.mock(PairingGrantStore.PairingGrantStore)({}),
    Layer.mock(PeerLinks.PeerLinks)({}),
    Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
 +  Layer.mock(DesktopControl.DesktopControl)({ settingsChanged: Effect.void }),
-+  Layer.mock(TesterRuntime.TesterRuntime)({ tester: { shutdown: async () => {} } as never }),
++  Layer.mock(TesterRuntime.TesterRuntime)({
++    tester: { shutdown: async () => {} } as never,
++    agentTests: {} as never,
++    watchNotices: () => () => undefined,
++  }),
    Layer.mock(PortScanner.PortDiscovery)({ trackAgent: () => () => undefined }),
    Layer.mock(PreviewManager.PreviewManager)({}),
    Layer.mock(ProcessDiagnostics.ProcessDiagnostics)({}),
-@@ -879,6 +884,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
+@@ -879,6 +888,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
    Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({}),
    Layer.mock(ServerSelfUpdate.ServerSelfUpdate)({}),
    Layer.mock(NpmRelease.NpmRelease)({}),
