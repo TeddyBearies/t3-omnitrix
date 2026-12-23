@@ -1791,8 +1791,8 @@
     },
     {
       "path": "apps/web/src/components/tester/setup/SetupFlow.tsx",
-      "sha256": "81527884c3aaffdfef6ed86fe3067ffd1528cf295e8106cda6598fe97cfe5c45",
-      "bytes": 17786
+      "sha256": "db53ea235bd202a34ee7504899799c77279f70158a2d261b7c74a441736e777c",
+      "bytes": 18121
     },
     {
       "path": "apps/web/src/components/tester/setup/TesterStep.tsx",
@@ -1991,8 +1991,8 @@
     },
     {
       "path": "docs/user/tester.md",
-      "sha256": "3294b798f557be1eb359713059d6b0a5547b2a174ee17c16170a97b2ef096ef1",
-      "bytes": 5522
+      "sha256": "fe79a9937d6c700a05096455009c03ffd50ab258d7925f8ce2ebcfe6547656b0",
+      "bytes": 7584
     },
     {
       "path": "packages/client-runtime/src/providerImport/providerImport.logic.test.ts",

@@ -7,7 +7,7 @@
 1. Enable **Juryrigg Tester** in **Settings → Omnitrix → Features** _(enabled automatically in the **Full** preset; off in **Essentials** and **Vanilla**)_.
 2. Open any thread with a running dev server and click the **Juryrigg Tester** mask icon in the thread toolbar (or press `⌘⌥Y` / `Ctrl+Alt+Y`).
 3. Go around the dial. Its five questions (App, Goal, Tester, AI, Rules) already hold a suggested answer, and you can open them in any order. Whatever still needs you is marked **Next**. **Use recommended for the rest** accepts everything else.
-4. Click **Start test** and watch the app live. Juryrigg's red pointer shows where it is and what it's doing.
+4. Click **Start test** and watch the app live. Juryrigg's pointer shows where it is and what it's doing: blue while it works, green when a check passes, red when it finds a bug, and amber when it's unsure or needs you.
 
 The panel opens right away and keeps looking for running apps in the background. Each chat keeps its own place, so you can switch to another chat and come back, also while a test runs.
 
@@ -20,7 +20,37 @@ Juryrigg uses a modular adapter registry so every engine and target shares the s
   - **Workspace mode:** Preserves your workspace `playwright.config.*`, fixtures, projects, and retries while streaming test steps, failure screenshots, and traces into the Ticket Board.
   - **Watch live mode:** Runs single-worker cooperative Chromium testing bound to T3's live stage with pause and takeover support.
 - **Combined Sweep (`combined`):** Runs Vision AI exploration alongside your workspace Playwright suite into one unified ticket board.
-- **Targets:** Desktop Web (`1280×800`), Mobile Web (`390×844` with overflow/clipped-control checks), Electron CDP (`--remote-debugging-port=9222`), and Tauri apps through their dev address. On an iOS Simulator or Android Emulator the AI tester opens your app, taps through it and shows the phone live in Juryrigg. Give it the app's bundle or package name, and a build-and-install command if you want each re-test to use your newest code. It can also run your saved Maestro flows or Android Journeys, or read a Firebase App Testing report. Phones use T3's device support, so turn that on in the Device panel first. Any other test command can run through **Your own command**. Stagehand and native desktop apps aren't supported yet.
+- **Targets:** Desktop Web (`1280×800`), Mobile Web (`390×844` with overflow/clipped-control checks), Electron CDP (`--remote-debugging-port=9222`), and Tauri apps through their dev address. On an iOS Simulator or Android Emulator the AI tester opens your app, taps through it and shows the phone live in Juryrigg. Give it the app's bundle or package name, and a build-and-install command if you want each re-test to use your newest code. It can also run your saved Maestro flows or Android Journeys, or read a Firebase App Testing report. Phones use T3's device support, so turn that on in the Device panel first. Any other test command can run through **Your own command**. Stagehand isn't supported as its own tester yet.
+
+## Desktop apps (early)
+
+When a project builds a desktop app (a Tauri app, or a Mac app with an Xcode project), **App** offers that app's own window. The AI tester reads and clicks it through Desktop control, which has to be on: **Settings → Omnitrix → Features → Desktop control**. Start the app first. The screen has to be unlocked, because nothing can be clicked while it's locked. A re-test looks at the app that's running, so your coding agent is told to rebuild and relaunch it after a fix.
+
+## Phone apps (early)
+
+**App → Phone app** lists what's still missing on this computer: T3's phone tools, then a running emulator or simulator. Juryrigg never installs or accepts anything for you. On Windows and Linux, an iPhone needs your own Mac or Expo's cloud.
+
+## Watching
+
+Browser and device screens are live. Where there's no live tab (Playwright one test at a time, a desktop window) the panel shows fresh pictures instead, and stops while a password field is on screen.
+
+## Your project's own testers
+
+Put a file in `.omnitrix/testers/` to add a card under **Tester**, or use **Add a tester** there:
+
+```json
+{ "name": "Checkout smoke test", "command": "npm run smoke", "results": "reports/junit.xml" }
+```
+
+`results` is optional. With a JUnit report, each failed test is listed as its own bug. A command that comes from the project's files runs only after you allow it, and asks again if it changes.
+
+## Agents can start tests
+
+A thread's agent can test the app it's building, using the setup you last saved in that thread. Subscription models start right away and use your plan's limits. Models billed to an API account always ask you first. Tests an agent starts only run on apps on this computer, and you can turn this off under **Settings → Omnitrix → Features → Juryrigg Tester**.
+
+## Settings
+
+Under the same card: how long to keep pictures from tests, and what new projects start with (testing AI, who fixes bugs, how thorough).
 
 ## Live Control, Auth & Privacy
 

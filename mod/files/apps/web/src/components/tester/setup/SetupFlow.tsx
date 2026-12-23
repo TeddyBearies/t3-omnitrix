@@ -252,6 +252,13 @@ export function SetupFlow(props: SetupFlowProps) {
     rules: { name: gt("Rules"), question: gt("What should happen while it runs?") },
   };
 
+  // A project tester's own box asks for the OK, so a banner above would only repeat it.
+  const asksToAllow =
+    setup.provider === "mcp-tester" &&
+    state.customTesters?.some(
+      (tester) => tester.id === setup.providerOptions.customTester && !tester.allowed,
+    );
+
   const body: Record<SetupStepId, ReactNode> = {
     app: (
       <AppStep
@@ -445,7 +452,9 @@ export function SetupFlow(props: SetupFlowProps) {
           >
             {questions[open].question}
           </h3>
-          {issue && (reopened === open || issue.kind === "check") ? (
+          {issue &&
+          (reopened === open || issue.kind === "check") &&
+          !(open === "tester" && asksToAllow) ? (
             <Alert variant="warning" role="status">
               <TriangleAlertIcon />
               <AlertDescription>
