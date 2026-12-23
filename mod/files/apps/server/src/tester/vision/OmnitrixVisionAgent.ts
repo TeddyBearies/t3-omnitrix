@@ -513,6 +513,8 @@ export class OmnitrixVisionAgent {
     let prevSig: Uint8Array | null = null;
     let stuckCount = 0;
     let flowFailed = false;
+    // Set when the app broke under this flow's own action: a missed goal after that is that bug.
+    let crash: { readonly causalKey: string; readonly route: string } | null = null;
     let misses = 0;
     const maxSteps = Math.max(1, ctx.setup.stepLimit);
     /** Notes a miss for the model and looks again, until it has missed too often in a row. */
@@ -788,10 +790,13 @@ export class OmnitrixVisionAgent {
         });
         onStepSeq(step.seq);
         const missedGoal = action.failsGoal && flow.statedByUser === true;
+        const cause = missedGoal && !flow.retests ? crash : null;
         ctx.recordFinding({
-          causalKey: missedGoal
-            ? `goal:${flow.goal}`
-            : `defect:${safeRoute(beforeObs.urlOrScreen)}:${action.title}`,
+          causalKey:
+            cause?.causalKey ??
+            (missedGoal
+              ? `goal:${flow.goal}`
+              : `defect:${safeRoute(beforeObs.urlOrScreen)}:${action.title}`),
           fingerprint: action.failsGoal ? flow.retests : undefined,
           title: action.title,
           summary: action.actual,
@@ -800,7 +805,7 @@ export class OmnitrixVisionAgent {
           confidence: proven ? "confirmed" : "suspected",
           expected: action.expected,
           actual: action.actual,
-          routeOrScreen: safeRoute(beforeObs.urlOrScreen),
+          routeOrScreen: cause?.route ?? safeRoute(beforeObs.urlOrScreen),
           reproSteps: [...history.slice(-6), `Observed: ${action.actual}`],
           stepSeq: step.seq,
           stepId: step.stepId,
@@ -883,10 +888,13 @@ export class OmnitrixVisionAgent {
         onStepSeq(step.seq);
         if (!verified) {
           flowFailed = true;
+          const cause = flow.statedByUser && !flow.retests ? crash : null;
           ctx.recordFinding({
-            causalKey: `assert:${safeRoute(beforeObs.urlOrScreen)}:${
-              flow.statedByUser ? expected || flow.goal : action.assertion
-            }`,
+            causalKey:
+              cause?.causalKey ??
+              `assert:${safeRoute(beforeObs.urlOrScreen)}:${
+                flow.statedByUser ? expected || flow.goal : action.assertion
+              }`,
             fingerprint: flow.retests,
             title: `Assertion failed: ${action.assertion}`,
             summary: expected
@@ -897,7 +905,7 @@ export class OmnitrixVisionAgent {
             confidence: fromPicture ? "suspected" : "confirmed",
             expected: expected ? `Visible text "${expected}"` : action.assertion,
             actual: expected ? `"${expected}" did not appear.` : "Assertion did not hold.",
-            routeOrScreen: safeRoute(beforeObs.urlOrScreen),
+            routeOrScreen: cause?.route ?? safeRoute(beforeObs.urlOrScreen),
             reproSteps: [...history.slice(-6), `Assert: ${action.assertion}`],
             stepSeq: step.seq,
             stepId: step.stepId,
@@ -1074,6 +1082,8 @@ export class OmnitrixVisionAgent {
         history.push(truncateActionOutput(`${actionLabel} -> ${safeRoute(afterObs.urlOrScreen)}`));
 
         if (hasSevereSignal) {
+          const first = newSignals[0];
+          if (first) crash = { causalKey: first.causalKey, route: safeRoute(afterObs.urlOrScreen) };
           this.recordCausalFailure(ctx, {
             flow,
             actionLabel,

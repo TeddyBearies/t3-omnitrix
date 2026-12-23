@@ -876,8 +876,8 @@
     },
     {
       "path": "apps/server/src/tester/vision/OmnitrixVisionAgent.ts",
-      "sha256": "c0157a356d3d6f0dbe59b0abf777184f65ea8820eabfc8986864eb09aa4dc4cf",
-      "bytes": 47043
+      "sha256": "91a2f42d46c073a4213bf2d3ac662d9ed4b1bc8615c9446bdc3844eb3602addb",
+      "bytes": 47641
     },
     {
       "path": "apps/server/src/tester/vision/checkSuggestions.ts",
@@ -1681,8 +1681,8 @@
     },
     {
       "path": "apps/web/src/components/tester/AgentPointer.tsx",
-      "sha256": "bb376d671d8b4c9f8da7c5100d022e85ee53ebbcb6561842c4842cdc8503de03",
-      "bytes": 5855
+      "sha256": "74d5719e3a07facf369f8dc00b08e022bd44c009588c249c06d4edb063a9008e",
+      "bytes": 6051
     },
     {
       "path": "apps/web/src/components/tester/Juryrigg.tsx",

@@ -103,6 +103,10 @@ export function AgentPointer(props: { readonly activity: TesterActivity }) {
   const Icon = result?.icon;
   const acting = kind === "clicking" || kind === "typing" || kind === "pressing";
   const waiting = kind === "looking" || kind === "thinking" || kind === "checking";
+  // The tag takes the roomier side of the pointer, and shortens to fit what's there.
+  const toLeft = x > 0.5;
+  const room = toLeft ? x : 1 - x;
+  const pictureWidth = `min(100cqw, ${(100 * size.width) / size.height}cqh)`;
   return (
     <ScreenOverlay size={size}>
       <div
@@ -131,12 +135,12 @@ export function AgentPointer(props: { readonly activity: TesterActivity }) {
           )}
           strokeWidth={1.5}
         />
-        {/* Near an edge the tag moves to the pointer's other side, so it never leaves the picture. */}
         <span
+          style={{ maxWidth: `min(16rem, calc(${pictureWidth} * ${room} - 1rem))` }}
           className={cn(
-            "absolute flex w-max max-w-64 items-center gap-1.5 rounded-full py-0.5 ps-1.5 pe-2.5 font-medium text-xs shadow-md ring-1 ring-white/70 transition-colors",
+            "absolute flex w-max items-center gap-1.5 rounded-full py-0.5 ps-1.5 pe-2.5 font-medium text-xs shadow-md ring-1 ring-white/70 transition-colors",
             tone.pill,
-            x > 0.6 ? "right-1" : "left-4",
+            toLeft ? "right-1" : "left-4",
             y > 0.85 ? "bottom-1" : "top-4",
           )}
         >
