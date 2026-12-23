@@ -15,7 +15,36 @@ const MAX_DEPTH = 7;
 const MAX_ENTRIES = 6_000;
 const MAX_TESTS = 200;
 
-/** Lists the Playwright specs and Maestro flows already in the project. */
+const unescapeXml = (text: string) =>
+  text
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+
+export const isJourney = (path: string) => /\.xml$/i.test(path);
+
+/** The steps of an Android Studio Journey, which the AI tester can follow itself. */
+export function readJourney(cwd: string, path: string): ReadonlyArray<string> {
+  const file = NodePath.resolve(cwd, path);
+  if (NodePath.relative(cwd, file).startsWith("..")) return [];
+  try {
+    const xml = NodeFS.readFileSync(file, "utf8").slice(0, 40_000);
+    if (!/<journey\b/.test(xml)) return [];
+    return [...xml.matchAll(/<action\b[^>]*>([\s\S]*?)<\/action>/g)]
+      .map((match) =>
+        unescapeXml(match[1] ?? "")
+          .replace(/\s+/g, " ")
+          .trim(),
+      )
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+/** Lists the Playwright specs, Maestro flows and Android Journeys already in the project. */
 export function findSavedTests(cwd: string): TesterSavedTest[] {
   const tests: TesterSavedTest[] = [];
   let visited = 0;
@@ -44,6 +73,8 @@ export function findSavedTests(cwd: string): TesterSavedTest[] {
         !/^config\./i.test(entry.name)
       ) {
         tests.push({ provider: "maestro-ad", path, name: NodePath.basename(path) });
+      } else if (isJourney(path) && /journey/i.test(path) && readJourney(cwd, path).length > 0) {
+        tests.push({ provider: "omnitrix-vision", path, name: NodePath.basename(path) });
       }
     }
   };

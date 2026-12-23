@@ -5,6 +5,7 @@ import { createDefaultTesterSetup, ThreadId } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { parseJunit, readCustomTesters, writeCustomTester } from "./customTesters.ts";
+import { findSavedTests, readJourney } from "./savedTests.ts";
 import { TesterService } from "./TesterService.ts";
 import type { TesterHostBridge } from "./types.ts";
 
@@ -62,10 +63,7 @@ describe("a project's own testers", () => {
     const file = NodePath.join(dir, ".omnitrix", "testers", "unit.json");
     NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
     const declare = (command: string) =>
-      NodeFS.writeFileSync(
-        file,
-        JSON.stringify({ name: "Unit", command, results: "junit.xml" }),
-      );
+      NodeFS.writeFileSync(file, JSON.stringify({ name: "Unit", command, results: "junit.xml" }));
     declare("node report.js");
     const setup = {
       ...createDefaultTesterSetup(""),
@@ -98,5 +96,29 @@ describe("a project's own testers", () => {
     declare("node report.js --changed");
     expect(await service.preflight(setup, host)).toMatchObject({ ready: false });
     await service.shutdown();
+  });
+});
+
+describe("Android Journeys", () => {
+  it("lists a journey and reads its steps in order", () => {
+    NodeFS.mkdirSync(NodePath.join(dir, "app", "journeys"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(dir, "app", "journeys", "sign-in.journey.xml"),
+      `<journey name="Sign in"><actions><action>Tap &quot;Sign in&quot;</action><action>
+        Verify the home screen shows Welcome</action></actions></journey>`,
+    );
+    NodeFS.writeFileSync(NodePath.join(dir, "app", "journeys", "other.xml"), "<resources />");
+    expect(findSavedTests(dir)).toEqual([
+      {
+        provider: "omnitrix-vision",
+        path: "app/journeys/sign-in.journey.xml",
+        name: "sign-in.journey.xml",
+      },
+    ]);
+    expect(readJourney(dir, "app/journeys/sign-in.journey.xml")).toEqual([
+      'Tap "Sign in"',
+      "Verify the home screen shows Welcome",
+    ]);
+    expect(readJourney(dir, "../outside.journey.xml")).toEqual([]);
   });
 });

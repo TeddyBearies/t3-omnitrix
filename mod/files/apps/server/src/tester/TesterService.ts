@@ -87,7 +87,7 @@ import type {
   TesterRunContext,
 } from "./types.ts";
 import { answersVisionQuestion, createVisionQuestion, TesterModelError } from "./modelRoute.ts";
-import { findSavedTests } from "./savedTests.ts";
+import { findSavedTests, isJourney, readJourney } from "./savedTests.ts";
 import { askForChecks, isInterfaceFile, suggestChecksForFiles } from "./vision/checkSuggestions.ts";
 import { buildDiffSuggestions } from "./vision/planningProtocol.ts";
 
@@ -479,14 +479,45 @@ export class TesterService {
     return check;
   }
 
+  /** The AI tester follows one Android Journey itself, as a goal made of its steps. */
+  private fromJourney(
+    setup: TesterSetup,
+    cwd: string,
+  ): { readonly setup: TesterSetup; readonly refusal: string | null } {
+    const picked = setup.specFilter.split("\n").filter(isJourney);
+    const journeys =
+      picked.length > 0
+        ? picked
+        : findSavedTests(cwd)
+            .map((test) => test.path)
+            .filter(isJourney);
+    const [path] = journeys;
+    if (!path || journeys.length > 1) return { setup, refusal: "Pick one journey to run." };
+    const steps = readJourney(cwd, path);
+    if (steps.length === 0) return { setup, refusal: "That journey has no steps to follow." };
+    const list = steps.map((step, index) => `${index + 1}. ${step}`).join("\n");
+    return {
+      setup: {
+        ...setup,
+        runMode: "goal",
+        goal: `Follow these steps in order, and report any that fails:\n${list}`.slice(0, 1800),
+        specFilter: "",
+      },
+      refusal: null,
+    };
+  }
+
   /**
-   * A project's own tester runs the command its file holds now, and only once the person has
-   * allowed that exact command.
+   * What the project's own files add to a setup. A project's tester runs the command its file
+   * holds now, and only once the person has allowed that exact command.
    */
   private fromProject(
     setup: TesterSetup,
     host: TesterHostBridge,
   ): { readonly setup: TesterSetup; readonly refusal: string | null } {
+    if (setup.provider === "omnitrix-vision" && setup.runMode === "regression-suite") {
+      return this.fromJourney(setup, host.cwd);
+    }
     const id = setup.providerOptions.customTester;
     if (setup.provider !== "mcp-tester" || !id) return { setup, refusal: null };
     const tester = readCustomTesters(host.cwd).find((candidate) => candidate.id === id);

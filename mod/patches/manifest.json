@@ -721,8 +721,8 @@
     },
     {
       "path": "apps/server/src/tester/TesterService.ts",
-      "sha256": "cdb42d05ffa0fc016bfa182548332b3154b09e549a6bf6744c1901bde973935b",
-      "bytes": 88793
+      "sha256": "1ff0cda650dcb9c862bed4b5fec0ba68d744835dce0ca17c2a7e865d9ffd44cc",
+      "bytes": 90027
     },
     {
       "path": "apps/server/src/tester/TicketSynthesizer.ts",
@@ -746,8 +746,8 @@
     },
     {
       "path": "apps/server/src/tester/customTesters.test.ts",
-      "sha256": "ee42d1927075c65f033d0cb9fe9366437ff67b067ab0a20c9d998e8e42c400bb",
-      "bytes": 4147
+      "sha256": "7f195be4d65fb817768564fc324b4dd86b76bd3a49b061ced0c859eeafcb0aef",
+      "bytes": 5148
     },
     {
       "path": "apps/server/src/tester/customTesters.ts",
@@ -806,8 +806,8 @@
     },
     {
       "path": "apps/server/src/tester/savedTests.ts",
-      "sha256": "622e5214428c40787b9a85b888bc9e4ed94efcd38f33d985cffa04dfe642f01e",
-      "bytes": 2090
+      "sha256": "214263f0353725085badeabbbc124ce8170f91273fb422e8b7c03007d6310c29",
+      "bytes": 3187
     },
     {
       "path": "apps/server/src/tester/secretMask.ts",
@@ -1761,8 +1761,8 @@
     },
     {
       "path": "apps/web/src/components/tester/setup/GoalStep.tsx",
-      "sha256": "ead087ba93298cfe0ad210a8796fb6f75a441e9006e332ef6b43c7f2d9213a02",
-      "bytes": 12304
+      "sha256": "0b3b9271983da1656a9f87b309aa9138abe758f35668487c6ee3be583025c5bc",
+      "bytes": 12321
     },
     {
       "path": "apps/web/src/components/tester/setup/PhoneChecklist.tsx",
@@ -1796,8 +1796,8 @@
     },
     {
       "path": "apps/web/src/components/tester/setup/setupFlow.logic.ts",
-      "sha256": "6127b0a16cd5f29a09712332b3881c85d03bfd4a85a00881cb82990a90f5ae11",
-      "bytes": 24050
+      "sha256": "c6a4761b9557885dbaef2658b2414ff37bb9141682568058f99f40825e8c1380",
+      "bytes": 24676
     },
     {
       "path": "apps/web/src/components/tester/setup/useTesterModels.ts",

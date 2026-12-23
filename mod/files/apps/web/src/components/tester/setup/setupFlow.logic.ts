@@ -117,8 +117,21 @@ function supports(tester: TesterAdapterDescriptor, runMode: TesterRunMode): bool
   return tester.goals === undefined || tester.goals.includes(runMode);
 }
 
+/** The AI tester runs saved tests only when they are Android Journeys, which it can read. */
+function followsJourney(tester: TesterAdapterDescriptor, setup: TesterSetup): boolean {
+  return (
+    tester.id === "omnitrix-vision" &&
+    setup.runMode === "regression-suite" &&
+    setup.surfaceKind === "android" &&
+    (setup.specFilter === "" || /\.xml$/im.test(setup.specFilter))
+  );
+}
+
 function fits(tester: TesterAdapterDescriptor, setup: TesterSetup): boolean {
-  return tester.supportedSurfaces.includes(setup.surfaceKind) && supports(tester, setup.runMode);
+  return (
+    tester.supportedSurfaces.includes(setup.surfaceKind) &&
+    (supports(tester, setup.runMode) || followsJourney(tester, setup))
+  );
 }
 
 export interface TesterGroups {
@@ -155,8 +168,11 @@ export function savedTestsFor(
   surface: TesterSurfaceKind,
   suggestions: TesterSuggestionsResult | null,
 ) {
-  return (suggestions?.savedTests ?? []).filter(
-    (test) => (test.provider === "maestro-ad") === isDevice(surface),
+  return (suggestions?.savedTests ?? []).filter((test) =>
+    // Journeys are Android's own, and the only saved tests the AI tester runs.
+    test.provider === "omnitrix-vision"
+      ? surface === "android"
+      : (test.provider === "maestro-ad") === isDevice(surface),
   );
 }
 
@@ -342,7 +358,7 @@ export function stepIssue(
           resolve(msg("{name} can't test this kind of app.", { name: tester.displayName })),
         );
       }
-      if (!supports(tester, setup.runMode)) {
+      if (!supports(tester, setup.runMode) && !followsJourney(tester, setup)) {
         return answer(
           resolve(msg("{name} can't work toward that goal.", { name: tester.displayName })),
         );
