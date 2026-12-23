@@ -34,6 +34,8 @@ export interface OmnitrixServerModules {
   readonly appTester: {
     readonly enabled: boolean;
     readonly desktopLiveView: boolean;
+    /** Whether a thread's agent may start a test. */
+    readonly agentTests: boolean;
   };
   readonly promptEnhancer: { readonly enabled: boolean };
   readonly previewStudio: {
@@ -229,6 +231,7 @@ export type OmnitrixServerConfigPatch = {
           | {
               readonly enabled?: boolean | undefined;
               readonly desktopLiveView?: boolean | undefined;
+              readonly agentTests?: boolean | undefined;
             }
           | undefined;
         readonly promptEnhancer?: { readonly enabled?: boolean | undefined } | undefined;
@@ -286,7 +289,7 @@ export function createDefaultOmnitrixServerConfig(
       openDesignStudio: { enabled: power, autoStartHeadlessDaemon: power },
       brainstorm: { enabled: power },
       desktopControl: { enabled: false, ownScreen: true, replaceProviderTools: true },
-      appTester: { enabled: power, desktopLiveView: power },
+      appTester: { enabled: power, desktopLiveView: power, agentTests: true },
       promptEnhancer: { enabled: mod },
       previewStudio: { enabled: mod, autoApplyLiveCode: false },
       inlineMediaAndReasoning: { enabled: mod },
@@ -555,6 +558,7 @@ function normalizeOmnitrixServerConfig(raw: unknown): OmnitrixServerConfig {
           asObj(m.appTester).desktopLiveView,
           def.modules.appTester.desktopLiveView,
         ),
+        agentTests: asBool(asObj(m.appTester).agentTests, def.modules.appTester.agentTests),
       },
       promptEnhancer: { enabled: asBool(pe["enabled"], def.modules.promptEnhancer.enabled) },
       previewStudio: {
@@ -701,6 +705,8 @@ export function updateOmnitrixServerConfig(
               desktopLiveView:
                 patch.modules?.appTester?.desktopLiveView ??
                 current.modules.appTester.desktopLiveView,
+              agentTests:
+                patch.modules?.appTester?.agentTests ?? current.modules.appTester.agentTests,
             },
             promptEnhancer: {
               enabled:

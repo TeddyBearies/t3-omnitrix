@@ -281,6 +281,8 @@ export const TesterSetup = Schema.Struct({
   locatorModel: Schema.optional(ModelSelection),
   /** The coding agent that fixes the bugs. Missing means the thread's own. */
   fixModel: Schema.optional(ModelSelection),
+  /** Set on runs the thread's agent started, which get stricter rules. */
+  startedBy: Schema.optional(Schema.Literal("agent")),
   /** Work from page text and controls only; no screenshot is sent to a model. */
   textOnly: Schema.optional(Schema.Boolean),
   /** What the user pays per million tokens. `maxCostUsd` applies only when this is set. */
@@ -759,6 +761,26 @@ export const TesterExportResult = Schema.Struct({
 });
 export type TesterExportResult = typeof TesterExportResult.Type;
 
+/** What the notch and the thread show about a test without opening the panel. */
+export const TesterNotice = Schema.Struct({
+  threadId: ThreadId,
+  kind: Schema.Literals(["ask", "running", "needs-you", "done"]),
+  startedByAgent: Schema.Boolean,
+  detail: Schema.String,
+  /** Set with `ask`: what `answerAgent` answers. */
+  requestId: Schema.NullOr(ShortId),
+  /** Whether it uses a plan's limits or bills an API account. Null when no model runs. */
+  billing: Schema.NullOr(Schema.Literals(["plan", "paid", "unknown"])),
+  checksDone: Schema.Int,
+  checksTotal: Schema.Int,
+  bugs: Schema.Int,
+  at: Schema.Number,
+});
+export type TesterNotice = typeof TesterNotice.Type;
+
+export const TesterNotices = Schema.Struct({ notices: Schema.Array(TesterNotice) });
+export type TesterNotices = typeof TesterNotices.Type;
+
 export const TesterCommand = Schema.Struct({
   threadId: ThreadId,
   action: Schema.Union([
@@ -821,6 +843,8 @@ export const TesterCommand = Schema.Struct({
     }),
     /** Shows the model a small picture and saves whether it can read it. */
     Schema.TaggedStruct("checkModel", { modelSelection: ModelSelection }),
+    /** The person's answer to an agent that wants to run a test costing money. */
+    Schema.TaggedStruct("answerAgent", { requestId: ShortId, allow: Schema.Boolean }),
     /** Asks the model for checks that suit the current changes. */
     Schema.TaggedStruct("suggestChecks", {
       modelSelection: ModelSelection,

@@ -702,16 +702,17 @@ index f6062475ac25b09d5adc5ff71b6bec1872b6f2ef..9d4b646d9f6be63ed6ad8dcb0ec9618e
        chip
      ) : (
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..3c29a6901493215032ab8208afabed9721804483 100644
+index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..360466c6c4ba958a694f9e8246aa44df99b01e8e 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
-@@ -1,3 +1,5 @@
+@@ -1,3 +1,6 @@
 +import { BrainCircuitIcon } from "lucide-react";
++import { useTesterBanner } from "./tester/useTesterBanner";
 +import { Button } from "./ui/button";
  import { m } from "../i18n/messages";
  import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
  import { useGT, useMessages } from "gt-react";
-@@ -81,6 +83,7 @@ import {
+@@ -81,6 +84,7 @@ import {
    type ServerProvider,
    type ScopedThreadRef,
    type ThreadId,
@@ -719,7 +720,7 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..3c29a6901493215032ab8208afabed97
    ProviderInteractionMode,
    resolveIdleCompaction,
    RuntimeMode,
-@@ -185,6 +188,7 @@ import {
+@@ -185,6 +189,7 @@ import {
    selectThreadRightPanelState,
    useRightPanelStore,
  } from "../rightPanelStore";
@@ -727,7 +728,7 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..3c29a6901493215032ab8208afabed97
  import { isPreviewSupportedInRuntime, useThreadPreviewState } from "../previewStateStore";
  import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
  import {
-@@ -290,6 +294,7 @@ import {
+@@ -290,6 +295,7 @@ import {
  } from "../state/entities";
  import { useEnvironmentShellHasSnapshot } from "../state/shell";
  import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
@@ -735,7 +736,7 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..3c29a6901493215032ab8208afabed97
  import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
  import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
  import {
-@@ -312,6 +317,7 @@ import { useSideChat } from "./chat/useSideChat";
+@@ -312,6 +318,7 @@ import { useSideChat } from "./chat/useSideChat";
  import { useRemoteOpenState } from "~/remoteOpen";
  import { shouldShowOpenInPicker } from "./chat/OpenInPicker.logic";
  import { useOpenFavoriteEditorShortcut } from "./chat/OpenInPickerShortcut";
@@ -743,11 +744,12 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..3c29a6901493215032ab8208afabed97
  import {
    PanelLayoutControls,
    type PanelLayoutControlsProps,
-@@ -2418,9 +2424,14 @@ export default function ChatView(props: ChatViewProps) {
+@@ -2418,9 +2425,15 @@ export default function ChatView(props: ChatViewProps) {
          branchPullRequest: activeThreadShell?.branchPullRequest ?? activeThread.branchPullRequest,
        })
      : null;
 +  const omnitrixConfig = useOmnitrixConfig();
++  const testerBanner = useTesterBanner(isServerThread ? activeThreadRef : null);
 +  const testerEnabled = omnitrixConfig.modules.appTester.enabled;
    const {
      activateRightPanelSurfaceStable,
@@ -758,7 +760,31 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..3c29a6901493215032ab8208afabed97
      addDiffSurfaceStable,
      addFilesSurfaceStable,
      addPullRequestSurfaceStable,
-@@ -3247,37 +3258,50 @@ export default function ChatView(props: ChatViewProps) {
+@@ -2705,6 +2718,7 @@ export default function ChatView(props: ChatViewProps) {
+     const extensionStatusItems = extensionStatusBanner === null ? [] : [extensionStatusBanner];
+     const usageLimitsItems = usageLimitsBanner === null ? [] : [usageLimitsBanner];
+     const projectCloneItems = projectCloneBannerItem === null ? [] : [projectCloneBannerItem];
++    const testerItems = testerBanner ? [testerBanner] : [];
+     // An approval's feedback goes to that approval; the armed session waits for the next message.
+     const freshSessionItems =
+       freshSessionPending && activePendingApproval === null
+@@ -2713,6 +2727,7 @@ export default function ChatView(props: ChatViewProps) {
+     if (!localCheckoutBranchMismatch || !showBranchMismatchBanner || !activeBranchMismatchKey) {
+       return [
+         ...feedbackBannerItems,
++        ...testerItems,
+         ...fallbackItems,
+         ...limitRecoveryItems,
+         ...extensionStatusItems,
+@@ -2724,6 +2739,7 @@ export default function ChatView(props: ChatViewProps) {
+     }
+     return [
+       ...feedbackBannerItems,
++      ...testerItems,
+       ...fallbackItems,
+       ...limitRecoveryItems,
+       ...extensionStatusItems,
+@@ -3247,37 +3263,50 @@ export default function ChatView(props: ChatViewProps) {
      );
  
    const pendingSidebarFileDrops = useSidebarPendingFileDropStore((state) => state.pending);
@@ -823,7 +849,7 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..3c29a6901493215032ab8208afabed97
    ]);
  
    const addDroppedFilesToComposer = useStableCallback(
-@@ -3367,10 +3391,18 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3367,10 +3396,18 @@ export default function ChatView(props: ChatViewProps) {
      onToggleRightPanel: toggleRightPanelStable,
    } satisfies PanelLayoutControlsProps;
    const panelToggleControls = (
@@ -846,7 +872,7 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..3c29a6901493215032ab8208afabed97
    );
    const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
    const panelLayoutControls = (
-@@ -3438,12 +3470,32 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3438,12 +3475,32 @@ export default function ChatView(props: ChatViewProps) {
              ) : null}
              {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
              {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
@@ -879,7 +905,7 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..3c29a6901493215032ab8208afabed97
                activeProject={activeProject ?? null}
                parentThreadLink={headerParentThreadLink}
                onOpenThread={onOpenRelatedThreadStable}
-@@ -3697,6 +3749,13 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3697,6 +3754,13 @@ export default function ChatView(props: ChatViewProps) {
                                  }
                                />
                              ) : null}
@@ -893,7 +919,7 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..3c29a6901493215032ab8208afabed97
                              {!composerMounted ? null : (
                                <ChatComposer
                                  canOperateThread={canOperateThread}
-@@ -4108,6 +4167,10 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4108,6 +4172,10 @@ export default function ChatView(props: ChatViewProps) {
            onAddPullRequest={addPullRequestSurfaceStable}
            onAddPullRequests={addPullRequestsSurfaceStable}
            onAddDevice={addDeviceSurfaceStable}
@@ -904,7 +930,7 @@ index 128f3b16d1ddeb1e82ddf85e2e6eea82036eb494..3c29a6901493215032ab8208afabed97
            onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
            browserAvailable={canOperatePreview && browserAvailable}
            terminalAvailable={activeProject !== null && canOperateTerminal}
-@@ -4116,6 +4179,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4116,6 +4184,7 @@ export default function ChatView(props: ChatViewProps) {
            pullRequestAvailable={pullRequestSurfaceAvailable}
            pullRequestsAvailable={linkedItemsSurfaceAvailable}
            deviceAvailable={activeThreadRef !== null}

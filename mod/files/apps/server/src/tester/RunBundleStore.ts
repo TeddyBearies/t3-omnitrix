@@ -19,6 +19,7 @@ import {
   TesterModelCheck,
   TesterRun,
   TesterRunProfile,
+  TesterSetup,
   type TesterEvent,
   type TesterLiveUpdate,
   type TesterState,
@@ -50,6 +51,8 @@ type ThreadJournal = typeof ThreadJournalSchema.Type;
 
 const ProjectSettingsSchema = Schema.Struct({
   version: Schema.Literal(2),
+  /** What the person last ran here, which an agent's test reuses. */
+  lastSetup: Schema.optional(TesterSetup),
   profiles: Schema.Array(TesterRunProfile),
   authProfiles: Schema.Array(TesterAuthProfile),
   dismissedFingerprints: Schema.Array(Schema.String),
@@ -92,6 +95,39 @@ export class RunBundleStore {
   private readonly recentEvents = new Map<string, TesterEvent[]>();
   /** Read once per thread: decoding the whole journal on every change made long runs slow. */
   private readonly journals = new Map<string, ThreadJournal>();
+
+  private readonly stateListeners = new Set<(threadId: string, state: TesterState) => void>();
+
+  /** Every thread's full states, for what is shown outside the panel. */
+  onState(listener: (threadId: string, state: TesterState) => void): () => void {
+    this.stateListeners.add(listener);
+    return () => this.stateListeners.delete(listener);
+  }
+
+  /** Threads opened to fix bugs, which may not start tests of their own. */
+  private get fixThreadsFile(): string {
+    return join(this.stateDir, "tester-runs", "fix-threads.json");
+  }
+
+  isFixThread(threadId: string): boolean {
+    return this.readFixThreads().includes(threadId);
+  }
+
+  rememberFixThread(threadId: string): void {
+    if (this.isFixThread(threadId)) return;
+    atomicWrite(
+      this.fixThreadsFile,
+      JSON.stringify([threadId, ...this.readFixThreads()].slice(0, 500)),
+    );
+  }
+
+  private readFixThreads(): ReadonlyArray<string> {
+    return readJsonSafe(
+      this.fixThreadsFile,
+      Schema.decodeUnknownSync(Schema.Array(Schema.String)),
+      [],
+    );
+  }
 
   constructor(stateDir: string) {
     this.stateDir = stateDir;
@@ -412,6 +448,7 @@ export class RunBundleStore {
     if (history.length > 40) history.splice(0, history.length - 40);
     this.recentEvents.set(threadId, history);
     this.notify(threadId, event);
+    for (const listener of this.stateListeners) listener(threadId, state);
   }
 
   /** Not kept for late subscribers: the state they get first already has it. */

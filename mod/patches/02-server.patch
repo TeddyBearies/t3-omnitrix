@@ -265,10 +265,10 @@ index 44bca4bf208908636d3a471a5485dd6a0470bd25..74eece13ee8560b048ab809ad54df551
    "POST",
    `${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/*`,
 diff --git a/apps/server/src/mcp/McpHttpServer.ts b/apps/server/src/mcp/McpHttpServer.ts
-index d7bea75493b73bd26e68947a98e760fb87242221..6107c9002bfb2f3b7aaef6c5fb365a55f43e173c 100644
+index d7bea75493b73bd26e68947a98e760fb87242221..31010184ffdb39478ad780dc41d8ba178a16388a 100644
 --- a/apps/server/src/mcp/McpHttpServer.ts
 +++ b/apps/server/src/mcp/McpHttpServer.ts
-@@ -61,6 +61,11 @@ import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
+@@ -61,6 +61,13 @@ import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
  import { ThemeToolkit } from "./toolkits/theme/tools.ts";
  import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
  import { ProjectToolkit } from "./toolkits/project/tools.ts";
@@ -276,11 +276,13 @@ index d7bea75493b73bd26e68947a98e760fb87242221..6107c9002bfb2f3b7aaef6c5fb365a55
 +import * as BrainstormHandlers from "./toolkits/brainstorm/handlers.ts";
 +import { DesktopTool, DesktopToolkit } from "./toolkits/desktop/tools.ts";
 +import * as DesktopHandlers from "./toolkits/desktop/handlers.ts";
++import * as TesterHandlers from "./toolkits/tester/handlers.ts";
++import { TesterToolkit } from "./toolkits/tester/tools.ts";
 +import * as DesktopControl from "../desktop/DesktopControl.ts";
  import * as ProjectHandlers from "./toolkits/project/handlers.ts";
  import { AttachmentToolkit } from "./toolkits/attachment/tools.ts";
  import * as AttachmentHandlers from "./toolkits/attachment/handlers.ts";
-@@ -914,26 +919,33 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
+@@ -914,26 +921,33 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
            Effect.matchCauseEffect({
              onFailure: imageToolFailure(tool.name, operation, failureText),
              onSuccess: ({ encodedResult }) => {
@@ -328,7 +330,7 @@ index d7bea75493b73bd26e68947a98e760fb87242221..6107c9002bfb2f3b7aaef6c5fb365a55
                    ],
                  }),
                );
-@@ -973,6 +985,29 @@ const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreensh
+@@ -973,6 +987,29 @@ const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreensh
    );
  });
  
@@ -358,7 +360,7 @@ index d7bea75493b73bd26e68947a98e760fb87242221..6107c9002bfb2f3b7aaef6c5fb365a55
  const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
  const isDeviceToolError = Schema.is(DeviceToolError);
  
-@@ -1353,6 +1388,10 @@ const layerThemeToolkit = toolkitRegistration(ThemeToolkit, ThemeHandlers.layer)
+@@ -1353,6 +1390,12 @@ const layerThemeToolkit = toolkitRegistration(ThemeToolkit, ThemeHandlers.layer)
    Layer.provide(ThreadCommandExecutor.layer),
  );
  
@@ -366,20 +368,23 @@ index d7bea75493b73bd26e68947a98e760fb87242221..6107c9002bfb2f3b7aaef6c5fb365a55
 +
 +const layerDesktopToolkit = imageToolRegistration(registerDesktopTool(), DesktopHandlers.layer);
 +
++const layerTesterToolkit = toolkitRegistration(TesterToolkit, TesterHandlers.layer);
++
  export const layerProjectRegistration = toolkitRegistration(ProjectToolkit, ProjectHandlers.layer);
  
  export const layerAttachmentToolkit = toolkitRegistration(
-@@ -1427,6 +1466,8 @@ export const layerTools = Layer.mergeAll(
+@@ -1427,6 +1470,9 @@ export const layerTools = Layer.mergeAll(
    layerDeviceToolkit,
    layerHtmlToolkit,
    layerMessageToolkit,
 +  layerBrainstormToolkit,
 +  layerDesktopToolkit,
++  layerTesterToolkit,
  );
  
  const layerToolExposure = Layer.effect(
 diff --git a/apps/server/src/mcp/McpInvocationContext.ts b/apps/server/src/mcp/McpInvocationContext.ts
-index 45b2eee4413cd3b3b26b85e315fbcdd8ab5b0569..0b205f0a7a59a106d52b03f3f79baf662c8bf12f 100644
+index 45b2eee4413cd3b3b26b85e315fbcdd8ab5b0569..83c4a567510bf90b0f5b09ccb44e7e53f8b4a68b 100644
 --- a/apps/server/src/mcp/McpInvocationContext.ts
 +++ b/apps/server/src/mcp/McpInvocationContext.ts
 @@ -15,6 +15,7 @@ import type * as DateTime from "effect/DateTime";
@@ -390,7 +395,7 @@ index 45b2eee4413cd3b3b26b85e315fbcdd8ab5b0569..0b205f0a7a59a106d52b03f3f79baf66
  
  const ALL_MCP_CAPABILITIES = [
    "preview",
-@@ -203,6 +204,13 @@ export const hiddenFromOutsideClients = (): boolean => {
+@@ -203,6 +204,23 @@ export const hiddenFromOutsideClients = (): boolean => {
    return scope === undefined || scope.thread !== undefined;
  };
  
@@ -400,6 +405,16 @@ index 45b2eee4413cd3b3b26b85e315fbcdd8ab5b0569..0b205f0a7a59a106d52b03f3f79baf66
 + */
 +export const hiddenWithoutDesktop = (): boolean =>
 +  desktopToolSettings().enabled && hiddenFromOutsideClients();
++
++let testerOffered: () => boolean = () => false;
++
++/** The Tester sets this from the Omnitrix settings when the server builds it. */
++export const offerTesterTool = (offered: () => boolean): void => {
++  testerOffered = offered;
++};
++
++/** `McpSchema.EnabledWhen` for the tester tool, gone while agent tests are turned off. */
++export const hiddenWithoutTester = (): boolean => testerOffered() && hiddenFromOutsideClients();
 +
  /** `McpSchema.EnabledWhen` for tools that only serve links, hidden while the beta is off. */
  export const hiddenWhileLinksOff = (): boolean => {
@@ -471,10 +486,10 @@ index 9a7142cea3dfa296daae309be5bc13e459e36d9c..d5720ec6ae8f57925bc010e1aeddb55a
          },
        };
 diff --git a/apps/server/src/mcp/McpToolAccess.ts b/apps/server/src/mcp/McpToolAccess.ts
-index 3115d776ba4d865b08d1325d8751ef8f9398c444..3782ceae6dbe268803e017e0682e55ea7d896da9 100644
+index 3115d776ba4d865b08d1325d8751ef8f9398c444..3af22bc297031f984732a3d214eb56ce0754a98e 100644
 --- a/apps/server/src/mcp/McpToolAccess.ts
 +++ b/apps/server/src/mcp/McpToolAccess.ts
-@@ -435,7 +435,10 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
+@@ -435,7 +435,12 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
      if (
        remote === undefined &&
        Context.getOrUndefined(tool.annotations, McpSchema.EnabledWhen) !==
@@ -482,7 +497,9 @@ index 3115d776ba4d865b08d1325d8751ef8f9398c444..3782ceae6dbe268803e017e0682e55ea
 +        McpInvocationContext.hiddenFromOutsideClients &&
 +      // Stricter still: also hidden while the user has desktop control off.
 +      Context.getOrUndefined(tool.annotations, McpSchema.EnabledWhen) !==
-+        McpInvocationContext.hiddenWithoutDesktop
++        McpInvocationContext.hiddenWithoutDesktop &&
++      Context.getOrUndefined(tool.annotations, McpSchema.EnabledWhen) !==
++        McpInvocationContext.hiddenWithoutTester
      )
        return yield* Effect.die(
          `${name} acts as its calling thread, so outside clients must not be offered it.`,
@@ -576,7 +593,7 @@ index 37f09c8c8223d17285e6ef702307bba3d035d19f..1429b9f85814bbd8d2d7654cf2204912
          Schema.Boolean.annotate({
            description: "Default false. True only to see the page.",
 diff --git a/apps/server/src/observability/RpcInstrumentation.ts b/apps/server/src/observability/RpcInstrumentation.ts
-index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..207f9c8d2d12a623f12fd72a53248260b2ba2669 100644
+index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..93d948fdda28532562015893b80b89b3445937f8 100644
 --- a/apps/server/src/observability/RpcInstrumentation.ts
 +++ b/apps/server/src/observability/RpcInstrumentation.ts
 @@ -92,12 +92,30 @@ const RPC_AGGREGATES = {
@@ -631,7 +648,7 @@ index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..207f9c8d2d12a623f12fd72a53248260
    [WS_METHODS.assetsCreateUrl]: "workspace",
    [WS_METHODS.assetsPersistChatAttachments]: "orchestration",
    [WS_METHODS.attachmentsCreateUploadUrl]: "workspace",
-@@ -232,6 +257,12 @@ const RPC_AGGREGATES = {
+@@ -232,6 +257,13 @@ const RPC_AGGREGATES = {
    [WS_METHODS.previewReportStatus]: "preview",
    [WS_METHODS.subscribePreviewEvents]: "preview",
    [WS_METHODS.subscribeDiscoveredLocalServers]: "preview",
@@ -639,6 +656,7 @@ index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..207f9c8d2d12a623f12fd72a53248260
 +  [WS_METHODS.testerPreflight]: "preview",
 +  [WS_METHODS.testerSuggestions]: "preview",
 +  [WS_METHODS.testerSubscribe]: "preview",
++  [WS_METHODS.testerNotices]: "preview",
 +  [WS_METHODS.testerEvidence]: "preview",
 +  [WS_METHODS.testerCommand]: "preview",
    [WS_METHODS.previewStopLocalServer]: "preview",
@@ -3475,22 +3493,24 @@ index 91ef48adae53eda3d9f0927d6b587ba7cafac349..d99b6044f5946acbb0808d3f807e9250
            .moveThreadTasks({ threadIds: [...moveSet.keys()], projectId })
            .pipe(Effect.mapError(fail("Could not move the thread's scheduled tasks.")));
 diff --git a/apps/server/src/provider/AgentContextBudget.test.ts b/apps/server/src/provider/AgentContextBudget.test.ts
-index c0a11aa3e6114caf1347a36bbb3a107fe7982124..08546c2ae779be5aec64cd3b9724cc9fc585e381 100644
+index c0a11aa3e6114caf1347a36bbb3a107fe7982124..85bee8c840ce00c264f397878029e4585d7849cb 100644
 --- a/apps/server/src/provider/AgentContextBudget.test.ts
 +++ b/apps/server/src/provider/AgentContextBudget.test.ts
-@@ -10,6 +10,7 @@ import { McpServer } from "effect/ai";
+@@ -10,6 +10,8 @@ import { McpServer } from "effect/ai";
  import { AssetSigner } from "../assets/AssetSigner.ts";
  import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
  import { ServerConfig } from "../config.ts";
 +import { DesktopControl } from "../desktop/DesktopControl.ts";
++import { TesterRuntime } from "../tester/TesterRuntime.ts";
  import { DeviceService } from "../device/DeviceService.ts";
  import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
  import { GitManager } from "../git/GitManager.ts";
-@@ -54,6 +55,7 @@ import budget from "./agentContextBudget.json" with { type: "json" };
+@@ -54,6 +56,8 @@ import budget from "./agentContextBudget.json" with { type: "json" };
  // Registration only stores tool definitions, so the handlers' services are never called.
  const toolHandlerServices = Layer.mergeAll(
    Layer.mock(AssetSigner)({}),
 +  Layer.mock(DesktopControl)({}),
++  Layer.mock(TesterRuntime)({}),
    Layer.mock(DeviceService)({}),
    Layer.mock(DocumentText)({}),
    Layer.mock(EnvironmentThemeService)({}),
@@ -3667,7 +3687,7 @@ index 43f57bb99a77726035ea29955a7ae2ecd13ea81e..f9d2cb5c48d8dd86b879e4a3cbd2caa2
        bootProviders.map((provider) => classifyCompatibility(provider, initialManifest)),
      );
 diff --git a/apps/server/src/provider/agentContextBudget.json b/apps/server/src/provider/agentContextBudget.json
-index 5f44bd54c29f80a03924948a3ecf8c23803daa8c..0f48af8bf515de60139e3aeceb87f1e7b8122227 100644
+index 5f44bd54c29f80a03924948a3ecf8c23803daa8c..64dd60b34565f5965474418d57c7cd7ecfd342f0 100644
 --- a/apps/server/src/provider/agentContextBudget.json
 +++ b/apps/server/src/provider/agentContextBudget.json
 @@ -1,5 +1,5 @@
@@ -3677,7 +3697,7 @@ index 5f44bd54c29f80a03924948a3ecf8c23803daa8c..0f48af8bf515de60139e3aeceb87f1e7
 -  "mcpToolListJsonBytes": 57321
 +  "claudeSystemAppendBytes": 6353,
 +  "codexAdditionalContextBytes": 7747,
-+  "mcpToolListJsonBytes": 61169
++  "mcpToolListJsonBytes": 61822
  }
 diff --git a/apps/server/src/provider/antigravityUsageLimits.test.ts b/apps/server/src/provider/antigravityUsageLimits.test.ts
 index eec70e2e44fcee8c66fce006c69ce63880aa3172..2a6bd140902fe986cd1b29f1a261230abc814f78 100644
@@ -4066,19 +4086,21 @@ index ba1263ef704bbc22a5e9b079bd5552b87a388869..2e6960ec86108a41265000ad00fb5721
  
  function scopedWindow(
 diff --git a/apps/server/src/server.ts b/apps/server/src/server.ts
-index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..d86472001f154f8ce83b5dcaeca38a4780e63685 100644
+index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..63bad6b837001d0fdc591ba8d756dcd4823bed97 100644
 --- a/apps/server/src/server.ts
 +++ b/apps/server/src/server.ts
-@@ -88,6 +88,8 @@ import * as SecretResolver from "./secrets/SecretResolver.ts";
+@@ -88,7 +88,10 @@ import * as SecretResolver from "./secrets/SecretResolver.ts";
  import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
  import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
  import * as TerminalManager from "./terminal/Manager.ts";
 +import * as ExternalMcpHttp from "./mcp/ExternalMcpHttp.ts";
 +import * as ExternalMcpService from "./mcp/ExternalMcpService.ts";
  import * as McpHttpServer from "./mcp/McpHttpServer.ts";
++import * as TesterRuntime from "./tester/TesterRuntime.ts";
  import * as PeerForwarding from "./peer/PeerForwarding.ts";
  import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
-@@ -103,6 +105,8 @@ import * as PortScanner from "./preview/PortScanner.ts";
+ import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
+@@ -103,6 +106,8 @@ import * as PortScanner from "./preview/PortScanner.ts";
  import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
  import * as ServerBrowser from "./preview/ServerBrowser.ts";
  import * as PreviewAgentActivity from "./preview/PreviewAgentActivity.ts";
@@ -4087,7 +4109,7 @@ index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..d86472001f154f8ce83b5dcaeca38a47
  import * as DesktopBrowserChannel from "./preview/DesktopBrowserChannel.ts";
  import * as ServerBrowserStream from "./preview/ServerBrowserStream.ts";
  import * as PreviewBrowser from "./preview/PreviewBrowser.ts";
-@@ -128,6 +132,7 @@ import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegi
+@@ -128,6 +133,7 @@ import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegi
  import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
  import * as ProviderUsageLimitsIngestion from "./provider/ProviderUsageLimitsIngestion.ts";
  import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
@@ -4095,7 +4117,7 @@ index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..d86472001f154f8ce83b5dcaeca38a47
  import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
  import * as T3ProjectFileLoader from "./project/T3ProjectFileLoader.ts";
  import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
-@@ -613,6 +618,7 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
+@@ -613,6 +619,7 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
  
  const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
    Layer.provide(UsageLimitSources.layerResetFallback),
@@ -4103,7 +4125,7 @@ index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..d86472001f154f8ce83b5dcaeca38a47
    Layer.provide(layerScheduledTaskWebhookOrigin),
    Layer.provide(ProviderUsageAnalytics.layer),
    Layer.provide(layerCheckpointStore),
-@@ -856,11 +862,14 @@ const layerMakeRoutes = Layer.mergeAll(
+@@ -856,11 +863,14 @@ const layerMakeRoutes = Layer.mergeAll(
      ),
      ServerHttp.layerOtlpTracesProxyRoute,
      ServerHttp.layerAssetRoute,
@@ -4118,10 +4140,12 @@ index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..d86472001f154f8ce83b5dcaeca38a47
      ServerHttp.layerStaticAndDevRoute,
      Ws.layer,
      speechStreamRouteLayer,
-@@ -886,6 +895,12 @@ const layerMakeRoutes = Layer.mergeAll(
+@@ -886,6 +896,14 @@ const layerMakeRoutes = Layer.mergeAll(
    Layer.provide(layerPullRequestService),
    Layer.provide(layerThreadIssueService),
    Layer.provide(layerIssueService),
++  // One Tester behind the panel, the notch and the agent's `tester` tool.
++  Layer.provide(TesterRuntime.layer),
 +  // One instance behind both the `desktop` tool and its live view routes.
 +  Layer.provide(
 +    DesktopControl.layer.pipe(
@@ -4131,7 +4155,7 @@ index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..d86472001f154f8ce83b5dcaeca38a47
    // The same activity instance RunExecutionService reports to, by layer memoization.
    Layer.provide(
      ServerBrowser.layer.pipe(
-@@ -1362,14 +1377,18 @@ const layerMakeServer = Layer.unwrap(
+@@ -1362,14 +1380,18 @@ const layerMakeServer = Layer.unwrap(
        HeapSnapshot.layer,
      );
  
@@ -4548,18 +4572,19 @@ index 8c3121aed6dbbec9046625bc4ed33efce816b181..4dea41f7374cb21160940e0857d27d63
          }),
        catch: (cause) =>
 diff --git a/apps/server/src/ws.test.ts b/apps/server/src/ws.test.ts
-index c96497c76a2c3f86de29ea35a31648ec896cc336..8faa80e6600e26f8225458c8a023c8c73766bbda 100644
+index c96497c76a2c3f86de29ea35a31648ec896cc336..bc3d815c26770ac1760cafe26e3cf828cd8785cd 100644
 --- a/apps/server/src/ws.test.ts
 +++ b/apps/server/src/ws.test.ts
-@@ -100,6 +100,7 @@ import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
+@@ -100,6 +100,8 @@ import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
  import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
  import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
  import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 +import * as DesktopControl from "./desktop/DesktopControl.ts";
++import * as TesterRuntime from "./tester/TesterRuntime.ts";
  import * as PeerLinks from "./peer/PeerLinks.ts";
  import * as PortScanner from "./preview/PortScanner.ts";
  import * as PreviewManager from "./preview/Manager.ts";
-@@ -133,6 +134,7 @@ import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
+@@ -133,6 +135,7 @@ import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
  import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
  import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
  import * as NpmRelease from "./cloud/npmRelease.ts";
@@ -4567,15 +4592,16 @@ index c96497c76a2c3f86de29ea35a31648ec896cc336..8faa80e6600e26f8225458c8a023c8c7
  import * as SessionStore from "./auth/SessionStore.ts";
  import * as SourceControlDiscovery from "./sourceControl/SourceControlDiscovery.ts";
  import * as SourceControlRepositoryService from "./sourceControl/SourceControlRepositoryService.ts";
-@@ -847,6 +849,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
+@@ -847,6 +850,8 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
    Layer.mock(PairingGrantStore.PairingGrantStore)({}),
    Layer.mock(PeerLinks.PeerLinks)({}),
    Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
 +  Layer.mock(DesktopControl.DesktopControl)({ settingsChanged: Effect.void }),
++  Layer.mock(TesterRuntime.TesterRuntime)({ tester: { shutdown: async () => {} } as never }),
    Layer.mock(PortScanner.PortDiscovery)({ trackAgent: () => () => undefined }),
    Layer.mock(PreviewManager.PreviewManager)({}),
    Layer.mock(ProcessDiagnostics.ProcessDiagnostics)({}),
-@@ -879,6 +882,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
+@@ -879,6 +884,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
    Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({}),
    Layer.mock(ServerSelfUpdate.ServerSelfUpdate)({}),
    Layer.mock(NpmRelease.NpmRelease)({}),
@@ -4584,14 +4610,14 @@ index c96497c76a2c3f86de29ea35a31648ec896cc336..8faa80e6600e26f8225458c8a023c8c7
    Layer.mock(SourceControlDiscovery.SourceControlDiscovery)({}),
    Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
 diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
-index 7b4c232b92680e2d8f80199b61bfa58484f28d05..7c287303df55b5ef4837d3abe2b60e96a0d10a0d 100644
+index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c85f8e4c10b24ed727ab47601238b58a6b1ffac1 100644
 --- a/apps/server/src/ws.ts
 +++ b/apps/server/src/ws.ts
 @@ -1,4 +1,10 @@
-+import { TesterService } from "./tester/TesterService.ts";
-+import { createWsTesterHostBridge } from "./tester/wsHostBridge.ts";
++import * as TesterRuntime from "./tester/TesterRuntime.ts";
++import { testerError } from "./tester/TesterRuntime.ts";
 +import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
-+import { TesterError, type TesterEvent } from "@t3tools/contracts";
++import { TesterError, type TesterEvent, type TesterNotices } from "@t3tools/contracts";
  import { OrchestrationDispatchCommandError } from "@t3tools/contracts";
 +import { inspectOpenDesignStudio } from "@t3tools/provider-open-design/server";
 +import { OpenDesignSettings } from "@t3tools/provider-open-design/settings";
@@ -4681,15 +4707,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..7c287303df55b5ef4837d3abe2b60e96
  import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
  import { requestUrl } from "./requestUrl.ts";
  
-@@ -1436,6 +1462,7 @@ export const layerWsRpc = (
-   serverBrowser: ServerBrowser.ServerBrowser["Service"],
-   reportProfiles: ServerBrowser.ProfileReporter,
-   settingsClient: { readonly secretReferences: boolean },
-+  sharedTester?: TesterService,
- ) =>
-   Layer.effectContext(
-     Effect.gen(function* () {
-@@ -1457,6 +1484,7 @@ export const layerWsRpc = (
+@@ -1457,6 +1483,7 @@ export const layerWsRpc = (
        const scratchThreadPromotion = yield* ScratchThreadPromotion.ScratchThreadPromotion;
        const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
        const threadSearch = yield* ThreadSearch.ThreadSearch;
@@ -4697,7 +4715,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..7c287303df55b5ef4837d3abe2b60e96
  
        const providerSessionsV2 = yield* ProviderSessionManager.ProviderSessionManagerV2;
        const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
-@@ -1524,6 +1552,7 @@ export const layerWsRpc = (
+@@ -1524,6 +1551,7 @@ export const layerWsRpc = (
        const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
        const agentSessionScanner = yield* AgentSessionScanner.AgentSessionScanner;
        const agentSessionImporter = yield* AgentSessionImporter.AgentSessionImporter;
@@ -4705,7 +4723,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..7c287303df55b5ef4837d3abe2b60e96
        const checkpointDiffQuery = yield* CheckpointDiffQuery.CheckpointDiffQuery;
        const nativeChildWork = yield* NativeChildWorkQuery.NativeChildWorkQuery;
        const keybindings = yield* Keybindings.Keybindings;
-@@ -1553,6 +1582,128 @@ export const layerWsRpc = (
+@@ -1553,6 +1581,29 @@ export const layerWsRpc = (
        const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
        const npmRelease = yield* NpmRelease.NpmRelease;
        const config = yield* ServerConfig.ServerConfig;
@@ -4726,115 +4744,16 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..7c287303df55b5ef4837d3abe2b60e96
 +          ...(detail === undefined ? {} : { detail }),
 +        };
 +      });
-+      const tester =
-+        sharedTester ??
-+        new TesterService(
-+          config.stateDir,
-+          () => readOmnitrixServerConfig(config.stateDir).modules.appTester.enabled,
-+        );
-+      const testerError = (error: unknown) =>
-+        new TesterError({
-+          detail:
-+            error instanceof Error ? error.message : "Juryrigg could not complete this request.",
-+        });
-+      const testerThread = (id: ThreadId) =>
-+        threadManagement.getThreadShell(id).pipe(
-+          Effect.mapError(testerError),
-+          Effect.filterOrFail(
-+            (t): t is NonNullable<typeof t> => t !== null,
-+            () => new TesterError({ detail: "Thread unavailable." }),
-+          ),
-+        );
-+      const makeTesterHost = Effect.fn("makeTesterHost")(function* (threadId: ThreadId) {
-+        const t = yield* testerThread(threadId);
-+        const project = yield* projectService
-+          .getById(t.projectId)
-+          .pipe(Effect.mapError(testerError));
-+        if (Option.isNone(project)) {
-+          return yield* new TesterError({ detail: "Project unavailable." });
-+        }
-+        const cwd = t.worktreePath ?? project.value.workspaceRoot;
-+        const runEffect = Effect.runPromiseWith(yield* Effect.context<never>());
-+        return createWsTesterHostBridge({
-+          cwd,
-+          workspaceRoot: project.value.workspaceRoot,
-+          worktreePath: t.worktreePath,
-+          projectId: t.projectId,
-+          threadId,
-+          modelSelection: t.modelSelection,
-+          attachmentsDir: config.attachmentsDir,
-+          textGenerators,
-+          desktopLiveAvailable:
-+            config.mode === "desktop" &&
-+            readOmnitrixServerConfig(config.stateDir).modules.appTester.desktopLiveView,
++      const testerRuntime = yield* TesterRuntime.TesterRuntime;
++      const tester = testerRuntime.tester;
++      const makeTesterHost = (threadId: ThreadId) =>
++        testerRuntime.hostFor(threadId, {
 +          managesProviders: currentSession.scopes.includes(AuthProvidersManageScope),
-+          serverBrowser,
-+          portDiscovery,
-+          deviceService,
-+          checkpointStore: checkpointStoreOpt,
-+          serverSettings,
-+          providerInstances,
-+          runEffect: (eff, signal) => runEffect(eff, signal ? { signal } : undefined),
-+          getThreadStatus: (id) =>
-+            runEffect(
-+              threadManagement.getThreadShell(id).pipe(
-+                Effect.map((shell) => ({
-+                  activeRunId: shell?.activeRunId ?? null,
-+                  pendingRequestCount: shell?.pendingRuntimeRequest ? 1 : 0,
-+                })),
-+                Effect.orElseSucceed(() => ({ activeRunId: null, pendingRequestCount: 0 })),
-+              ),
-+            ),
-+          dispatchMessage: (msg) =>
-+            runEffect(
-+              startup.enqueueCommand(
-+                ThreadMessageIntake.dispatchCommand(
-+                  {
-+                    type: "message.dispatch",
-+                    threadId: msg.threadId,
-+                    commandId: msg.commandId,
-+                    messageId: msg.messageId,
-+                    text: msg.text,
-+                    attachments: [],
-+                    ...(msg.modelSelection ? { modelSelection: msg.modelSelection } : {}),
-+                    dispatchMode: { type: "queue_after_active" },
-+                    createdBy: "user",
-+                    creationSource: "web",
-+                  },
-+                  { managesProviders: msg.managesProviders },
-+                ).pipe(Effect.provide(intakeContext)),
-+              ),
-+            ).then(() => {}),
-+          // The tester watches the app in this checkout, so the fixes have to land here too.
-+          launchFixThread: (launch) =>
-+            runEffect(
-+              startup.enqueueCommand(
-+                ThreadMessageIntake.launchThread({
-+                  commandId: launch.commandId,
-+                  projectId: t.projectId,
-+                  title: "Fix bugs found by Juryrigg",
-+                  modelSelection: launch.modelSelection,
-+                  runtimeMode: t.runtimeMode,
-+                  interactionMode: "default",
-+                  workspaceStrategy: t.worktreePath
-+                    ? { type: "existing_worktree", worktreePath: t.worktreePath }
-+                    : { type: "root" },
-+                  initialMessage: {
-+                    messageId: launch.messageId,
-+                    text: launch.text,
-+                    attachments: [],
-+                  },
-+                  createdBy: "user",
-+                  creationSource: "web",
-+                }).pipe(Effect.provide(intakeContext)),
-+              ),
-+            ).then((launched) => launched.threadId),
 +        });
-+      });
        const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
        const storageCleanup = yield* StorageCleanup.StorageCleanup;
        const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
-@@ -2338,6 +2489,12 @@ export const layerWsRpc = (
+@@ -2338,6 +2389,12 @@ export const layerWsRpc = (
            providerSessionManager.subscribePromptSuggestion(input.threadId),
          [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
            scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
@@ -4847,7 +4766,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..7c287303df55b5ef4837d3abe2b60e96
          [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
          [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
            Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
-@@ -2747,6 +2904,186 @@ export const layerWsRpc = (
+@@ -2747,6 +2804,186 @@ export const layerWsRpc = (
          [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
          [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
          [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
@@ -4861,7 +4780,9 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..7c287303df55b5ef4837d3abe2b60e96
 +                getSettings: serverSettings.getSettings.pipe(
 +                  Effect.mapError(
 +                    () =>
-+                      new TextGeneratorError({ detail: "Could not read project provider settings." }),
++                      new TextGeneratorError({
++                        detail: "Could not read project provider settings.",
++                      }),
 +                  ),
 +                ),
 +                getProviders: providerRegistry.getProviders,
@@ -4869,12 +4790,10 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..7c287303df55b5ef4837d3abe2b60e96
 +                textGenerators,
 +                usageReserveGate,
 +                resolveProjectWorkspaceRoot: (projectId) =>
-+                  projectService
-+                    .getById(projectId)
-+                    .pipe(
-+                      Effect.map((proj) => Option.map(proj, (p) => p.workspaceRoot)),
-+                      Effect.orElseSucceed(() => Option.none<string>()),
-+                    ),
++                  projectService.getById(projectId).pipe(
++                    Effect.map((proj) => Option.map(proj, (p) => p.workspaceRoot)),
++                    Effect.orElseSucceed(() => Option.none<string>()),
++                  ),
 +                searchWorkspaceEntries: ({ cwd, query, limit }) =>
 +                  workspaceEntries
 +                    .search({ cwd, query, limit })
@@ -5034,7 +4953,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..7c287303df55b5ef4837d3abe2b60e96
          [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
          [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
          [WS_METHODS.serverReportClientActivity]: (input, metadata) =>
-@@ -3012,6 +3349,17 @@ export const layerWsRpc = (
+@@ -3012,6 +3249,17 @@ export const layerWsRpc = (
                  }),
              ),
            ),
@@ -5052,7 +4971,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..7c287303df55b5ef4837d3abe2b60e96
          [WS_METHODS.projectsReadFile]: (input) =>
            workspaceFileSystem.readFile(input).pipe(
              Effect.mapError(
-@@ -3067,6 +3415,17 @@ export const layerWsRpc = (
+@@ -3067,6 +3315,17 @@ export const layerWsRpc = (
          [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,
          [WS_METHODS.agentSessionsImport]: (input) =>
            agentSessionImporter.importRecentAgentThreads(input),
@@ -5070,7 +4989,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..7c287303df55b5ef4837d3abe2b60e96
          [WS_METHODS.assetsCreateUrl]:
            /* Request instrumentation already owns the span; keep this helper in that context. */
            Effect.fnUntraced(function* (input) {
-@@ -3287,6 +3646,67 @@ export const layerWsRpc = (
+@@ -3287,6 +3546,81 @@ export const layerWsRpc = (
                (unsubscribe) => Effect.sync(unsubscribe),
              ),
            ),
@@ -5095,6 +5014,15 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..7c287303df55b5ef4837d3abe2b60e96
 +            catch: testerError,
 +          });
 +        }),
++        [WS_METHODS.testerNotices]: () =>
++          Stream.callback<TesterNotices>((queue) =>
++            Effect.gen(function* () {
++              const stop = testerRuntime.watchNotices((notices) => {
++                void Queue.offerUnsafe(queue, { notices });
++              });
++              yield* Effect.addFinalizer(() => Effect.sync(stop));
++            }),
++          ),
 +        [WS_METHODS.testerSubscribe]: (input) =>
 +          Stream.callback<TesterEvent, TesterError>((queue) =>
 +            Effect.gen(function* () {
@@ -5130,31 +5058,32 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..7c287303df55b5ef4837d3abe2b60e96
 +          }),
 +        [WS_METHODS.testerCommand]: Effect.fn("tester.command")(function* (input) {
 +          const host = yield* makeTesterHost(input.threadId);
++          const { action } = input;
 +          return yield* Effect.tryPromise({
-+            try: () => tester.command(input, host),
++            try: async () => {
++              if (action._tag !== "answerAgent") return tester.command(input, host);
++              await testerRuntime.agentTests.answer(action.requestId, action.allow);
++              return { state: await tester.open(input.threadId, host) };
++            },
 +            catch: testerError,
 +          });
 +        }),
          [WS_METHODS.previewOpen]: (input) => previewManager.open(input),
          [WS_METHODS.previewResize]: (input) => previewManager.resize(input),
          [WS_METHODS.previewAdjust]: (input) => previewManager.adjust(input),
-@@ -3609,8 +4029,15 @@ export const WS_RPC_SERVER_OPTIONS = {
+@@ -3609,8 +3943,11 @@ export const WS_RPC_SERVER_OPTIONS = {
  export const layer = Layer.unwrap(
    Effect.gen(function* () {
      const serverBrowser = yield* ServerBrowser.ServerBrowser;
-+    const testerConfig = yield* ServerConfig.ServerConfig;
-+    const sharedTester = new TesterService(
-+      testerConfig.stateDir,
-+      () => readOmnitrixServerConfig(testerConfig.stateDir).modules.appTester.enabled,
-+    );
-+    yield* Effect.addFinalizer(() => Effect.promise(() => sharedTester.shutdown()));
++    // Built once for every connection, so a test outlives the window that started it.
++    const testerRuntime = yield* TesterRuntime.TesterRuntime;
      const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
      const npmRelease = yield* NpmRelease.NpmRelease;
 +    const providerImport = yield* ProviderImportService.ProviderImportService;
      const pullRequests = yield* PullRequestService.PullRequestService;
      const issues = yield* IssueService.IssueService;
      const threadIssues = yield* ThreadIssueService.ThreadIssueService;
-@@ -3619,6 +4046,7 @@ export const layer = Layer.unwrap(
+@@ -3619,6 +3956,7 @@ export const layer = Layer.unwrap(
      const peerLinks = yield* PeerLinks.PeerLinks;
      const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
      const sql = yield* SqlClient.SqlClient;
@@ -5162,15 +5091,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..7c287303df55b5ef4837d3abe2b60e96
      return HttpRouter.add(
        "GET",
        "/ws",
-@@ -3693,6 +4121,7 @@ export const layer = Layer.unwrap(
-               serverBrowser,
-               reportProfiles,
-               readSettingsClient(url.value),
-+              sharedTester,
-             ).pipe(
-               Layer.provideMerge(RpcSerialization.layerJson),
-               // Handler-context reporters see only request defects, not server-wide defects.
-@@ -3701,6 +4130,9 @@ export const layer = Layer.unwrap(
+@@ -3701,6 +4039,9 @@ export const layer = Layer.unwrap(
                Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
                Layer.provide(ProviderMaintenanceRunner.layer),
                Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
@@ -5180,15 +5101,16 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..7c287303df55b5ef4837d3abe2b60e96
                Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
                // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
                Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
-@@ -3718,6 +4150,7 @@ export const layer = Layer.unwrap(
+@@ -3718,6 +4059,8 @@ export const layer = Layer.unwrap(
                ),
                Layer.provide(Layer.succeed(PeerLinks.PeerLinks, peerLinks)),
                Layer.provide(Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests)),
 +              Layer.provide(Layer.succeed(DesktopControl.DesktopControl, desktopControl)),
++              Layer.provide(Layer.succeed(TesterRuntime.TesterRuntime, testerRuntime)),
                Layer.provide(
                  SourceControlDiscovery.layer.pipe(
                    Layer.provide(
-@@ -3771,4 +4204,12 @@ export const layer = Layer.unwrap(
+@@ -3771,4 +4114,12 @@ export const layer = Layer.unwrap(
        ),
      );
    }),

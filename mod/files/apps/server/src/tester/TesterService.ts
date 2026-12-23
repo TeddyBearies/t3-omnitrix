@@ -266,6 +266,8 @@ export class TesterService {
   private readonly undoLocks = new Set<string>();
   /** Fixes being followed after their run ended, as `thread:run:loop`. */
   private readonly fixWatches = new Set<string>();
+  /** Threads whose agent is fixing bugs right now, counted per fix being waited for. */
+  private readonly fixingThreads = new Map<string, number>();
   /** What was last found running, by thread and project. `at` is 0 until someone has looked. */
   private readonly found = new Map<
     string,
@@ -395,6 +397,47 @@ export class TesterService {
       modelChecks: [...this.store.readModelChecks()],
       ...(!found?.at && this.looks.has(key) ? { looking: true } : {}),
     };
+  }
+
+  isRunning(threadId: string): boolean {
+    return this.activeRuns.has(threadId);
+  }
+
+  isFixing(threadId: string): boolean {
+    return this.fixingThreads.has(threadId) || this.store.isFixThread(threadId);
+  }
+
+  rememberFixThread(threadId: string): void {
+    this.store.rememberFixThread(threadId);
+  }
+
+  onState(listener: (threadId: string, state: TesterState) => void): () => void {
+    return this.store.onState(listener);
+  }
+
+  latestRun(threadId: string): TesterRun | undefined {
+    return this.store.readJournal(threadId, this.activeRuns.get(threadId)?.runId ?? null).runs[0];
+  }
+
+  /** The setup an agent's test reuses: this thread's last, else the project's. */
+  savedSetup(threadId: string, projectId: string): TesterSetup | null {
+    return (
+      this.latestRun(threadId)?.setup ?? this.store.readProjectSettings(projectId).lastSetup ?? null
+    );
+  }
+
+  needsModel(setup: TesterSetup): boolean {
+    return this.registry.getProvider(setup.provider)?.card?.needsModel !== false;
+  }
+
+  private whileFixing<A>(targetThreadId: string, work: Promise<A>): Promise<A> {
+    const count = (by: number) => {
+      const next = (this.fixingThreads.get(targetThreadId) ?? 0) + by;
+      if (next > 0) this.fixingThreads.set(targetThreadId, next);
+      else this.fixingThreads.delete(targetThreadId);
+    };
+    count(1);
+    return work.finally(() => count(-1));
   }
 
   /** A fix nobody follows any more, such as after a restart, must not look like it's still going. */
@@ -684,6 +727,13 @@ export class TesterService {
 
     const controller = createController(runId, threadId, host.projectId, setup);
     this.activeRuns.set(threadId, controller);
+    // An agent's test is a stricter copy of this, so it never replaces what the person chose.
+    if (!setup.startedBy) {
+      this.store.saveProjectSettings(host.projectId, {
+        ...this.store.readProjectSettings(host.projectId),
+        lastSetup: setup,
+      });
+    }
     await this.publishState(threadId, host.projectId, runId, "session_state");
 
     this.superviseRun(controller, setup, () =>
@@ -1614,7 +1664,7 @@ export class TesterService {
     host: TesterHostBridge,
   ): Promise<{ readonly completed: boolean; readonly summary: string }> {
     const { threadId, projectId, runId } = controller;
-    return host.waitForFixTurnCompletion({
+    const fix = host.waitForFixTurnCompletion({
       targetThreadId,
       commandId,
       signal: controller.abort.signal,
@@ -1642,6 +1692,7 @@ export class TesterService {
         );
       },
     });
+    return this.whileFixing(targetThreadId, fix);
   }
 
   // -------------------------------------------------------------------------
@@ -1921,13 +1972,15 @@ export class TesterService {
       // The run itself is over; this only follows the fix so it can be undone.
       const watchKey = `${threadId}:${run.id}:${loopIndex}`;
       this.fixWatches.add(watchKey);
-      void host
-        .waitForFixTurnCompletion({
+      void this.whileFixing(
+        dispatched.targetThreadId,
+        host.waitForFixTurnCompletion({
           targetThreadId: dispatched.targetThreadId,
           commandId,
           signal: new AbortController().signal,
           onApprovalPause: () => undefined,
-        })
+        }),
+      )
         .then((fix) =>
           this.finalizePostFixUndoSnapshot(
             threadId,
