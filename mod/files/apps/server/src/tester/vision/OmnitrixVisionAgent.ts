@@ -534,6 +534,11 @@ export class OmnitrixVisionAgent {
       const beforeObs: AtomicObservation = await runWithTakeoverGuard(() =>
         surface.observe({ includeFrame: true }),
       );
+      // A browser tab and a phone are watched live. Anything else is watched in pictures.
+      const onPhone = ctx.setup.surfaceKind === "ios" || ctx.setup.surfaceKind === "android";
+      if (!surface.tabId && !onPhone && beforeObs.screenshotBase64) {
+        ctx.showPicture?.(beforeObs.screenshotBase64);
+      }
 
       // Guard allowed origin
       const currentOrigin = extractAllowedOrigin(beforeObs.urlOrScreen);

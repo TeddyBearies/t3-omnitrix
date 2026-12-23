@@ -179,7 +179,8 @@ export function useTesterSession(threadRef: ScopedThreadRef) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Merges the server's push stream with command replies, dropping whichever is older.
   useEffect(() => {
     if (!AsyncResult.isSuccess(eventResult)) return;
-    const { state: pushed, seq, live } = eventResult.value;
+    const { state: pushed, seq, live, picture } = eventResult.value;
+    if (picture) updateTesterMemory(threadKey, () => ({ picture }));
     // A live update repeats the last full state, which a command reply may since have replaced.
     if (pushed !== appliedState.current) {
       appliedState.current = pushed;

@@ -1101,6 +1101,8 @@ export class TesterService {
           }));
         },
 
+        showPicture: (picture) => this.showPicture(threadId, runId, picture),
+
         setActivity: (kind, label, at) => {
           this.patchLive(threadId, runId, (r) => ({
             ...r,
@@ -2697,6 +2699,18 @@ export class TesterService {
     const state = this.snapshot(threadId, projectId);
     this.store.publishEvent(threadId, sessionId, kind, journal.eventSeq, state);
     return state;
+  }
+
+  private showPicture(threadId: string, runId: string, picture: string): void {
+    const journal = this.store.readJournal(threadId, this.activeRuns.get(threadId)?.runId ?? null);
+    const run = journal.runs.find((r) => r.id === runId);
+    if (!run) return;
+    this.store.publishLive(threadId, journal.eventSeq, {
+      runId,
+      phaseDetail: run.phaseDetail,
+      activity: run.activity ?? null,
+      picture,
+    });
   }
 
   /** What the agent is doing this moment. It skips the disk and the rest of the state. */

@@ -683,6 +683,8 @@ export const TesterLiveUpdate = Schema.Struct({
   runId: ShortId,
   phaseDetail: Schema.String,
   activity: Schema.NullOr(TesterActivity),
+  /** The app right now, as base64, for runs with no browser tab to show. Never saved. */
+  picture: Schema.optionalKey(Schema.String),
 });
 export type TesterLiveUpdate = typeof TesterLiveUpdate.Type;
 

@@ -32,4 +32,16 @@ describe("the Tester's event feed", () => {
     ]);
     expect(Array.from(seen)[1]!.state).toBe(state);
   });
+
+  it("keeps the newest picture through the updates that follow it", () => {
+    const seen = Effect.runSync(
+      Stream.fromIterable([
+        event(1, { state }),
+        event(1, { live: { ...live("looking"), picture: "one" } }),
+        event(1, { live: live("clicking") }),
+        event(2, { state }),
+      ]).pipe(accumulateTesterEvents, Stream.runCollect),
+    );
+    expect(Array.from(seen).at(-1)?.picture).toEqual({ runId: "run-1", data: "one" });
+  });
 });

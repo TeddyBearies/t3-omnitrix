@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -8,6 +8,7 @@ import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import type { ResolvedRunCapabilities, TesterSetup, TesterSetupField } from "@t3tools/contracts";
 import { parseStackFrames } from "../OracleSidecar.ts";
+import { PLAYWRIGHT_PICTURE_HOOK } from "../pictureHook.ts";
 import { redactText } from "../secretMask.ts";
 import type {
   AdapterProbeContext,
@@ -169,7 +170,7 @@ export const PLAYWRIGHT_MODE_FIELD: TesterSetupField = {
   key: "playwrightMode",
   label: "How Playwright runs",
   kind: "choice",
-  help: "One at a time makes progress easier to follow. Specs always use Playwright's own browser.",
+  help: "One at a time shows the test browser as it runs. Your config's way can be faster.",
   required: false,
   options: [
     { value: "workspace", label: "Use my config" },
@@ -260,20 +261,8 @@ export const playwrightProviderAdapter: TesterProviderAdapter = {
     const isWatchLive = runsOneAtATime(ctx.setup);
     const scratch = await mkdtemp(join(tmpdir(), "omnitrix-playwright-"));
 
-    // In Watch Live mode, open a T3 managed surface so the stage is live and
-    // cooperative pause/takeover coordinates through the Tester controller.
-    let liveSurface = null as Awaited<ReturnType<TesterRunContext["openSurface"]>> | null;
+    let watching: ReturnType<typeof setInterval> | null = null;
     try {
-      if (isWatchLive && ctx.setup.url) {
-        liveSurface = await ctx.openSurface().catch(() => null);
-        if (liveSurface) {
-          ctx.attachTab(liveSurface.tabId);
-          if (liveSurface.navigate) {
-            await liveSurface.navigate(ctx.setup.url).catch(() => {});
-          }
-        }
-      }
-
       const reporterScript = join(scratch, "omnitrix-reporter.cjs");
       await writeFile(reporterScript, PLAYWRIGHT_FD3_REPORTER, { mode: 0o600 });
       await ctx.checkpoint();
@@ -286,6 +275,24 @@ export const playwrightProviderAdapter: TesterProviderAdapter = {
         args.push("--workers=1");
       }
 
+      // One spec at a time can be watched: the workers save pictures of the test browser.
+      const picture = join(scratch, "picture.jpg");
+      const hook = join(scratch, "omnitrix-picture.cjs");
+      if (isWatchLive) {
+        await writeFile(hook, PLAYWRIGHT_PICTURE_HOOK, { mode: 0o600 });
+        let shown = 0;
+        watching = setInterval(() => {
+          try {
+            const { mtimeMs } = statSync(picture);
+            if (mtimeMs === shown) return;
+            shown = mtimeMs;
+            ctx.showPicture?.(readFileSync(picture).toString("base64"));
+          } catch {
+            // No picture yet.
+          }
+        }, 700);
+      }
+
       const proc = spawn("node", args, {
         cwd: ctx.cwd,
         shell: false,
@@ -296,7 +303,15 @@ export const playwrightProviderAdapter: TesterProviderAdapter = {
           PW_TEST_REPORTER: reporterScript,
           FORCE_COLOR: "0",
           ...(ctx.setup.url ? { PLAYWRIGHT_TEST_BASE_URL: ctx.setup.url } : {}),
-          ...(isWatchLive ? { OMNITRIX_TESTER_WATCH_LIVE: "1" } : {}),
+          ...(isWatchLive
+            ? {
+                OMNITRIX_TESTER_WATCH_LIVE: "1",
+                OMNITRIX_TESTER_PICTURE: picture,
+                NODE_OPTIONS: [process.env.NODE_OPTIONS, `--require ${JSON.stringify(hook)}`]
+                  .filter(Boolean)
+                  .join(" "),
+              }
+            : {}),
         },
         stdio: ["ignore", "ignore", "pipe", "pipe"],
       });
@@ -486,7 +501,7 @@ export const playwrightProviderAdapter: TesterProviderAdapter = {
         ctx.signal.removeEventListener("abort", terminate);
       }
     } finally {
-      await liveSurface?.close().catch(() => {});
+      if (watching) clearInterval(watching);
       await rm(scratch, { recursive: true, force: true }).catch(() => {});
     }
   },

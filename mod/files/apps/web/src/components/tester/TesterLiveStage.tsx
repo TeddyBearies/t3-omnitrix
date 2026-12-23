@@ -4,12 +4,14 @@ import type {
   TesterRun,
   TesterStep,
 } from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useGT } from "gt-react";
 import { EyeIcon, EyeOffIcon } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
 
 import { ServerBrowserSurface, type ServerBrowserHandle } from "~/browser/ServerBrowserSurface";
 import { Button } from "~/components/ui/button";
+import { useTesterMemory } from "~/state/testerMemory";
 import { DeviceStreamView } from "~/components/device/DeviceStreamView";
 import { AgentPointer } from "./AgentPointer";
 import { JuryriggDial } from "./Juryrigg";
@@ -75,6 +77,11 @@ export function TesterLiveStage(props: TesterLiveStageProps) {
     deviceHostId
       ? { platform: surfaceKind, deviceId, hostId: deviceHostId }
       : null;
+  const memory = useTesterMemory(scopedThreadKey(props.threadRef));
+  const pictured =
+    !selectedStep && isRunActive(run) && memory.picture?.runId === run.id
+      ? memory.picture.data
+      : null;
   const hasMarkers = Boolean(
     shownStep?.targetRect ?? shownStep?.searchAreaRect ?? shownStep?.logicalPoint,
   );
@@ -139,6 +146,12 @@ export function TesterLiveStage(props: TesterLiveStageProps) {
               viewId="tester"
             />
           </div>
+        ) : pictured ? (
+          <img
+            src={`data:image/jpeg;base64,${pictured}`}
+            alt={gt("The app being tested")}
+            className="max-h-full max-w-full rounded-md border border-border object-contain"
+          />
         ) : (
           <RunProgress run={run} selectedStep={selectedStep} />
         )}
@@ -235,9 +248,13 @@ function RunProgress(props: { readonly run: TesterRun; readonly selectedStep: Te
                 count: failed,
                 tester: run.capabilities.providerLabel,
               })
-            : gt("{tester} has no live view, so progress shows here.", {
-                tester: run.capabilities.providerLabel,
-              })}
+            : run.setup.provider === "playwright" &&
+                (run.setup.providerOptions.playwrightMode ?? run.setup.playwrightMode) !==
+                  "watch-live"
+              ? gt("To watch the test browser, choose One at a time under Tester.")
+              : gt("{tester} has no live view, so progress shows here.", {
+                  tester: run.capabilities.providerLabel,
+                })}
         </p>
       ) : null}
     </div>

@@ -288,6 +288,8 @@ export interface TesterRunContext {
   setChecks(checks: ReadonlyArray<{ readonly id: string; readonly title: string }>): void;
   setCheckResult(id: string, result: NonNullable<TesterRun["checks"]>[number]["result"]): void;
   setPhaseDetail(detail: string): void;
+  /** Shows the app as it is now, for runs with no browser tab. */
+  showPicture?(base64: string): void;
   /** Moves the pointer people follow. Without a point it stays where it was. */
   setActivity(
     kind: TesterActivity["kind"],
