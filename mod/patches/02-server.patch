@@ -245,35 +245,145 @@ index 44bca4bf208908636d3a471a5485dd6a0470bd25..74eece13ee8560b048ab809ad54df551
    "POST",
    `${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/*`,
 diff --git a/apps/server/src/mcp/McpHttpServer.ts b/apps/server/src/mcp/McpHttpServer.ts
-index d7bea75493b73bd26e68947a98e760fb87242221..a26975a40d5567a6822d4a213765ed571294c903 100644
+index d7bea75493b73bd26e68947a98e760fb87242221..6107c9002bfb2f3b7aaef6c5fb365a55f43e173c 100644
 --- a/apps/server/src/mcp/McpHttpServer.ts
 +++ b/apps/server/src/mcp/McpHttpServer.ts
-@@ -61,6 +61,8 @@ import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
+@@ -61,6 +61,11 @@ import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
  import { ThemeToolkit } from "./toolkits/theme/tools.ts";
  import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
  import { ProjectToolkit } from "./toolkits/project/tools.ts";
 +import { BrainstormToolkit } from "./toolkits/brainstorm/tools.ts";
 +import * as BrainstormHandlers from "./toolkits/brainstorm/handlers.ts";
++import { DesktopTool, DesktopToolkit } from "./toolkits/desktop/tools.ts";
++import * as DesktopHandlers from "./toolkits/desktop/handlers.ts";
++import * as DesktopControl from "../desktop/DesktopControl.ts";
  import * as ProjectHandlers from "./toolkits/project/handlers.ts";
  import { AttachmentToolkit } from "./toolkits/attachment/tools.ts";
  import * as AttachmentHandlers from "./toolkits/attachment/handlers.ts";
-@@ -1353,6 +1355,8 @@ const layerThemeToolkit = toolkitRegistration(ThemeToolkit, ThemeHandlers.layer)
+@@ -914,26 +919,33 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
+           Effect.matchCauseEffect({
+             onFailure: imageToolFailure(tool.name, operation, failureText),
+             onSuccess: ({ encodedResult }) => {
+-              const { screenshot, ...rest } = encodedResult as ImageToolResult;
+-              const metadata = {
+-                ...rest,
+-                screenshot: {
+-                  mimeType: screenshot.mimeType,
+-                  width: screenshot.width,
+-                  height: screenshot.height,
+-                },
+-              };
++              // Most desktop actions return no picture.
++              const { screenshot, ...rest } = encodedResult as Partial<ImageToolResult>;
++              const metadata = screenshot
++                ? {
++                    ...rest,
++                    screenshot: {
++                      mimeType: screenshot.mimeType,
++                      width: screenshot.width,
++                      height: screenshot.height,
++                    },
++                  }
++                : rest;
+               return Effect.succeed(
+                 new McpSchema.CallToolResult({
+                   isError: false,
+                   structuredContent: metadata,
+                   content: [
+                     { type: "text", text: JSON.stringify(metadata) },
+-                    {
+-                      type: "image" as const,
+-                      data: new Uint8Array(Buffer.from(screenshot.data, "base64")),
+-                      mimeType: screenshot.mimeType,
+-                    },
++                    ...(screenshot
++                      ? [
++                          {
++                            type: "image" as const,
++                            data: new Uint8Array(Buffer.from(screenshot.data, "base64")),
++                            mimeType: screenshot.mimeType,
++                          },
++                        ]
++                      : []),
+                   ],
+                 }),
+               );
+@@ -973,6 +985,29 @@ const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreensh
+   );
+ });
+ 
++const registerDesktopTool = Effect.fn("McpHttpServer.registerDesktopTool")(function* () {
++  const desktop = yield* DesktopControl.DesktopControl;
++  const threads = yield* ThreadManagementService.ThreadManagementService;
++  const built = yield* decodeAsAdvertised(DesktopToolkit);
++  yield* registerImageTool(
++    DesktopTool,
++    (payload) =>
++      built
++        .handle("desktop", payload)
++        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
++    (effect) =>
++      effect.pipe(
++        Effect.provideService(DesktopControl.DesktopControl, desktop),
++        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
++      ),
++    "desktop",
++    (error) =>
++      isOrchestratorMcpFailure(error)
++        ? error.message
++        : (parameterValidationMessage(error) ?? "The desktop action failed."),
++  );
++});
++
+ const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
+ const isDeviceToolError = Schema.is(DeviceToolError);
+ 
+@@ -1353,6 +1388,10 @@ const layerThemeToolkit = toolkitRegistration(ThemeToolkit, ThemeHandlers.layer)
    Layer.provide(ThreadCommandExecutor.layer),
  );
  
 +const layerBrainstormToolkit = toolkitRegistration(BrainstormToolkit, BrainstormHandlers.layer);
 +
++const layerDesktopToolkit = imageToolRegistration(registerDesktopTool(), DesktopHandlers.layer);
++
  export const layerProjectRegistration = toolkitRegistration(ProjectToolkit, ProjectHandlers.layer);
  
  export const layerAttachmentToolkit = toolkitRegistration(
-@@ -1427,6 +1431,7 @@ export const layerTools = Layer.mergeAll(
+@@ -1427,6 +1466,8 @@ export const layerTools = Layer.mergeAll(
    layerDeviceToolkit,
    layerHtmlToolkit,
    layerMessageToolkit,
 +  layerBrainstormToolkit,
++  layerDesktopToolkit,
  );
  
  const layerToolExposure = Layer.effect(
+diff --git a/apps/server/src/mcp/McpInvocationContext.ts b/apps/server/src/mcp/McpInvocationContext.ts
+index 45b2eee4413cd3b3b26b85e315fbcdd8ab5b0569..0b205f0a7a59a106d52b03f3f79baf662c8bf12f 100644
+--- a/apps/server/src/mcp/McpInvocationContext.ts
++++ b/apps/server/src/mcp/McpInvocationContext.ts
+@@ -15,6 +15,7 @@ import type * as DateTime from "effect/DateTime";
+ import * as Effect from "effect/Effect";
+ import * as Fiber from "effect/Fiber";
+ import { formatThreadLink, hostedThreadLink } from "@t3tools/shared/threadLinks";
++import { desktopToolSettings } from "@t3tools/provider-core/server/orchestrationInstructions";
+ 
+ const ALL_MCP_CAPABILITIES = [
+   "preview",
+@@ -203,6 +204,13 @@ export const hiddenFromOutsideClients = (): boolean => {
+   return scope === undefined || scope.thread !== undefined;
+ };
+ 
++/**
++ * `McpSchema.EnabledWhen` for the desktop tool: hidden from outside clients, and from everyone
++ * while the user has desktop control off, so it costs no context for people who don't use it.
++ */
++export const hiddenWithoutDesktop = (): boolean =>
++  desktopToolSettings().enabled && hiddenFromOutsideClients();
++
+ /** `McpSchema.EnabledWhen` for tools that only serve links, hidden while the beta is off. */
+ export const hiddenWhileLinksOff = (): boolean => {
+   const fiber = Fiber.getCurrent();
 diff --git a/apps/server/src/mcp/McpSessionRegistry.ts b/apps/server/src/mcp/McpSessionRegistry.ts
 index 9a7142cea3dfa296daae309be5bc13e459e36d9c..d5720ec6ae8f57925bc010e1aeddb55a59ad4e5b 100644
 --- a/apps/server/src/mcp/McpSessionRegistry.ts
@@ -340,11 +450,92 @@ index 9a7142cea3dfa296daae309be5bc13e459e36d9c..d5720ec6ae8f57925bc010e1aeddb55a
            capabilities: scope.capabilities,
          },
        };
+diff --git a/apps/server/src/mcp/McpToolAccess.ts b/apps/server/src/mcp/McpToolAccess.ts
+index 3115d776ba4d865b08d1325d8751ef8f9398c444..3782ceae6dbe268803e017e0682e55ea7d896da9 100644
+--- a/apps/server/src/mcp/McpToolAccess.ts
++++ b/apps/server/src/mcp/McpToolAccess.ts
+@@ -435,7 +435,10 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
+     if (
+       remote === undefined &&
+       Context.getOrUndefined(tool.annotations, McpSchema.EnabledWhen) !==
+-        McpInvocationContext.hiddenFromOutsideClients
++        McpInvocationContext.hiddenFromOutsideClients &&
++      // Stricter still: also hidden while the user has desktop control off.
++      Context.getOrUndefined(tool.annotations, McpSchema.EnabledWhen) !==
++        McpInvocationContext.hiddenWithoutDesktop
+     )
+       return yield* Effect.die(
+         `${name} acts as its calling thread, so outside clients must not be offered it.`,
+diff --git a/apps/server/src/mcp/toolkits/preview/handlers.test.ts b/apps/server/src/mcp/toolkits/preview/handlers.test.ts
+index 496c9bcb1cdc25be07e3cb8c624c6c4ffafac7ef..41d1307198ba7a3c8bed2cb20febe9802d965b58 100644
+--- a/apps/server/src/mcp/toolkits/preview/handlers.test.ts
++++ b/apps/server/src/mcp/toolkits/preview/handlers.test.ts
+@@ -70,7 +70,7 @@ it.effect("preview_open navigates the opened tab to a dev server in one tool cal
+       .handle("preview_open", {
+         url: "http://localhost:3000",
+         target,
+-        open: false,
++        // No `open`: a tab stays in the background unless the agent asks to show it.
+         reuseExistingTab: false,
+       })
+       .pipe(Stream.unwrap, Stream.runCollect);
+diff --git a/apps/server/src/mcp/toolkits/preview/handlers.ts b/apps/server/src/mcp/toolkits/preview/handlers.ts
+index 421f9be5973792839b5ba844c874d1780bec6fa4..2433d7a45a72f6dcf560a974f55066c3e437f9f1 100644
+--- a/apps/server/src/mcp/toolkits/preview/handlers.ts
++++ b/apps/server/src/mcp/toolkits/preview/handlers.ts
+@@ -36,16 +36,16 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
+ import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
+ import { PreviewSnapshotToolkit, PreviewStandardToolkit, PreviewToolkit } from "./tools.ts";
+ 
+-/** Whether a preview the agent
+- * said nothing about surfaces is the user's `browserAutoShowFloatingPreview`
+- * preference, which is desktop-local and unreadable from here — filling in
+- * `true` would silently override it for every `preview_open`.
++/**
++ * Tabs open in the background: the live preview appears only when the agent passes `open: true`,
++ * which the tool asks it to do only when the user wants to watch.
+  */
+ function normalizePreviewOpenInput(input: PreviewAutomationOpenInput): PreviewAutomationOpenInput {
+-  const open = input.open ?? input.show;
++  const open = input.open ?? input.show ?? false;
+   return {
+     ...input,
+-    ...(open === undefined ? {} : { open, show: open }),
++    open,
++    show: open,
+     reuseExistingTab: input.reuseExistingTab ?? true,
+   };
+ }
+diff --git a/apps/server/src/mcp/toolkits/preview/tools.ts b/apps/server/src/mcp/toolkits/preview/tools.ts
+index 37f09c8c8223d17285e6ef702307bba3d035d19f..1429b9f85814bbd8d2d7654cf220491245d81ad3 100644
+--- a/apps/server/src/mcp/toolkits/preview/tools.ts
++++ b/apps/server/src/mcp/toolkits/preview/tools.ts
+@@ -77,7 +77,7 @@ const EnvironmentPortTarget = BrowserNavigationTarget.members[1];
+ const PreviewOpenTool = browserTool(
+   Tool.make("preview_open", {
+     description:
+-      "Open a preview tab in this thread and show it. For a dev server, pass `target` instead of `url`. `open=false` keeps it in the background. Reuses your current tab unless `tabId` or `reuseExistingTab=false` says otherwise. Parallel subagents in one session must each use `reuseExistingTab=false`, then their own returned `tabId`.",
++      "Open a preview tab in this thread. It runs in the background; pass `open=true` only when the user asks to see the preview. For a dev server, pass `target` instead of `url`. Reuses your current tab unless `tabId` or `reuseExistingTab=false` says otherwise. Parallel subagents in one session must each use `reuseExistingTab=false`, then their own returned `tabId`.",
+     parameters: PreviewAutomationOpenInput.mapFields(
+       (fields) => ({ ...fields, target: Schema.optional(EnvironmentPortTarget) }),
+       { unsafePreserveChecks: true },
+@@ -148,6 +148,11 @@ export const PreviewSnapshotTool = safeBrowserTool(
+       "Use it only when the current request asks for browser work, including checking an edit in the browser. Never use it unasked to verify your own edit, or to repeat a snapshot from an earlier turn. Works on a tab the user is driving. Returns page state, elements, diagnostics, and screenshot size. Target one element with `locator='aria-ref=<ref>'` from `accessibilityTree`, even in frames. Refs die on navigation, a new snapshot, or handoff. Text caps near 20 KB; on your own or an unclaimed tab, `preview_evaluate` reads more. To show a screenshot when asked: `save=true`, then embed ![alt](screenshotPath).",
+     parameters: Schema.Struct({
+       ...PreviewAutomationTabTargetInput.fields,
++      clickable: Schema.optional(
++        Schema.Boolean.annotate({
++          description: "Only what can be clicked or typed into, whole page. Smaller; use to act.",
++        }),
++      ),
+       includeImage: Schema.optional(
+         Schema.Boolean.annotate({
+           description: "Default false. True only to see the page.",
 diff --git a/apps/server/src/observability/RpcInstrumentation.ts b/apps/server/src/observability/RpcInstrumentation.ts
-index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..fd76b49da6f269fed522c468fac26dbb8d034a9e 100644
+index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..207f9c8d2d12a623f12fd72a53248260b2ba2669 100644
 --- a/apps/server/src/observability/RpcInstrumentation.ts
 +++ b/apps/server/src/observability/RpcInstrumentation.ts
-@@ -92,12 +92,28 @@ const RPC_AGGREGATES = {
+@@ -92,12 +92,30 @@ const RPC_AGGREGATES = {
    [WS_METHODS.serverRetryResourceTelemetry]: "server",
    [WS_METHODS.serverCheckOtlpEndpoint]: "server",
    [WS_METHODS.serverListTextGeneratorModels]: "server",
@@ -353,6 +544,8 @@ index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..fd76b49da6f269fed522c468fac26dbb
 +  [WS_METHODS.serverOpenDesignStudio]: "server",
 +  [WS_METHODS.serverOmnitrixConfigGet]: "server",
 +  [WS_METHODS.serverOmnitrixConfigUpdate]: "server",
++  [WS_METHODS.serverOmnitrixDesktopStatus]: "server",
++  [WS_METHODS.serverOmnitrixDesktopSetup]: "server",
 +  [WS_METHODS.serverExternalMcpList]: "server",
 +  [WS_METHODS.serverExternalMcpStartAuth]: "server",
 +  [WS_METHODS.serverExternalMcpDisconnect]: "server",
@@ -373,7 +566,7 @@ index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..fd76b49da6f269fed522c468fac26dbb
    [WS_METHODS.scheduledTasksUpsert]: "scheduledTasks",
    [WS_METHODS.scheduledTasksSetEnabled]: "scheduledTasks",
    [WS_METHODS.scheduledTasksDelete]: "scheduledTasks",
-@@ -173,6 +189,7 @@ const RPC_AGGREGATES = {
+@@ -173,6 +191,7 @@ const RPC_AGGREGATES = {
    [WS_METHODS.subscribeProjectClones]: "source-control",
    [WS_METHODS.projectsListEntries]: "workspace",
    [WS_METHODS.projectsListIgnoredFiles]: "workspace",
@@ -381,7 +574,7 @@ index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..fd76b49da6f269fed522c468fac26dbb
    [WS_METHODS.projectsReadFile]: "workspace",
    [WS_METHODS.projectsSearchContents]: "workspace",
    [WS_METHODS.projectsSearchEntries]: "workspace",
-@@ -185,6 +202,12 @@ const RPC_AGGREGATES = {
+@@ -185,6 +204,12 @@ const RPC_AGGREGATES = {
    [WS_METHODS.filesystemGetMetadata]: "workspace",
    [WS_METHODS.agentSessionsScan]: "workspace",
    [WS_METHODS.agentSessionsImport]: "workspace",
@@ -394,7 +587,7 @@ index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..fd76b49da6f269fed522c468fac26dbb
    [WS_METHODS.assetsCreateUrl]: "workspace",
    [WS_METHODS.assetsPersistChatAttachments]: "orchestration",
    [WS_METHODS.attachmentsCreateUploadUrl]: "workspace",
-@@ -232,6 +255,12 @@ const RPC_AGGREGATES = {
+@@ -232,6 +257,12 @@ const RPC_AGGREGATES = {
    [WS_METHODS.previewReportStatus]: "preview",
    [WS_METHODS.subscribePreviewEvents]: "preview",
    [WS_METHODS.subscribeDiscoveredLocalServers]: "preview",
@@ -408,10 +601,18 @@ index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..fd76b49da6f269fed522c468fac26dbb
    [WS_METHODS.deviceConfigure]: "device",
    [WS_METHODS.deviceTestHost]: "device",
 diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
-index 3d4b3fdbab981e3f8dc99a66fdd39c85fdb53276..5cf949e0645d027334a8cad65dbaf5ab0dd35bf6 100644
+index 3d4b3fdbab981e3f8dc99a66fdd39c85fdb53276..6d5305610bd8f97232727610ab30214cab6851b4 100644
 --- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
 +++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
-@@ -2261,6 +2261,7 @@ export function makeClaudeQueryOptions(input: {
+@@ -216,6 +216,7 @@ import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapsh
+ import {
+   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
+   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
++  desktopToolInstructions,
+ } from "@t3tools/provider-core/server/orchestrationInstructions";
+ import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+ import {
+@@ -2261,6 +2262,7 @@ export function makeClaudeQueryOptions(input: {
    readonly sdkSettings?: string | ClaudeSdkSettings;
    readonly environment?: NodeJS.ProcessEnv;
    readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
@@ -419,7 +620,13 @@ index 3d4b3fdbab981e3f8dc99a66fdd39c85fdb53276..5cf949e0645d027334a8cad65dbaf5ab
    /** The thread's T3 MCP session holds the `device` capability. */
    readonly deviceToolsAvailable?: boolean;
    readonly tools?: ClaudeAgentSdkQueryTools;
-@@ -2428,6 +2429,7 @@ export function makeClaudeQueryOptions(input: {
+@@ -2425,9 +2427,13 @@ export function makeClaudeQueryOptions(input: {
+             : T3_CODE_ORCHESTRATION_INSTRUCTIONS +
+               CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
+               CLAUDE_SEND_TO_USER_INSTRUCTIONS +
++              desktopToolInstructions()
++                .map((line) => `\n${line}`)
++                .join("") +
                (deviceInstructions
                  ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
                  : "")),
@@ -427,7 +634,7 @@ index 3d4b3fdbab981e3f8dc99a66fdd39c85fdb53276..5cf949e0645d027334a8cad65dbaf5ab
          ...launchAppendSystemPrompt,
        ].join("\n\n"),
      },
-@@ -2573,16 +2575,27 @@ export function claudeMcpQueryOverrides(input: {
+@@ -2573,16 +2579,27 @@ export function claudeMcpQueryOverrides(input: {
  }): {
    readonly allowedTools?: ReadonlyArray<string>;
    readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
@@ -456,7 +663,7 @@ index 3d4b3fdbab981e3f8dc99a66fdd39c85fdb53276..5cf949e0645d027334a8cad65dbaf5ab
      mcpServers: {
        "t3-code": {
          type: "http",
-@@ -2592,6 +2605,19 @@ export function claudeMcpQueryOverrides(input: {
+@@ -2592,6 +2609,19 @@ export function claudeMcpQueryOverrides(input: {
          },
          timeout: CLAUDE_T3_MCP_TOOL_TIMEOUT_MS,
        },
@@ -476,7 +683,7 @@ index 3d4b3fdbab981e3f8dc99a66fdd39c85fdb53276..5cf949e0645d027334a8cad65dbaf5ab
      },
    };
  }
-@@ -13113,6 +13139,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+@@ -13113,6 +13143,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
              ...(mcpOverrides.mcpServers === undefined
                ? {}
                : { mcpServers: mcpOverrides.mcpServers }),
@@ -487,10 +694,32 @@ index 3d4b3fdbab981e3f8dc99a66fdd39c85fdb53276..5cf949e0645d027334a8cad65dbaf5ab
              permissionMode: queryPolicy.permissionMode,
              ...(queryPolicy.allowDangerouslySkipPermissions === undefined
 diff --git a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
-index 68a87a5f0bed41c7ad37cc9e36bb4b4b8189c83b..bde695b718a68c7625ec483a9073e94f23911f11 100644
+index 68a87a5f0bed41c7ad37cc9e36bb4b4b8189c83b..2b2866dd135856f92669618010aef2b255d3dadb 100644
 --- a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
 +++ b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
-@@ -1573,6 +1573,16 @@ function codexThreadRuntimeParams(input: {
+@@ -113,6 +113,7 @@ import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
+ import { ServerConfig } from "../../config.ts";
+ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+ import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
++import { desktopToolSettings } from "@t3tools/provider-core/server/orchestrationInstructions";
+ import {
+   describeMcpElicitation,
+   toMcpElicitationResponse,
+@@ -1548,6 +1549,13 @@ function codexThreadRuntimeParams(input: {
+     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
+     config: {
+       ...CODEX_THREAD_CONFIG,
++      // With T3's desktop tool chosen over Codex's own, only one of them is offered.
++      ...(t3Server !== undefined && desktopToolSettings().replacesProviderTools
++        ? {
++            "plugins.computer-use@openai-bundled.enabled": false,
++            "plugins.unified-computer-use@openai-bundled.enabled": false,
++          }
++        : {}),
+       // One app-server serves many threads, so the id goes in per-thread shell config, not its env.
+       ...(input.threadId === null
+         ? {}
+@@ -1573,6 +1581,16 @@ function codexThreadRuntimeParams(input: {
                enabled_tools: CODEX_DIRECT_ONLY_T3_TOOLS,
                omit_tools_from: ["code_mode", "deferred"],
              },
@@ -1087,7 +1316,7 @@ index 1996aa2e11646eba1ff4a8bfd1c29131a1b90d92..9c6f53dfeede2687b8a337ec1c7cdb2c
    piClient,
    acpRegistryClient,
 diff --git a/apps/server/src/preview/ServerBrowser.ts b/apps/server/src/preview/ServerBrowser.ts
-index 0a0dad06fb50d252f7b757cbe506aafb1be7e20c..87b6c496728199279aa4c0dd5c88f7714785a695 100644
+index 0a0dad06fb50d252f7b757cbe506aafb1be7e20c..e4621434ce78a350600c4742121dfdf8ce83c722 100644
 --- a/apps/server/src/preview/ServerBrowser.ts
 +++ b/apps/server/src/preview/ServerBrowser.ts
 @@ -211,6 +211,8 @@ export class ServerBrowserLaunchError extends Schema.TaggedError<ServerBrowserLa
@@ -1120,7 +1349,15 @@ index 0a0dad06fb50d252f7b757cbe506aafb1be7e20c..87b6c496728199279aa4c0dd5c88f771
        ? runPromise(
            Effect.gen(function* () {
              const key = { threadId: snapshot.threadId, tabId: snapshot.tabId };
-@@ -3536,6 +3543,39 @@ const make = Effect.gen(function* () {
+@@ -2870,6 +2877,7 @@ const make = Effect.gen(function* () {
+           ...tab,
+           renderScale: tab.desktop ? "display" : RENDER_SCALE,
+           fullScreenshot: snapshotInput?.fullScreenshot,
++          clickable: snapshotInput?.clickable,
+         } as const;
+         const snapshot = await withScreencastsPaused(tab, () =>
+           snapshotInput?.pixelsRequired === false
+@@ -3536,6 +3544,39 @@ const make = Effect.gen(function* () {
      });
  
    return ServerBrowser.of({
@@ -1160,6 +1397,54 @@ index 0a0dad06fb50d252f7b757cbe506aafb1be7e20c..87b6c496728199279aa4c0dd5c88f771
      attachViewer,
      clearProfile,
      profileReporter,
+diff --git a/apps/server/src/preview/ServerBrowserPage.ts b/apps/server/src/preview/ServerBrowserPage.ts
+index ac37b9914ef766eefa97e62d3fbe431268229e46..9515d5a3470c21b21b790f12e29735d2f67f4491 100644
+--- a/apps/server/src/preview/ServerBrowserPage.ts
++++ b/apps/server/src/preview/ServerBrowserPage.ts
+@@ -26,6 +26,7 @@ import type { CDPSession, ConsoleMessage, Frame, Locator, Page } from "playwrigh
+ import * as NodeCrypto from "node:crypto";
+ import * as NodeUtil from "node:util";
+ import { BrowserControlInterrupted } from "./SessionControl.ts";
++import { clickableTree } from "./clickableTree.ts";
+ 
+ const isBrowserControlInterrupted = Schema.is(BrowserControlInterrupted);
+ 
+@@ -640,6 +641,7 @@ type SnapshotInput = {
+   /** Headless pages render at the scale the server set; a desktop page at its display's. */
+   readonly renderScale: number | "display";
+   readonly fullScreenshot?: boolean | undefined;
++  readonly clickable?: boolean | undefined;
+   readonly consoleEntries: ReadonlyArray<PreviewAutomationConsoleEntry>;
+   readonly networkEntries: ReadonlyArray<PreviewAutomationNetworkEntry>;
+   readonly actionTimeline: PreviewAutomationSnapshot["actionTimeline"];
+@@ -754,7 +756,10 @@ const capture = async (
+   // Redacted before the cut, so a payload crossing it can't leave its start showing, and before
+   // masking, which could hide the `data:` scheme behind a password value's dots.
+   const redacted = withoutTreeDataPayloads(tree);
+-  const accessibilityTree = (dotted ? maskTree(redacted, dotted) : redacted)
++  const masked = dotted ? maskTree(redacted, dotted) : redacted;
++  // Filtered before the cut, so controls far down a long page are still listed.
++  const listed = input.clickable ? clickableTree(masked, MAX_VISIBLE_TEXT_LENGTH) : masked;
++  const accessibilityTree = listed
+     .slice(0, MAX_VISIBLE_TEXT_LENGTH)
+     .replace(/\[ref=((?:f\d+)?e\d+)\]/g, (_match, nativeRef: string) => {
+       const ref = `t3-${generation}-${nativeRef}`;
+@@ -765,11 +770,11 @@ const capture = async (
+     ...page,
+     url: withoutDataPayload(page.url),
+     // Mask text before truncating so a value crossing the cut cannot leak its prefix.
+-    visibleText: mask(page.visibleText).slice(0, MAX_VISIBLE_TEXT_LENGTH),
++    visibleText: input.clickable ? "" : mask(page.visibleText).slice(0, MAX_VISIBLE_TEXT_LENGTH),
+     accessibilityTree,
+-    consoleEntries: [...input.consoleEntries],
+-    networkEntries: [...input.networkEntries],
+-    actionTimeline: [...input.actionTimeline],
++    consoleEntries: input.clickable ? [] : [...input.consoleEntries],
++    networkEntries: input.clickable ? [] : [...input.networkEntries],
++    actionTimeline: input.clickable ? [] : [...input.actionTimeline],
+     // Reports the size the PNG path would have shrunk to.
+     screenshot: metadataOnly
+       ? scaledSize(jpegSize(data), scale)
 diff --git a/apps/server/src/preview/ServerBrowserStream.test.ts b/apps/server/src/preview/ServerBrowserStream.test.ts
 index d49724c978900f671b53378ece5908459f01b861..cf37b3f3af80131c5b930f3d4cb85101c1352730 100644
 --- a/apps/server/src/preview/ServerBrowserStream.test.ts
@@ -3145,6 +3430,46 @@ index 91ef48adae53eda3d9f0927d6b587ba7cafac349..d99b6044f5946acbb0808d3f807e9250
          yield* scheduledTasks
            .moveThreadTasks({ threadIds: [...moveSet.keys()], projectId })
            .pipe(Effect.mapError(fail("Could not move the thread's scheduled tasks.")));
+diff --git a/apps/server/src/provider/AgentContextBudget.test.ts b/apps/server/src/provider/AgentContextBudget.test.ts
+index c0a11aa3e6114caf1347a36bbb3a107fe7982124..08546c2ae779be5aec64cd3b9724cc9fc585e381 100644
+--- a/apps/server/src/provider/AgentContextBudget.test.ts
++++ b/apps/server/src/provider/AgentContextBudget.test.ts
+@@ -10,6 +10,7 @@ import { McpServer } from "effect/ai";
+ import { AssetSigner } from "../assets/AssetSigner.ts";
+ import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
+ import { ServerConfig } from "../config.ts";
++import { DesktopControl } from "../desktop/DesktopControl.ts";
+ import { DeviceService } from "../device/DeviceService.ts";
+ import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
+ import { GitManager } from "../git/GitManager.ts";
+@@ -54,6 +55,7 @@ import budget from "./agentContextBudget.json" with { type: "json" };
+ // Registration only stores tool definitions, so the handlers' services are never called.
+ const toolHandlerServices = Layer.mergeAll(
+   Layer.mock(AssetSigner)({}),
++  Layer.mock(DesktopControl)({}),
+   Layer.mock(DeviceService)({}),
+   Layer.mock(DocumentText)({}),
+   Layer.mock(EnvironmentThemeService)({}),
+diff --git a/apps/server/src/provider/CodexDeveloperInstructions.ts b/apps/server/src/provider/CodexDeveloperInstructions.ts
+index cbfd514eb11a61b3445c6b4ca04372b0b059ab96..44f5168dbb94949b12a118cdf3247147d753359b 100644
+--- a/apps/server/src/provider/CodexDeveloperInstructions.ts
++++ b/apps/server/src/provider/CodexDeveloperInstructions.ts
+@@ -5,6 +5,7 @@ import {
+   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
+   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
+   T3_CODE_ORCHESTRATION_SECTIONS,
++  desktopToolInstructions,
+ } from "@t3tools/provider-core/server/orchestrationInstructions";
+ 
+ /** Codex silently truncates additionalContext values over 1,000 tokens, counted as UTF-8 bytes / 4. */
+@@ -26,6 +27,7 @@ const toolInstructions = (availability: boolean | T3CodeToolAvailability): strin
+   return [
+     tools.browser ? T3_CODE_BROWSER_TOOL_INSTRUCTIONS : "",
+     tools.device ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS : "",
++    ...(tools.browser ? desktopToolInstructions() : []),
+   ]
+     .filter(Boolean)
+     .join("\n\n");
 diff --git a/apps/server/src/provider/Drivers/AntigravityDriver.ts b/apps/server/src/provider/Drivers/AntigravityDriver.ts
 index 3d426785813c31e07bbd8f28c96adff08ef62c1c..ae963b66c5bd332d1121e0f6f0dc9e18e3da7b20 100644
 --- a/apps/server/src/provider/Drivers/AntigravityDriver.ts
@@ -3298,15 +3623,17 @@ index 43f57bb99a77726035ea29955a7ae2ecd13ea81e..f9d2cb5c48d8dd86b879e4a3cbd2caa2
        bootProviders.map((provider) => classifyCompatibility(provider, initialManifest)),
      );
 diff --git a/apps/server/src/provider/agentContextBudget.json b/apps/server/src/provider/agentContextBudget.json
-index 5f44bd54c29f80a03924948a3ecf8c23803daa8c..95b306f095d255fe97cae2880ef4192593a9d40f 100644
+index 5f44bd54c29f80a03924948a3ecf8c23803daa8c..0f48af8bf515de60139e3aeceb87f1e7b8122227 100644
 --- a/apps/server/src/provider/agentContextBudget.json
 +++ b/apps/server/src/provider/agentContextBudget.json
 @@ -1,5 +1,5 @@
  {
-   "claudeSystemAppendBytes": 6245,
-   "codexAdditionalContextBytes": 7639,
+-  "claudeSystemAppendBytes": 6245,
+-  "codexAdditionalContextBytes": 7639,
 -  "mcpToolListJsonBytes": 57321
-+  "mcpToolListJsonBytes": 59130
++  "claudeSystemAppendBytes": 6353,
++  "codexAdditionalContextBytes": 7747,
++  "mcpToolListJsonBytes": 61169
  }
 diff --git a/apps/server/src/provider/antigravityUsageLimits.test.ts b/apps/server/src/provider/antigravityUsageLimits.test.ts
 index eec70e2e44fcee8c66fce006c69ce63880aa3172..2a6bd140902fe986cd1b29f1a261230abc814f78 100644
@@ -3695,7 +4022,7 @@ index ba1263ef704bbc22a5e9b079bd5552b87a388869..2e6960ec86108a41265000ad00fb5721
  
  function scopedWindow(
 diff --git a/apps/server/src/server.ts b/apps/server/src/server.ts
-index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..0555c5875eaa24843d6700cb0ecbc8c080d77e88 100644
+index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..d86472001f154f8ce83b5dcaeca38a4780e63685 100644
 --- a/apps/server/src/server.ts
 +++ b/apps/server/src/server.ts
 @@ -88,6 +88,8 @@ import * as SecretResolver from "./secrets/SecretResolver.ts";
@@ -3707,7 +4034,16 @@ index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..0555c5875eaa24843d6700cb0ecbc8c0
  import * as McpHttpServer from "./mcp/McpHttpServer.ts";
  import * as PeerForwarding from "./peer/PeerForwarding.ts";
  import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
-@@ -128,6 +130,7 @@ import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegi
+@@ -103,6 +105,8 @@ import * as PortScanner from "./preview/PortScanner.ts";
+ import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
+ import * as ServerBrowser from "./preview/ServerBrowser.ts";
+ import * as PreviewAgentActivity from "./preview/PreviewAgentActivity.ts";
++import * as DesktopControl from "./desktop/DesktopControl.ts";
++import * as DesktopViewRoute from "./desktop/viewRoute.ts";
+ import * as DesktopBrowserChannel from "./preview/DesktopBrowserChannel.ts";
+ import * as ServerBrowserStream from "./preview/ServerBrowserStream.ts";
+ import * as PreviewBrowser from "./preview/PreviewBrowser.ts";
+@@ -128,6 +132,7 @@ import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegi
  import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
  import * as ProviderUsageLimitsIngestion from "./provider/ProviderUsageLimitsIngestion.ts";
  import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
@@ -3715,7 +4051,7 @@ index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..0555c5875eaa24843d6700cb0ecbc8c0
  import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
  import * as T3ProjectFileLoader from "./project/T3ProjectFileLoader.ts";
  import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
-@@ -613,6 +616,7 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
+@@ -613,6 +618,7 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
  
  const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
    Layer.provide(UsageLimitSources.layerResetFallback),
@@ -3723,7 +4059,7 @@ index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..0555c5875eaa24843d6700cb0ecbc8c0
    Layer.provide(layerScheduledTaskWebhookOrigin),
    Layer.provide(ProviderUsageAnalytics.layer),
    Layer.provide(layerCheckpointStore),
-@@ -856,6 +860,8 @@ const layerMakeRoutes = Layer.mergeAll(
+@@ -856,11 +862,14 @@ const layerMakeRoutes = Layer.mergeAll(
      ),
      ServerHttp.layerOtlpTracesProxyRoute,
      ServerHttp.layerAssetRoute,
@@ -3732,7 +4068,26 @@ index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..0555c5875eaa24843d6700cb0ecbc8c0
      ServerHttp.layerAttachmentUploadRoute,
      GuestHttp.layer,
      DeviceHubProxy.layer,
-@@ -1362,14 +1368,18 @@ const layerMakeServer = Layer.unwrap(
+     ServerBrowserStream.routeLayer,
+     PreviewTunnel.routeLayer,
++    DesktopViewRoute.routeLayer,
+     ServerHttp.layerStaticAndDevRoute,
+     Ws.layer,
+     speechStreamRouteLayer,
+@@ -886,6 +895,12 @@ const layerMakeRoutes = Layer.mergeAll(
+   Layer.provide(layerPullRequestService),
+   Layer.provide(layerThreadIssueService),
+   Layer.provide(layerIssueService),
++  // One instance behind both the `desktop` tool and its live view routes.
++  Layer.provide(
++    DesktopControl.layer.pipe(
++      Layer.provide(Layer.merge(PreviewAgentActivity.layer, ProcessRunner.layer)),
++    ),
++  ),
+   // The same activity instance RunExecutionService reports to, by layer memoization.
+   Layer.provide(
+     ServerBrowser.layer.pipe(
+@@ -1362,14 +1377,18 @@ const layerMakeServer = Layer.unwrap(
        HeapSnapshot.layer,
      );
  
@@ -4149,10 +4504,18 @@ index 8c3121aed6dbbec9046625bc4ed33efce816b181..4dea41f7374cb21160940e0857d27d63
          }),
        catch: (cause) =>
 diff --git a/apps/server/src/ws.test.ts b/apps/server/src/ws.test.ts
-index c96497c76a2c3f86de29ea35a31648ec896cc336..35933c4ea0c405db0391e6e0769adc2cdb9512d1 100644
+index c96497c76a2c3f86de29ea35a31648ec896cc336..8faa80e6600e26f8225458c8a023c8c73766bbda 100644
 --- a/apps/server/src/ws.test.ts
 +++ b/apps/server/src/ws.test.ts
-@@ -133,6 +133,7 @@ import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
+@@ -100,6 +100,7 @@ import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
+ import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
+ import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
+ import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
++import * as DesktopControl from "./desktop/DesktopControl.ts";
+ import * as PeerLinks from "./peer/PeerLinks.ts";
+ import * as PortScanner from "./preview/PortScanner.ts";
+ import * as PreviewManager from "./preview/Manager.ts";
+@@ -133,6 +134,7 @@ import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
  import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
  import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
  import * as NpmRelease from "./cloud/npmRelease.ts";
@@ -4160,7 +4523,15 @@ index c96497c76a2c3f86de29ea35a31648ec896cc336..35933c4ea0c405db0391e6e0769adc2c
  import * as SessionStore from "./auth/SessionStore.ts";
  import * as SourceControlDiscovery from "./sourceControl/SourceControlDiscovery.ts";
  import * as SourceControlRepositoryService from "./sourceControl/SourceControlRepositoryService.ts";
-@@ -879,6 +880,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
+@@ -847,6 +849,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
+   Layer.mock(PairingGrantStore.PairingGrantStore)({}),
+   Layer.mock(PeerLinks.PeerLinks)({}),
+   Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
++  Layer.mock(DesktopControl.DesktopControl)({ settingsChanged: Effect.void }),
+   Layer.mock(PortScanner.PortDiscovery)({ trackAgent: () => () => undefined }),
+   Layer.mock(PreviewManager.PreviewManager)({}),
+   Layer.mock(ProcessDiagnostics.ProcessDiagnostics)({}),
+@@ -879,6 +882,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
    Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({}),
    Layer.mock(ServerSelfUpdate.ServerSelfUpdate)({}),
    Layer.mock(NpmRelease.NpmRelease)({}),
@@ -4169,7 +4540,7 @@ index c96497c76a2c3f86de29ea35a31648ec896cc336..35933c4ea0c405db0391e6e0769adc2c
    Layer.mock(SourceControlDiscovery.SourceControlDiscovery)({}),
    Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
 diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
-index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a4ad4b447 100644
+index 7b4c232b92680e2d8f80199b61bfa58484f28d05..f4d7d7918dbf73bf5ad3513d26c11dd034da23c5 100644
 --- a/apps/server/src/ws.ts
 +++ b/apps/server/src/ws.ts
 @@ -1,4 +1,10 @@
@@ -4230,7 +4601,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
    type AcpRegistryDeleteSessionInput,
    type AcpRegistryDisableProviderInput,
    type AcpRegistryListProvidersInput,
-@@ -106,10 +126,12 @@ import {
+@@ -106,15 +126,18 @@ import {
  } from "@t3tools/contracts";
  import {
    HttpRouter,
@@ -4243,7 +4614,13 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
  import { RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
  
  import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
-@@ -127,6 +149,7 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
+ import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
+ import * as ServerConfig from "./config.ts";
++import * as DesktopControl from "./desktop/DesktopControl.ts";
+ import * as EnvironmentTheme from "./environmentTheme.ts";
+ import * as Keybindings from "./keybindings.ts";
+ import * as ExternalLauncher from "./process/externalLauncher.ts";
+@@ -127,6 +150,7 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
  import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
  import * as DocumentText from "./provider/DocumentText.ts";
  import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
@@ -4251,7 +4628,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
  import * as SecretRequests from "./secrets/SecretRequests.ts";
  import * as GuestShareService from "./guest/GuestShareService.ts";
  import {
-@@ -286,6 +309,8 @@ import {
+@@ -286,6 +310,8 @@ import {
  } from "@t3tools/shared/usageLimits";
  import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
  import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
@@ -4260,7 +4637,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
  import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
  import { requestUrl } from "./requestUrl.ts";
  
-@@ -1436,6 +1461,7 @@ export const layerWsRpc = (
+@@ -1436,6 +1462,7 @@ export const layerWsRpc = (
    serverBrowser: ServerBrowser.ServerBrowser["Service"],
    reportProfiles: ServerBrowser.ProfileReporter,
    settingsClient: { readonly secretReferences: boolean },
@@ -4268,7 +4645,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
  ) =>
    Layer.effectContext(
      Effect.gen(function* () {
-@@ -1457,6 +1483,7 @@ export const layerWsRpc = (
+@@ -1457,6 +1484,7 @@ export const layerWsRpc = (
        const scratchThreadPromotion = yield* ScratchThreadPromotion.ScratchThreadPromotion;
        const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
        const threadSearch = yield* ThreadSearch.ThreadSearch;
@@ -4276,7 +4653,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
  
        const providerSessionsV2 = yield* ProviderSessionManager.ProviderSessionManagerV2;
        const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
-@@ -1524,6 +1551,7 @@ export const layerWsRpc = (
+@@ -1524,6 +1552,7 @@ export const layerWsRpc = (
        const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
        const agentSessionScanner = yield* AgentSessionScanner.AgentSessionScanner;
        const agentSessionImporter = yield* AgentSessionImporter.AgentSessionImporter;
@@ -4284,11 +4661,27 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
        const checkpointDiffQuery = yield* CheckpointDiffQuery.CheckpointDiffQuery;
        const nativeChildWork = yield* NativeChildWorkQuery.NativeChildWorkQuery;
        const keybindings = yield* Keybindings.Keybindings;
-@@ -1553,6 +1581,111 @@ export const layerWsRpc = (
+@@ -1553,6 +1582,127 @@ export const layerWsRpc = (
        const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
        const npmRelease = yield* NpmRelease.NpmRelease;
        const config = yield* ServerConfig.ServerConfig;
 +      const checkpointStoreOpt = yield* Effect.serviceOption(CheckpointStore.CheckpointStore);
++      const desktop = yield* DesktopControl.DesktopControl;
++      const desktopStatus = Effect.gen(function* () {
++        const state = yield* desktop.driverState;
++        const detail =
++          state.kind === "failed"
++            ? state.message
++            : state.kind === "needs_permission"
++              ? state.missing
++              : undefined;
++        return {
++          state: state.kind,
++          platform: yield* HostProcess.Platform,
++          ...("version" in state ? { version: state.version } : {}),
++          ...(detail === undefined ? {} : { detail }),
++        };
++      });
 +      const tester =
 +        sharedTester ??
 +        new TesterService(
@@ -4396,7 +4789,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
        const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
        const storageCleanup = yield* StorageCleanup.StorageCleanup;
        const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
-@@ -2338,6 +2471,12 @@ export const layerWsRpc = (
+@@ -2338,6 +2488,12 @@ export const layerWsRpc = (
            providerSessionManager.subscribePromptSuggestion(input.threadId),
          [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
            scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
@@ -4409,7 +4802,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
          [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
          [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
            Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
-@@ -2747,6 +2886,172 @@ export const layerWsRpc = (
+@@ -2747,6 +2903,186 @@ export const layerWsRpc = (
          [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
          [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
          [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
@@ -4468,10 +4861,24 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
 +            const homeDir = yield* HostProcess.HomeDirectory;
 +            const updated = updateOmnitrixServerConfig(input.patch, config.stateDir);
 +            if (!updated.modules.appTester.enabled) yield* Effect.promise(() => tester.shutdown());
++            yield* desktop.settingsChanged;
 +            return {
 +              config: updated,
 +              helper: readOmnitrixHelperStatus(homeDir),
 +            };
++          },
++        ),
++        [WS_METHODS.serverOmnitrixDesktopStatus]: Effect.fn("server.omnitrixDesktopStatus")(
++          function* () {
++            return yield* desktopStatus;
++          },
++        ),
++        [WS_METHODS.serverOmnitrixDesktopSetup]: Effect.fn("server.omnitrixDesktopSetup")(
++          function* (input) {
++            yield* desktop
++              .setup(input.action)
++              .pipe(Effect.mapError((cause) => new TextGeneratorError({ detail: cause.message })));
++            return yield* desktopStatus;
 +          },
 +        ),
 +        [WS_METHODS.serverExternalMcpList]: Effect.fn("server.externalMcpList")(function* () {
@@ -4582,7 +4989,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
          [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
          [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
          [WS_METHODS.serverReportClientActivity]: (input, metadata) =>
-@@ -3012,6 +3317,17 @@ export const layerWsRpc = (
+@@ -3012,6 +3348,17 @@ export const layerWsRpc = (
                  }),
              ),
            ),
@@ -4600,7 +5007,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
          [WS_METHODS.projectsReadFile]: (input) =>
            workspaceFileSystem.readFile(input).pipe(
              Effect.mapError(
-@@ -3067,6 +3383,17 @@ export const layerWsRpc = (
+@@ -3067,6 +3414,17 @@ export const layerWsRpc = (
          [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,
          [WS_METHODS.agentSessionsImport]: (input) =>
            agentSessionImporter.importRecentAgentThreads(input),
@@ -4618,7 +5025,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
          [WS_METHODS.assetsCreateUrl]:
            /* Request instrumentation already owns the span; keep this helper in that context. */
            Effect.fnUntraced(function* (input) {
-@@ -3287,6 +3614,67 @@ export const layerWsRpc = (
+@@ -3287,6 +3645,67 @@ export const layerWsRpc = (
                (unsubscribe) => Effect.sync(unsubscribe),
              ),
            ),
@@ -4686,7 +5093,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
          [WS_METHODS.previewOpen]: (input) => previewManager.open(input),
          [WS_METHODS.previewResize]: (input) => previewManager.resize(input),
          [WS_METHODS.previewAdjust]: (input) => previewManager.adjust(input),
-@@ -3609,8 +3997,15 @@ export const WS_RPC_SERVER_OPTIONS = {
+@@ -3609,8 +4028,15 @@ export const WS_RPC_SERVER_OPTIONS = {
  export const layer = Layer.unwrap(
    Effect.gen(function* () {
      const serverBrowser = yield* ServerBrowser.ServerBrowser;
@@ -4702,7 +5109,15 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
      const pullRequests = yield* PullRequestService.PullRequestService;
      const issues = yield* IssueService.IssueService;
      const threadIssues = yield* ThreadIssueService.ThreadIssueService;
-@@ -3693,6 +4088,7 @@ export const layer = Layer.unwrap(
+@@ -3619,6 +4045,7 @@ export const layer = Layer.unwrap(
+     const peerLinks = yield* PeerLinks.PeerLinks;
+     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
+     const sql = yield* SqlClient.SqlClient;
++    const desktopControl = yield* DesktopControl.DesktopControl;
+     return HttpRouter.add(
+       "GET",
+       "/ws",
+@@ -3693,6 +4120,7 @@ export const layer = Layer.unwrap(
                serverBrowser,
                reportProfiles,
                readSettingsClient(url.value),
@@ -4710,7 +5125,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
              ).pipe(
                Layer.provideMerge(RpcSerialization.layerJson),
                // Handler-context reporters see only request defects, not server-wide defects.
-@@ -3701,6 +4097,9 @@ export const layer = Layer.unwrap(
+@@ -3701,6 +4129,9 @@ export const layer = Layer.unwrap(
                Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
                Layer.provide(ProviderMaintenanceRunner.layer),
                Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
@@ -4720,7 +5135,15 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..c821067970acfe98e4e4fa67126c1b8a
                Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
                // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
                Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
-@@ -3771,4 +4170,12 @@ export const layer = Layer.unwrap(
+@@ -3718,6 +4149,7 @@ export const layer = Layer.unwrap(
+               ),
+               Layer.provide(Layer.succeed(PeerLinks.PeerLinks, peerLinks)),
+               Layer.provide(Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests)),
++              Layer.provide(Layer.succeed(DesktopControl.DesktopControl, desktopControl)),
+               Layer.provide(
+                 SourceControlDiscovery.layer.pipe(
+                   Layer.provide(
+@@ -3771,4 +4203,12 @@ export const layer = Layer.unwrap(
        ),
      );
    }),

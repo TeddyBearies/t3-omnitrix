@@ -3,8 +3,8 @@
   "t3Version": "0.1.11",
   "baseCommit": "59651c1761f6c63e9b6056839067066968e6a406",
   "sourceRef": "working-tree",
-  "addedFileCount": 361,
-  "modifiedFileCount": 224,
+  "addedFileCount": 375,
+  "modifiedFileCount": 235,
   "excludedPaths": [
     "apps/web/src/components/omnitrix/.omni-shot-collapsed.png",
     "apps/web/src/components/omnitrix/.omni-shot-wheel-open.png"
@@ -39,9 +39,9 @@
     },
     {
       "file": "02-server.patch",
-      "sha256": "c5e804f1e84e7c14ee52eefe9bb080cc50bf05dc9f7413d064ba5a8c74a61694",
-      "bytes": 216972,
-      "fileCount": 44,
+      "sha256": "995a36c85290a12cef4675927f0ebbfcde623064015fb1fedca312e7d0221819",
+      "bytes": 239596,
+      "fileCount": 52,
       "files": [
         "apps/server/package.json",
         "apps/server/src/auth/RpcAuthorization.test.ts",
@@ -49,7 +49,12 @@
         "apps/server/src/environment/ServerEnvironment.ts",
         "apps/server/src/http.ts",
         "apps/server/src/mcp/McpHttpServer.ts",
+        "apps/server/src/mcp/McpInvocationContext.ts",
         "apps/server/src/mcp/McpSessionRegistry.ts",
+        "apps/server/src/mcp/McpToolAccess.ts",
+        "apps/server/src/mcp/toolkits/preview/handlers.test.ts",
+        "apps/server/src/mcp/toolkits/preview/handlers.ts",
+        "apps/server/src/mcp/toolkits/preview/tools.ts",
         "apps/server/src/observability/RpcInstrumentation.ts",
         "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
         "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts",
@@ -63,10 +68,13 @@
         "apps/server/src/orchestration-v2/runtimeLayer.ts",
         "apps/server/src/policy/managedProviders.ts",
         "apps/server/src/preview/ServerBrowser.ts",
+        "apps/server/src/preview/ServerBrowserPage.ts",
         "apps/server/src/preview/ServerBrowserStream.test.ts",
         "apps/server/src/project/AgentSessionImporter.ts",
         "apps/server/src/project/AgentSessionScanner.ts",
         "apps/server/src/project/ScratchThreadPromotion.ts",
+        "apps/server/src/provider/AgentContextBudget.test.ts",
+        "apps/server/src/provider/CodexDeveloperInstructions.ts",
         "apps/server/src/provider/Drivers/AntigravityDriver.ts",
         "apps/server/src/provider/ProviderRegistry.test.ts",
         "apps/server/src/provider/ProviderRegistry.ts",
@@ -91,9 +99,9 @@
     },
     {
       "file": "03-web.patch",
-      "sha256": "79e32ca5c9291a5169deec8798f78b015463adc107b605627818d9db8dfc4487",
-      "bytes": 2053565,
-      "fileCount": 95,
+      "sha256": "39fe7eba90a5171b548eacadc52ad03e1e3373513ecab88443b2dbc9c5334f74",
+      "bytes": 2058844,
+      "fileCount": 97,
       "files": [
         "apps/web/index.html",
         "apps/web/package.json",
@@ -138,6 +146,8 @@
         "apps/web/src/components/chat/useComposerAttachmentIntake.ts",
         "apps/web/src/components/chat/useRightPanelActions.ts",
         "apps/web/src/components/onboarding/WelcomePage.tsx",
+        "apps/web/src/components/preview/PreviewView.tsx",
+        "apps/web/src/components/preview/ThreadPreviewMiniPlayer.tsx",
         "apps/web/src/components/settings/AcpSessionManagementSection.tsx",
         "apps/web/src/components/settings/AddProviderInstanceDialog.tsx",
         "apps/web/src/components/settings/KeybindingsSettings.logic.ts",
@@ -216,9 +226,9 @@
     },
     {
       "file": "05-packages.patch",
-      "sha256": "941dba163c4e419508ff71c16de5227ff9c76f8184cc5d9e41f8b718a33b28be",
-      "bytes": 171038,
-      "fileCount": 52,
+      "sha256": "6ac75be87c3ea3e1a0c7c06a0bd329154bd788af64295825eb8fac5580661d22",
+      "bytes": 178286,
+      "fileCount": 53,
       "files": [
         ".gitignore",
         "docs/internals/adding-a-provider.md",
@@ -240,6 +250,7 @@
         "packages/contracts/src/keybindings.ts",
         "packages/contracts/src/model.ts",
         "packages/contracts/src/orchestrationV2.ts",
+        "packages/contracts/src/previewAutomation.ts",
         "packages/contracts/src/project.ts",
         "packages/contracts/src/providerUsageLimits.ts",
         "packages/contracts/src/rpc.ts",
@@ -452,6 +463,41 @@
       "bytes": 1897
     },
     {
+      "path": "apps/server/src/desktop/CuaDriver.ts",
+      "sha256": "9be98db67e97be1147fba5c05f209e04d8217d9b47382ca15e84aa8a5b3b2720",
+      "bytes": 14669
+    },
+    {
+      "path": "apps/server/src/desktop/DesktopControl.test.ts",
+      "sha256": "1d40cd5d2b9090280bbb1f9717a2da4ca2a40a586365b6e22bbfb2ae4d3af057",
+      "bytes": 26933
+    },
+    {
+      "path": "apps/server/src/desktop/DesktopControl.ts",
+      "sha256": "f73194bcc4926e9008783735410489b17c70b2d1b0fe806c342aaebebcd130c6",
+      "bytes": 41355
+    },
+    {
+      "path": "apps/server/src/desktop/driver.test.ts",
+      "sha256": "5c6b22ed2aed31185e4eaa628dbc4fa4a537e11078dcf04aaad2447640f90a5a",
+      "bytes": 6066
+    },
+    {
+      "path": "apps/server/src/desktop/driverInstall.ts",
+      "sha256": "6f5a80a86a3df29ac089f8ac8a2c989020d4c13262f3a51568376e1b876d8a2e",
+      "bytes": 8440
+    },
+    {
+      "path": "apps/server/src/desktop/elements.ts",
+      "sha256": "46b02cf2e1b1f4cef0f9035435902708393623985177f47e81f1376587733c18",
+      "bytes": 5900
+    },
+    {
+      "path": "apps/server/src/desktop/viewRoute.ts",
+      "sha256": "035a46639a16df90dc463630c0189581253952188bb63e86ca737054848c9a8e",
+      "bytes": 6040
+    },
+    {
       "path": "apps/server/src/enhancePromptBuilder.test.ts",
       "sha256": "cb8486c11e5554205400043b96028686a71771628d258ab7c3f262ee89fa87d9",
       "bytes": 7872
@@ -502,14 +548,29 @@
       "bytes": 4343
     },
     {
+      "path": "apps/server/src/mcp/toolkits/desktop/handlers.test.ts",
+      "sha256": "93f321760a4007193cb9095a257779b12fd7b1a855dbf94edefe2fb17f34acfb",
+      "bytes": 3645
+    },
+    {
+      "path": "apps/server/src/mcp/toolkits/desktop/handlers.ts",
+      "sha256": "9d924bfae16c67071a87c819f7f4ae8baf41f6a28b1b0331f69f7d6184231910",
+      "bytes": 1691
+    },
+    {
+      "path": "apps/server/src/mcp/toolkits/desktop/tools.ts",
+      "sha256": "15755da7dedbd302a2548694f32ebad9b3d089ff4692ba1075b44a3e362fddac",
+      "bytes": 3513
+    },
+    {
       "path": "apps/server/src/omnitrixConfig.test.ts",
       "sha256": "8a6b7aa97d4cf66542dbc463da1ac01caea3014b6a8da3b033be9be866360c0d",
       "bytes": 4394
     },
     {
       "path": "apps/server/src/omnitrixConfig.ts",
-      "sha256": "d6b1fe0dfc24c1ec2b3e0af06ab313f91d8e3bfb3dbefbd48848783628cd6b37",
-      "bytes": 28519
+      "sha256": "987fc0eeb8e515ba4995d162dd5c40eee8dbae6672eca7ff12fe34b8279565df",
+      "bytes": 30065
     },
     {
       "path": "apps/server/src/omnitrixUpdater.test.ts",
@@ -530,6 +591,16 @@
       "path": "apps/server/src/orchestration-v2/UsageReserveEnforcer.ts",
       "sha256": "81c44bb6a73041475f28647bc8b4e5ed2e0888e774bb3adf53858166735ad355",
       "bytes": 4103
+    },
+    {
+      "path": "apps/server/src/preview/clickableTree.test.ts",
+      "sha256": "df4fb35e60744545dbd7e60ee897d7d8548a65be85937ad21e5c78773119a557",
+      "bytes": 1368
+    },
+    {
+      "path": "apps/server/src/preview/clickableTree.ts",
+      "sha256": "c1c198bad0aafe05744e81202d8e3b6812935647d19d02967b98f71c9617b1cf",
+      "bytes": 3344
     },
     {
       "path": "apps/server/src/promptEnhancer/PromptEnhancerService.test.ts",
@@ -1352,6 +1423,11 @@
       "bytes": 1215
     },
     {
+      "path": "apps/web/src/components/preview/desktopLiveView.ts",
+      "sha256": "9fd34bc39c96bb8a6b480554d15c63624b2fe49bfbfb668cae3669fb3c470446",
+      "bytes": 179
+    },
+    {
       "path": "apps/web/src/components/projectArtifacts.test.ts",
       "sha256": "31e89c1b4c65259fac4dac42b0536d3fcea611a01a29395ff9ea21e740874b13",
       "bytes": 4261
@@ -1378,8 +1454,8 @@
     },
     {
       "path": "apps/web/src/components/settings/OmnitrixSettingsPanel.tsx",
-      "sha256": "a3abaf92ecd2665c2ef63b18bbe90184675502e4157ddcc3bc79883b4ce24b99",
-      "bytes": 30690
+      "sha256": "fa4e38f1df7e4ba5242d1b1c40463124c9d90c728543e64204ba93831257a8e5",
+      "bytes": 31002
     },
     {
       "path": "apps/web/src/components/settings/PromptEnhancerSettings.tsx",
@@ -1410,6 +1486,11 @@
       "path": "apps/web/src/components/settings/omnitrix/OmnitrixChromastoneSection.tsx",
       "sha256": "fd12a2db9818a6e0c186c87d4c21615eb79666d00aabb95c8870d658d12d723c",
       "bytes": 8535
+    },
+    {
+      "path": "apps/web/src/components/settings/omnitrix/OmnitrixDesktopSection.tsx",
+      "sha256": "8638633f75776a78575e02990f8971a27f8f177ef341f44e06004dc5b3db547d",
+      "bytes": 4481
     },
     {
       "path": "apps/web/src/components/settings/omnitrix/OmnitrixFeatureCard.tsx",
@@ -1463,13 +1544,13 @@
     },
     {
       "path": "apps/web/src/components/settings/omnitrix/omnitrixFeatures.test.ts",
-      "sha256": "1decab65bc51222bfa5ed5f7d894e35464cce61fe486ee90d55f65e359999af3",
-      "bytes": 10387
+      "sha256": "20e9709cab5c306ea1636478bc44c13724f0ac14e031f63fe158983fb768b6e5",
+      "bytes": 10935
     },
     {
       "path": "apps/web/src/components/settings/omnitrix/omnitrixFeatures.ts",
-      "sha256": "7719946b2ec19f1f9474261b46c844796ecfe9d9f8aaedbf3c010bfdbd651af8",
-      "bytes": 41868
+      "sha256": "ce94368cddc03d44de03c907e1da3ba47bf0120cc18c7eae21b61f6798fdffbb",
+      "bytes": 43741
     },
     {
       "path": "apps/web/src/components/settings/omnitrix/omnitrixWalkthroughStore.test.ts",
@@ -1728,8 +1809,8 @@
     },
     {
       "path": "apps/web/src/omnitrixConfig.ts",
-      "sha256": "6d4dc8ecdbd24394217ae62b0d144ad46765d544a0827ac9c418a9a157de84a3",
-      "bytes": 11842
+      "sha256": "4e57467ee384a00c23e65e128a1d8bf10520f75b82d38c936ba159408dac4131",
+      "bytes": 12735
     },
     {
       "path": "apps/web/src/omnitrixDialMain.tsx",

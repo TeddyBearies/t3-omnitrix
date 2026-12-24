@@ -105,7 +105,7 @@ index b6f422c5d68f4dd5bbcd95b1cd66812745957462..3e4313493c19da38da4ef5b38b6cf011
 +    : import("./main").then(({ startup }) => startup)
 +).catch(showBootError);
 diff --git a/apps/web/src/browser/ServerBrowserSurface.tsx b/apps/web/src/browser/ServerBrowserSurface.tsx
-index 868da347164ab460430c7d37ee55f6819e31bc07..b6b3a44081aaa141de5be06aec8f36f3cf6bb1a2 100644
+index 868da347164ab460430c7d37ee55f6819e31bc07..ddf1095bff63d28c4c651383fc058ecafe74b104 100644
 --- a/apps/web/src/browser/ServerBrowserSurface.tsx
 +++ b/apps/web/src/browser/ServerBrowserSurface.tsx
 @@ -25,6 +25,7 @@ import {
@@ -125,7 +125,15 @@ index 868da347164ab460430c7d37ee55f6819e31bc07..b6b3a44081aaa141de5be06aec8f36f3
    readonly canvas: () => HTMLCanvasElement | null;
  }
  
-@@ -158,6 +161,8 @@ export function ServerBrowserSurface(props: {
+@@ -152,12 +155,16 @@ export function ServerBrowserSurface(props: {
+   readonly visible: boolean;
+   readonly followSize?: boolean;
+   readonly controlPosition?: "top" | "bottom";
++  /** Leaves the control bar out while this viewer has control. */
++  readonly quietControl?: boolean;
+   readonly onFirstFrame?: () => void;
+   readonly onNoFrames?: () => void;
+   readonly onViewport?: (viewport: PreviewStreamViewport) => void;
    readonly onControl?: (control: PreviewStreamControl | null) => void;
    readonly onPopup?: (tabId: string) => void;
    readonly className?: string;
@@ -134,7 +142,14 @@ index 868da347164ab460430c7d37ee55f6819e31bc07..b6b3a44081aaa141de5be06aec8f36f3
    readonly pdfUrl?: string | null;
    readonly ref?: Ref<ServerBrowserHandle>;
  }) {
-@@ -174,6 +179,7 @@ export function ServerBrowserSurface(props: {
+@@ -168,12 +175,14 @@ export function ServerBrowserSurface(props: {
+     visible,
+     followSize = true,
+     controlPosition = "top",
++    quietControl = false,
+     onFirstFrame,
+     onNoFrames,
+     onViewport,
      onControl,
      onPopup,
      className,
@@ -142,7 +157,7 @@ index 868da347164ab460430c7d37ee55f6819e31bc07..b6b3a44081aaa141de5be06aec8f36f3
      pdfUrl = null,
      ref,
    } = props;
-@@ -325,6 +331,8 @@ export function ServerBrowserSurface(props: {
+@@ -325,6 +334,8 @@ export function ServerBrowserSurface(props: {
          send({ type: "reload", ...(options?.ignoreCache ? { ignoreCache: true } : {}) }),
        stopLoading: () => send({ type: "stopLoading" }),
        viewport: (setting) => send({ type: "viewport", setting }),
@@ -151,7 +166,60 @@ index 868da347164ab460430c7d37ee55f6819e31bc07..b6b3a44081aaa141de5be06aec8f36f3
        canvas: () => (!pdfUrl && hasFrameRef.current ? canvasRef.current : null),
      }),
      [pdfUrl, send],
-@@ -822,6 +830,7 @@ export function ServerBrowserSurface(props: {
+@@ -775,28 +786,30 @@ export function ServerBrowserSurface(props: {
+       data-server-browser-surface={tabId}
+       onMouseUp={handleMouseUp}
+     >
+-      <div
+-        className={cn(
+-          "visible relative z-20 flex shrink-0 items-center justify-between gap-2 border-border bg-background px-2 py-1",
+-          controlPosition === "bottom" ? "order-last border-t" : "border-b",
+-        )}
+-      >
+-        <span role="status" className="text-xs text-muted-foreground">
+-          {previewStreamControlLabel(control, resolve)}
+-        </span>
+-        {control?.canOperate ? (
+-          <Button
+-            variant="outline"
+-            size="xs"
+-            disabled={control.controller === "another-viewer"}
+-            onClick={() =>
+-              send({ type: control.controller === "you" ? "releaseControl" : "takeControl" })
+-            }
+-          >
+-            {control.controller === "you" ? <T>Release control</T> : <T>Take control</T>}
+-          </Button>
+-        ) : null}
+-      </div>
++      {quietControl && control?.controller === "you" ? null : (
++        <div
++          className={cn(
++            "visible relative z-20 flex shrink-0 items-center justify-between gap-2 border-border bg-background px-2 py-1",
++            controlPosition === "bottom" ? "order-last border-t" : "border-b",
++          )}
++        >
++          <span role="status" className="text-xs text-muted-foreground">
++            {previewStreamControlLabel(control, resolve)}
++          </span>
++          {control?.canOperate ? (
++            <Button
++              variant="outline"
++              size="xs"
++              disabled={control.controller === "another-viewer"}
++              onClick={() =>
++                send({ type: control.controller === "you" ? "releaseControl" : "takeControl" })
++              }
++            >
++              {control.controller === "you" ? <T>Release control</T> : <T>Take control</T>}
++            </Button>
++          ) : null}
++        </div>
++      )}
+       <div className="relative min-h-0 flex-1">
+         {pdfUrl ? (
+           <embed
+@@ -822,6 +835,7 @@ export function ServerBrowserSurface(props: {
              controller={control?.controller === "agent" ? "agent" : "none"}
            />
          ) : null}
@@ -6169,6 +6237,48 @@ index 5c1b4218117fc538b60ea0d9a37f08220f6212f9..d525b7efc43adf155eb0a31d06971bb8
  // Each part of the page is one band: its label on the left, its rows on the right.
  function WelcomeSection({
    title,
+diff --git a/apps/web/src/components/preview/PreviewView.tsx b/apps/web/src/components/preview/PreviewView.tsx
+index bb62228b937369f81c9ec05d829b3dfdf71b8ca0..30dd0fc73b51b000a3f4b3f8c7e28bc10a4a00e3 100644
+--- a/apps/web/src/components/preview/PreviewView.tsx
++++ b/apps/web/src/components/preview/PreviewView.tsx
+@@ -72,6 +72,7 @@ import { randomUUID } from "~/lib/utils";
+ import { primaryServerKeybindingsAtom } from "~/state/server";
+ import { PreviewAnnotationSpeech } from "./PreviewAnnotationSpeech";
+ import { previewBridge } from "./previewBridge";
++import { isDesktopLiveView } from "./desktopLiveView";
+ import { subscribePreviewAction } from "./previewActionBus";
+ import { closePreviewSession } from "./closePreviewSession";
+ import { openPreviewSession } from "./openPreviewSession";
+@@ -1123,6 +1124,7 @@ export function PreviewView({
+                   setServerControlledTabId(control?.controller === "you" ? runtimeTabId : null)
+                 }
+                 onPopup={(popupTabId) => showPreviewPopup(threadRef, popupTabId, "panel")}
++                quietControl={isDesktopLiveView(url)}
+                 // Stays connected under the empty state so a URL picked there reaches the page.
+                 className="absolute inset-0 h-full w-full"
+               />
+diff --git a/apps/web/src/components/preview/ThreadPreviewMiniPlayer.tsx b/apps/web/src/components/preview/ThreadPreviewMiniPlayer.tsx
+index 378bcdd88408f0237a912af23d048565e75033c3..326c25b94e601d0ed0ce043ee4abfe26761c7685 100644
+--- a/apps/web/src/components/preview/ThreadPreviewMiniPlayer.tsx
++++ b/apps/web/src/components/preview/ThreadPreviewMiniPlayer.tsx
+@@ -59,6 +59,7 @@ import type { DeviceScreenSize } from "@t3tools/client-runtime/device/stream";
+ import { Atom } from "effect/reactivity";
+ import { deviceScreenKey, deviceStreamScreenAtom } from "../device/deviceStreamSession";
+ import type { PreviewStreamViewport } from "@t3tools/client-runtime/preview/server-browser-stream";
++import { isDesktopLiveView } from "./desktopLiveView";
+ import { previewBridge } from "./previewBridge";
+ import { PreviewUnreachable } from "./PreviewUnreachable";
+ import { showPreviewPopup } from "./showPreviewPopup";
+@@ -331,6 +332,9 @@ function BrowserMiniPlayer({ threadRef, tabId, miniPlayer }: Props & { readonly
+               visible
+               followSize={false}
+               controlPosition="bottom"
++              quietControl={
++                snapshot.navStatus._tag !== "Idle" && isDesktopLiveView(snapshot.navStatus.url)
++              }
+               onViewport={(viewport) =>
+                 useStreamedSourceSize.setState(
+                   (state) =>
 diff --git a/apps/web/src/components/settings/AcpSessionManagementSection.tsx b/apps/web/src/components/settings/AcpSessionManagementSection.tsx
 index 063c57d1681f879199baa407f93d2cde175e3bf9..2fa59f50642a7656499693ac2a13e5855090076c 100644
 --- a/apps/web/src/components/settings/AcpSessionManagementSection.tsx
