@@ -199,6 +199,7 @@ export type OmnitrixFeatureIcon =
   | "palette"
   | "brain"
   | "zap"
+  | "coffee"
   /** The Chromastone extension's own logo, not a line icon. */
   | "chromastone";
 
@@ -279,6 +280,7 @@ export type OmnitrixFeatureId =
   | "pooledUsage"
   | "openDesign"
   | "brainstorm"
+  | "stayAwake"
   | "jetray"
   | "chromastone";
 
@@ -640,6 +642,27 @@ export const OMNITRIX_FEATURES: ReadonlyArray<OmnitrixFeature> = [
     enabled: moduleBinding("quickChat", "enabled"),
     desktopOnly: true,
     walkthrough: true,
+    options: [],
+  },
+  {
+    id: "stayAwake",
+    name: "Stay Awake",
+    description:
+      "Keeps your Mac or Windows PC awake while agents work, during calls, or for as long as you ask, and lets it sleep when the battery is low.",
+    page: "features",
+    group: "workspace",
+    icon: "coffee",
+    keywords: [
+      "sleep",
+      "caffeinate",
+      "keepresso",
+      "amphetamine",
+      "lid",
+      "closed",
+      "battery",
+      "timer",
+    ],
+    enabled: moduleBinding("stayAwake", "enabled"),
     options: [],
   },
   {
@@ -1081,8 +1104,9 @@ export const OMNITRIX_PRESETS: ReadonlyArray<OmnitrixPreset> = [
 ];
 
 /**
- * Feature switches a preset sets. Presets never touch clipboard history (privacy) or system-wide
- * shortcuts (they can collide with other apps); those stay a personal choice.
+ * Feature switches a preset sets. Presets never touch clipboard history (privacy), system-wide
+ * shortcuts (they can collide with other apps) or Stay Awake (it changes how the Mac sleeps); those
+ * stay a personal choice.
  */
 const PRESET_FEATURES: ReadonlyArray<OmnitrixFeatureId> = [
   "watch",

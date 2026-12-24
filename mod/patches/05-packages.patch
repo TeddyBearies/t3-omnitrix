@@ -137,14 +137,15 @@ index 3759cecbc7c7d1b495d215101412a4ba1e1db4ef..397cb925aec7371ff153f8993904dcbb
    acpRegistryClient,
  ]);
 diff --git a/packages/client-runtime/src/rpc/client.ts b/packages/client-runtime/src/rpc/client.ts
-index 7c8f06cb1f08346d2429497a9f9ac996b0ff4555..838c50e2496132f289cbdf1f1ecda80381a7741c 100644
+index 7c8f06cb1f08346d2429497a9f9ac996b0ff4555..cb76e34ea076bfc278b2b321420809582db8a0e4 100644
 --- a/packages/client-runtime/src/rpc/client.ts
 +++ b/packages/client-runtime/src/rpc/client.ts
-@@ -70,10 +70,12 @@ export type EnvironmentSubscriptionRpcTag =
+@@ -70,10 +70,13 @@ export type EnvironmentSubscriptionRpcTag =
    | typeof WS_METHODS.subscribeServerConfig
    | typeof WS_METHODS.subscribeServerLifecycle
    | typeof WS_METHODS.scheduledTasksSubscribe
 +  | typeof WS_METHODS.brainstormSubscribe
++  | typeof WS_METHODS.stayAwakeSubscribe
    | typeof WS_METHODS.serverGetStorageCleanupReport
    | typeof WS_METHODS.serverGetDatabaseStorage
    | typeof WS_METHODS.subscribeTerminalMetadata
@@ -153,7 +154,7 @@ index 7c8f06cb1f08346d2429497a9f9ac996b0ff4555..838c50e2496132f289cbdf1f1ecda803
    | typeof WS_METHODS.subscribeDiscoveredLocalServers
    | typeof WS_METHODS.subscribeDeviceState
    | typeof WS_METHODS.subscribeResourceTelemetry
-@@ -83,6 +85,7 @@ export type EnvironmentSubscriptionRpcTag =
+@@ -83,6 +86,7 @@ export type EnvironmentSubscriptionRpcTag =
    | typeof WS_METHODS.subscribeVcsBranch
    | typeof WS_METHODS.subscribeWorktreeSetup
    | typeof WS_METHODS.subscribeProjectClones
@@ -215,10 +216,10 @@ index b2930759d5cb8c78f42515d89050d6cca77c6a06..0a8b52ade915f07b24f1b0a2afc7f173
        label: "environment-data:projects:list-ignored-files",
        tag: WS_METHODS.projectsListIgnoredFiles,
 diff --git a/packages/client-runtime/src/state/server.ts b/packages/client-runtime/src/state/server.ts
-index 8cf0be6f31705ecf14b11f4d1f87fc46b5f23297..89b8d264c3cc6f0395a6d1c8e3eae7f4b6f29fa8 100644
+index 8cf0be6f31705ecf14b11f4d1f87fc46b5f23297..b0097958823d8468122952851fb6916230ca2a89 100644
 --- a/packages/client-runtime/src/state/server.ts
 +++ b/packages/client-runtime/src/state/server.ts
-@@ -1900,6 +1900,70 @@ export function createServerEnvironmentAtoms<R, E>(
+@@ -1900,6 +1900,78 @@ export function createServerEnvironmentAtoms<R, E>(
        label: "environment-data:server:check-secret-source",
        tag: WS_METHODS.serverCheckSecretSource,
      }),
@@ -241,6 +242,14 @@ index 8cf0be6f31705ecf14b11f4d1f87fc46b5f23297..89b8d264c3cc6f0395a6d1c8e3eae7f4
 +    omnitrixConfigUpdate: createEnvironmentRpcCommand(runtime, {
 +      label: "environment-data:server:omnitrix-config-update",
 +      tag: WS_METHODS.serverOmnitrixConfigUpdate,
++    }),
++    stayAwake: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
++      label: "environment-data:server:stay-awake:status",
++      tag: WS_METHODS.stayAwakeSubscribe,
++    }),
++    stayAwakeAct: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:stay-awake:act",
++      tag: WS_METHODS.stayAwakeAct,
 +    }),
 +    brainstormCanvases: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
 +      label: "environment-data:server:brainstorm:canvases",
@@ -339,7 +348,7 @@ index f7f0f65e00e137699110d506112e08de9f0ee808..f41042bab0ae012acab4f79204df07b6
  
  export const BrowserImportResult = Schema.Struct({
 diff --git a/packages/contracts/src/clientRpcPermissions.ts b/packages/contracts/src/clientRpcPermissions.ts
-index 0b6164871a0ad22f652cb7524d031e913782e2ec..2ed55240f45eb0d4c83142a380af2212c839ccbb 100644
+index 0b6164871a0ad22f652cb7524d031e913782e2ec..190ab7b7170c4a466f43b613ec9fa4e6e9ca81f4 100644
 --- a/packages/contracts/src/clientRpcPermissions.ts
 +++ b/packages/contracts/src/clientRpcPermissions.ts
 @@ -1,5 +1,6 @@
@@ -372,7 +381,7 @@ index 0b6164871a0ad22f652cb7524d031e913782e2ec..2ed55240f45eb0d4c83142a380af2212
    [WS_METHODS.vcsPull]: AuthSourceControlWriteScope,
    [WS_METHODS.gitRunStackedAction]: AuthSourceControlWriteScope,
    [WS_METHODS.gitPreparePullRequestThread]: AuthSourceControlWriteScope,
-@@ -71,6 +81,22 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
+@@ -71,6 +81,24 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
    [WS_METHODS.vcsInit]: AuthSourceControlWriteScope,
  
    // Starts an agent session on this environment that can read its logs and database.
@@ -392,10 +401,12 @@ index 0b6164871a0ad22f652cb7524d031e913782e2ec..2ed55240f45eb0d4c83142a380af2212
 +  [WS_METHODS.brainstormEditDoc]: AuthOrchestrationOperateScope,
 +  [WS_METHODS.brainstormSaveAsset]: AuthOrchestrationOperateScope,
 +  [WS_METHODS.brainstormReadAsset]: AuthOrchestrationOperateScope,
++  [WS_METHODS.stayAwakeSubscribe]: AuthOrchestrationReadScope,
++  [WS_METHODS.stayAwakeAct]: AuthOrchestrationOperateScope,
    [WS_METHODS.serverPrepareTriage]: AuthOrchestrationOperateScope,
    [WS_METHODS.scheduledTasksUpsert]: AuthOrchestrationOperateScope,
    [WS_METHODS.scheduledTasksSetEnabled]: AuthOrchestrationOperateScope,
-@@ -91,11 +117,62 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
+@@ -91,11 +119,62 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
  
  const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
  const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
@@ -488,10 +499,10 @@ index a7316a9f0482d9ca4bee71beac166341a2e416dd..a1c69c3e8d384553272b0250acc4702e
    desktopAppChannelSwitch: Schema.optionalKey(Schema.Boolean),
    /** Subscribe to command output only when advertised; older servers never send it. */
 diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
-index c005fdd03900df4ef6ee9537ef7f4419209d5b12..2b42495cafa9d586cbda8157a0dee1c75372d6f9 100644
+index c005fdd03900df4ef6ee9537ef7f4419209d5b12..fb7a84764f069bc81b3398ead551972fdb823463 100644
 --- a/packages/contracts/src/index.ts
 +++ b/packages/contracts/src/index.ts
-@@ -55,13 +55,18 @@ export * from "./editor.ts";
+@@ -55,13 +55,19 @@ export * from "./editor.ts";
  export * from "./project.ts";
  export * from "./filesystem.ts";
  export * from "./agentSessions.ts";
@@ -502,6 +513,7 @@ index c005fdd03900df4ef6ee9537ef7f4419209d5b12..2b42495cafa9d586cbda8157a0dee1c7
  export * from "./mcpApps.ts";
 +export * from "./externalMcp.ts";
 +export * from "./brainstorm.ts";
++export * from "./stayAwake.ts";
  export * from "./browserImport.ts";
  export * from "./browserProfile.ts";
  export * from "./device.ts";
@@ -1273,7 +1285,7 @@ index 446d4f1f318496b5ec0747b1eac33875d557122e..df9669bdcca448de48f451d25620ccad
  export const ServerProviderResetCreditOption = Schema.Struct({
    creditId: TrimmedNonEmptyString,
 diff --git a/packages/contracts/src/rpc.ts b/packages/contracts/src/rpc.ts
-index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f84462f76 100644
+index 41733dae5641731176842e06382d42ebc9b2644b..aefec5129d578b58536e46167c8edd27d31b63bb 100644
 --- a/packages/contracts/src/rpc.ts
 +++ b/packages/contracts/src/rpc.ts
 @@ -1,3 +1,4 @@
@@ -1309,9 +1321,18 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
  import {
    McpAppCallToolInput,
    McpAppCallToolResult,
-@@ -34,10 +56,26 @@ import {
+@@ -33,11 +55,35 @@ import {
+   ChatGptHandoffInput,
    ChatGptHandoffState,
  } from "./providerSetup.ts";
++import {
++  DEFAULT_STAY_AWAKE_PREFS,
++  StayAwakeAction,
++  StayAwakeError,
++  StayAwakePrefs,
++  StayAwakePrefsPatch,
++  StayAwakeStatus,
++} from "./stayAwake.ts";
  import * as Schema from "effect/Schema";
 +import * as Effect from "effect/Effect";
 +import {
@@ -1337,7 +1358,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
  import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
  import { SecretReference } from "./secretReference.ts";
  import {
-@@ -101,6 +139,21 @@ import {
+@@ -101,6 +147,21 @@ import {
    AgentSessionScanResult,
    AgentSessionScanError,
  } from "./agentSessions.ts";
@@ -1359,7 +1380,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
  import {
    AssetAccessError,
    AssetCreateUrlInput,
-@@ -271,6 +324,8 @@ import {
+@@ -271,6 +332,8 @@ import {
    ProjectListEntriesError,
    ProjectListEntriesInput,
    ProjectListEntriesResult,
@@ -1368,7 +1389,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
    ProjectListIgnoredFilesInput,
    ProjectListIgnoredFilesResult,
    ProjectReadFileError,
-@@ -443,6 +498,7 @@ import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
+@@ -443,6 +506,7 @@ import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
  export const WS_METHODS = {
    projectsListEntries: "projects.listEntries",
    projectsListIgnoredFiles: "projects.listIgnoredFiles",
@@ -1376,7 +1397,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
    projectsReadFile: "projects.readFile",
    projectsSearchContents: "projects.searchContents",
    projectsSearchEntries: "projects.searchEntries",
-@@ -458,6 +514,12 @@ export const WS_METHODS = {
+@@ -458,6 +522,12 @@ export const WS_METHODS = {
    filesystemGetMetadata: "filesystem.getMetadata",
    agentSessionsScan: "agentSessions.scan",
    agentSessionsImport: "agentSessions.import",
@@ -1389,7 +1410,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
    assetsCreateUrl: "assets.createUrl",
    assetsPersistChatAttachments: "assets.persistChatAttachments",
    attachmentsCreateUploadUrl: "attachments.createUploadUrl",
-@@ -518,6 +580,12 @@ export const WS_METHODS = {
+@@ -518,6 +588,12 @@ export const WS_METHODS = {
    previewClearProfile: "preview.clearProfile",
    previewReportProfiles: "preview.reportProfiles",
    previewReportStatus: "preview.reportStatus",
@@ -1402,7 +1423,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
    previewStopLocalServer: "preview.stopLocalServer",
  
    deviceConfigure: "device.configure",
-@@ -572,6 +640,16 @@ export const WS_METHODS = {
+@@ -572,6 +648,16 @@ export const WS_METHODS = {
    serverRetryResourceTelemetry: "server.retryResourceTelemetry",
    serverCheckOtlpEndpoint: "server.checkOtlpEndpoint",
    serverListTextGeneratorModels: "server.listTextGeneratorModels",
@@ -1419,13 +1440,17 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
    serverPrepareTriage: "server.prepareTriage",
    serverSignalProcess: "server.signalProcess",
    serverReportClientActivity: "server.reportClientActivity",
-@@ -579,6 +657,13 @@ export const WS_METHODS = {
+@@ -579,6 +665,17 @@ export const WS_METHODS = {
    serverRefreshUsageRates: "server.refreshUsageRates",
  
    scheduledTasksSubscribe: "scheduledTasks.subscribe",
 +
 +  brainstormSubscribe: "brainstorm.subscribe",
 +  brainstormSaveCanvas: "brainstorm.saveCanvas",
++
++  // Omnitrix Stay Awake
++  stayAwakeSubscribe: "stayAwake.subscribe",
++  stayAwakeAct: "stayAwake.act",
 +  brainstormSetProjectThread: "brainstorm.setProjectThread",
 +  brainstormEditDoc: "brainstorm.editDoc",
 +  brainstormSaveAsset: "brainstorm.saveAsset",
@@ -1433,7 +1458,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
    scheduledTasksUpsert: "scheduledTasks.upsert",
    scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
    scheduledTasksDelete: "scheduledTasks.delete",
-@@ -1058,6 +1143,620 @@ const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGen
+@@ -1058,6 +1155,624 @@ const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGen
    error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
  });
  
@@ -1594,6 +1619,9 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
 +      autoStartHeadlessDaemon: Schema.Boolean,
 +    }),
 +    brainstorm: Schema.Struct({ enabled: Schema.Boolean }),
++    stayAwake: StayAwakePrefs.pipe(
++      Schema.withDecodingDefaultKey(Effect.succeed(DEFAULT_STAY_AWAKE_PREFS)),
++    ),
 +    appTester: Schema.Struct({
 +      enabled: Schema.Boolean,
 +      desktopLiveView: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
@@ -1670,6 +1698,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
 +            }),
 +          ),
 +          brainstorm: Schema.optional(Schema.Struct({ enabled: Schema.optional(Schema.Boolean) })),
++          stayAwake: Schema.optional(StayAwakePrefsPatch),
 +          appTester: Schema.optional(
 +            Schema.Struct({
 +              enabled: Schema.optional(Schema.Boolean),
@@ -2054,7 +2083,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
  const WsServerPrepareTriageRpc = Rpc.make(WS_METHODS.serverPrepareTriage, {
    payload: ServerPrepareTriageInput,
    success: ServerPrepareTriageResult,
-@@ -1540,6 +2239,12 @@ const WsProjectsListIgnoredFilesRpc = Rpc.make(WS_METHODS.projectsListIgnoredFil
+@@ -1540,6 +2255,12 @@ const WsProjectsListIgnoredFilesRpc = Rpc.make(WS_METHODS.projectsListIgnoredFil
    error: Schema.Union([ProjectListEntriesError, EnvironmentAuthorizationError]),
  });
  
@@ -2067,7 +2096,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
  const WsProjectsReadFileRpc = Rpc.make(WS_METHODS.projectsReadFile, {
    payload: ProjectReadFileInput,
    success: ProjectReadFileResult,
-@@ -1610,6 +2315,43 @@ const WsAgentSessionsImportRpc = Rpc.make(WS_METHODS.agentSessionsImport, {
+@@ -1610,6 +2331,43 @@ const WsAgentSessionsImportRpc = Rpc.make(WS_METHODS.agentSessionsImport, {
    ]),
  });
  
@@ -2111,7 +2140,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
  const WsAssetsCreateUrlRpc = Rpc.make(WS_METHODS.assetsCreateUrl, {
    payload: AssetCreateUrlInput,
    success: AssetCreateUrlResult,
-@@ -2173,6 +2915,40 @@ const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe
+@@ -2173,6 +2931,53 @@ const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe
    stream: true,
  });
  
@@ -2120,6 +2149,19 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
 +  success: BrainstormSnapshot,
 +  error: Schema.Union([BrainstormError, EnvironmentAuthorizationError]),
 +  stream: true,
++});
++
++const WsStayAwakeSubscribeRpc = Rpc.make(WS_METHODS.stayAwakeSubscribe, {
++  payload: Schema.Struct({}),
++  success: StayAwakeStatus,
++  error: EnvironmentAuthorizationError,
++  stream: true,
++});
++
++const WsStayAwakeActRpc = Rpc.make(WS_METHODS.stayAwakeAct, {
++  payload: Schema.Struct({ action: StayAwakeAction }),
++  success: StayAwakeStatus,
++  error: Schema.Union([StayAwakeError, EnvironmentAuthorizationError]),
 +});
 +
 +const WsBrainstormSaveCanvasRpc = Rpc.make(WS_METHODS.brainstormSaveCanvas, {
@@ -2152,7 +2194,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
  const WsScheduledTasksUpsertRpc = Rpc.make(WS_METHODS.scheduledTasksUpsert, {
    payload: ScheduledTaskUpsertInput,
    success: ScheduledTaskMutationResult,
-@@ -2326,11 +3102,27 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2326,11 +3131,29 @@ export const WsRpcGroup = RpcGroup.make(
    WsServerRetryResourceTelemetryRpc,
    WsServerCheckOtlpEndpointRpc,
    WsServerListTextGeneratorModelsRpc,
@@ -2173,6 +2215,8 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
    WsScheduledTasksSubscribeRpc,
 +  WsBrainstormSubscribeRpc,
 +  WsBrainstormSaveCanvasRpc,
++  WsStayAwakeSubscribeRpc,
++  WsStayAwakeActRpc,
 +  WsBrainstormSetProjectThreadRpc,
 +  WsBrainstormEditDocRpc,
 +  WsBrainstormSaveAssetRpc,
@@ -2180,7 +2224,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
    WsScheduledTasksUpsertRpc,
    WsScheduledTasksSetEnabledRpc,
    WsScheduledTasksDeleteRpc,
-@@ -2392,6 +3184,7 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2392,6 +3215,7 @@ export const WsRpcGroup = RpcGroup.make(
    WsSubscribeProjectClonesRpc,
    WsProjectsListEntriesRpc,
    WsProjectsListIgnoredFilesRpc,
@@ -2188,7 +2232,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
    WsProjectsReadFileRpc,
    WsProjectsSearchContentsRpc,
    WsProjectsSearchEntriesRpc,
-@@ -2405,6 +3198,12 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2405,6 +3229,12 @@ export const WsRpcGroup = RpcGroup.make(
    WsFilesystemGetMetadataRpc,
    WsAgentSessionsScanRpc,
    WsAgentSessionsImportRpc,
@@ -2201,7 +2245,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..940859d0068db419b6aa9b7a78d57a6f
    WsAssetsCreateUrlRpc,
    WsAssetsPersistChatAttachmentsRpc,
    WsAttachmentsCreateUploadUrlRpc,
-@@ -2450,6 +3249,37 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2450,6 +3280,37 @@ export const WsRpcGroup = RpcGroup.make(
    WsPreviewReportProfilesRpc,
    WsPreviewReportStatusRpc,
    WsSubscribePreviewEventsRpc,
