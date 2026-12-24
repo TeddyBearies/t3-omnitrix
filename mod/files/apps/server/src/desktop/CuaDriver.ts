@@ -25,8 +25,11 @@ import * as DriverInstall from "./driverInstall.ts";
 
 export class CuaDriverError extends Schema.TaggedError<CuaDriverError>()("CuaDriverError", {
   message: Schema.String,
+  /** The driver's own name for a refusal, such as `background_unavailable`. */
+  code: Schema.optional(Schema.String),
 }) {}
-const fail = (message: string) => Effect.fail(new CuaDriverError({ message }));
+const fail = (message: string, code?: string) =>
+  Effect.fail(new CuaDriverError({ message, ...(code === undefined ? {} : { code }) }));
 
 export interface DriverReply {
   readonly data: Record<string, unknown>;
@@ -92,7 +95,8 @@ export const readResult = (
   const reason = [record(data["refusal"])["reason"], data["reason"]].find(
     (part): part is string => typeof part === "string",
   );
-  return fail((text || reason || "Cua Driver refused that.").slice(0, 600));
+  const code = typeof data["code"] === "string" ? data["code"] : undefined;
+  return fail((text || reason || "Cua Driver refused that.").slice(0, 600), code);
 };
 
 interface Connection {

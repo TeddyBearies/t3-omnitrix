@@ -25,6 +25,8 @@ it.effect("reads each way the driver says no", () =>
       yield* refused({ structuredContent: { effect: "refused", reason: "off the desktop" } }),
     ).toBe("off the desktop");
     expect(yield* refused({ structuredContent: { refusal: { reason: "denied" } } })).toBe("denied");
+    const named = { isError: true, structuredContent: { code: "background_unavailable" } };
+    expect((yield* readResult(named).pipe(Effect.flip)).code).toBe("background_unavailable");
     expect(yield* readResult({ structuredContent: { windows: [] } })).toEqual({
       data: { windows: [] },
       text: "",

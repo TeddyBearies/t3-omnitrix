@@ -79,6 +79,8 @@ curl -fsSL https://raw.githubusercontent.com/TeddyBearies/t3-omnitrix/main/insta
 
 With the matching T3 Code version installed, run this in PowerShell. Open Omnitrix from `%LOCALAPPDATA%\Programs\T3 Omnitrix`.
 
+Official T3 Code updates itself, so you may need the older version from [its releases](https://github.com/pingdotgg/t3code/releases) for the first install. After that, Omnitrix updates rebuild from your Omnitrix copy. Omnitrix features run on the Windows side only: in WSL mode, T3 Code runs its own server without them.
+
 ```powershell
 irm https://raw.githubusercontent.com/TeddyBearies/t3-omnitrix/main/install.ps1 | iex
 ```

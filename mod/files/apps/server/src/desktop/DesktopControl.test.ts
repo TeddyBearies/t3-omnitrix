@@ -105,6 +105,8 @@ const harness = (
                     ...(launched ? [framed(10, "Calculator")] : []),
                     framed(16, "Settings"),
                     window(11, 101, "t3code.exe"),
+                    window(17, 102, "TextInputHost.exe"),
+                    { ...window(18, 103, "explorer.exe"), title: "Program Manager" },
                   ],
                 });
               }
@@ -154,9 +156,18 @@ const harness = (
               yield* hooks.click;
               return reply({ effect: "confirmed" });
             case "type_text":
-              return args["text"] === "boom"
-                ? yield* new CuaDriver.CuaDriverError({ message: "window_id_not_found" })
-                : reply();
+              if (args["text"] === "boom") {
+                return yield* new CuaDriver.CuaDriverError({ message: "window_id_not_found" });
+              }
+              // As a PC's driver refuses input an app would silently drop.
+              if (args["text"] === "wpf" || args["text"] === "admin") {
+                return yield* new CuaDriver.CuaDriverError({
+                  message: 'Retry this action with delivery_mode:"foreground".',
+                  code:
+                    args["text"] === "wpf" ? "background_unavailable" : "background_uipi_blocked",
+                });
+              }
+              return reply();
             default:
               return reply();
           }
@@ -342,6 +353,35 @@ it.effect("on a PC, keeps to the app's own window and leaves Mac-only options ou
     expect(test.calls.filter((call) => "post_action_wait" in call.args)).toEqual([]);
     expect(test.calls.find((call) => call.tool === "hotkey")?.args["keys"]).toEqual(["ctrl", "c"]);
     expect(test.tools()).not.toContain("agent_display");
+
+    // The driver has no "option" or "fn" key on a PC.
+    test.calls.length = 0;
+    yield* timed(
+      desktop.perform(first, {
+        action: "act",
+        steps: [
+          { do: "press", key: "f4", modifiers: ["option"] },
+          { do: "press", key: "f5", modifiers: ["fn"] },
+        ],
+      }),
+    );
+    expect(test.calls.find((call) => call.tool === "hotkey")?.args["keys"]).toEqual(["alt", "f4"]);
+    expect(test.calls.find((call) => call.tool === "press_key")?.args["key"]).toBe("f5");
+  }).pipe(Effect.provide(test.layer));
+});
+
+it.effect("says what to do about an app that refuses background input", () => {
+  const test = harness({ running: true });
+  return Effect.gen(function* () {
+    const desktop = yield* DesktopControl.DesktopControl;
+    yield* turnOn;
+    yield* timed(desktop.perform(first, open));
+    const type = (text: string, foreground?: boolean) =>
+      failure(desktop.perform(first, { action: "act", steps: [{ do: "type", text }], foreground }));
+    expect(yield* type("wpf")).toContain("call act again with foreground: true");
+    expect(yield* type("admin")).toContain("runs as administrator");
+    // Already in the foreground, the driver's own reason is all there is to say.
+    expect(yield* type("wpf", true)).toContain("delivery_mode");
   }).pipe(Effect.provide(test.layer));
 });
 

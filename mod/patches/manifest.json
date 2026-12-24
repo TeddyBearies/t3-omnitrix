@@ -228,8 +228,8 @@
     },
     {
       "file": "05-packages.patch",
-      "sha256": "734221a4e1f2de17491298ab7b3a7f81167b3b67bfb555855a7eb552b4a80b33",
-      "bytes": 179592,
+      "sha256": "24b2c55f1638579d937c7a79408557752d571cae42f3139d847aaacf7ba61f54",
+      "bytes": 179712,
       "fileCount": 53,
       "files": [
         ".gitignore",
@@ -466,23 +466,23 @@
     },
     {
       "path": "apps/server/src/desktop/CuaDriver.ts",
-      "sha256": "e342cc945e29e41efd8039fc02c4cd00f29e8f500c79604fb35b296385735876",
-      "bytes": 14409
+      "sha256": "9be98db67e97be1147fba5c05f209e04d8217d9b47382ca15e84aa8a5b3b2720",
+      "bytes": 14669
     },
     {
       "path": "apps/server/src/desktop/DesktopControl.test.ts",
-      "sha256": "2d97192b069ae7e13164fbe74a9174ba697abc649445040fd27c6eee6bc95f3c",
-      "bytes": 25887
+      "sha256": "bf5578794b862bc916e4223132fa229c887c255dacacd1352e5c86ee45613658",
+      "bytes": 27796
     },
     {
       "path": "apps/server/src/desktop/DesktopControl.ts",
-      "sha256": "637cdf508bfe00ef36363d774d90cf0b06e8760f29bbb625f2b01e7ecab67c6f",
-      "bytes": 40250
+      "sha256": "dcf535c621de78aa91bb25d11180ec0e363d4f33670ec0d22918395e21f3d0ec",
+      "bytes": 41586
     },
     {
       "path": "apps/server/src/desktop/driver.test.ts",
-      "sha256": "e41b5ee14a7d2ccb8faee31330320a3cb175d69b4a8a2470d76a11685573a241",
-      "bytes": 5880
+      "sha256": "5c6b22ed2aed31185e4eaa628dbc4fa4a537e11078dcf04aaad2447640f90a5a",
+      "bytes": 6066
     },
     {
       "path": "apps/server/src/desktop/driverInstall.ts",
@@ -1581,8 +1581,8 @@
     },
     {
       "path": "apps/web/src/components/settings/omnitrix/OmnitrixDesktopSection.tsx",
-      "sha256": "31cab5306418d08bed2a372f4ec858a743c232a4d37b450c9972369656e46311",
-      "bytes": 4723
+      "sha256": "8638633f75776a78575e02990f8971a27f8f177ef341f44e06004dc5b3db547d",
+      "bytes": 4481
     },
     {
       "path": "apps/web/src/components/settings/omnitrix/OmnitrixFeatureCard.tsx",

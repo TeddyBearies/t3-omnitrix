@@ -61,15 +61,15 @@ const BLOCKED_APPS = [
   // Permission and security prompts are the user's to answer.
   /^(securityagent|loginwindow|universalaccessauthwarn|usernotificationcenter|coreservicesuiagent)$/i,
   /^(consent|credentialuibroker|securityhealthui|lockapp|logonui|regedit)(\.exe)?$/i,
-  /^(privacy & security|windows security|settings|registry editor)$/i,
+  /^(privacy & security|windows security|settings|registry editor|credential manager)$/i,
   /immersivecontrolpanel|sechealthui/i,
   /^com\.(t3tools|trycua|1password|agilebits|bitwarden)\./i,
   /^com\.apple\.(systempreferences|keychainaccess|passwords)$/i,
 ];
 const isBlocked = (app: string) => BLOCKED_APPS.some((pattern) => pattern.test(app.trim()));
-/** macOS helpers that own windows nobody works in. */
+/** Helpers, on either system, that own windows nobody works in. */
 const HELPER_APPS =
-  /^(windowmanager|cursoruiviewservice|autofill|open and save panel service|control cent(er|re)|dock|systemuiserver|spotlight|notificationcenter|textinputmenuagent|airplay screen mirroring|camporemoteservice)$/i;
+  /^((windowmanager|cursoruiviewservice|autofill|open and save panel service|control cent(er|re)|dock|systemuiserver|spotlight|notificationcenter|textinputmenuagent|airplay screen mirroring|camporemoteservice)|(textinputhost|searchhost|searchapp|startmenuexperiencehost|shellexperiencehost|shellhost|nvidia overlay)(\.exe)?|windows input experience)$/i;
 
 export class DesktopError extends Schema.TaggedError<DesktopError>()("DesktopError", {
   message: Schema.String,
@@ -227,6 +227,8 @@ const listable = (found: ReadonlyArray<Target>): ReadonlyArray<Target> => {
   return found
     .filter((entry) => {
       if (HELPER_APPS.test(entry.app)) return false;
+      // Windows gives the desktop behind every window to Explorer.
+      if (entry.title === "Program Manager" && /^explorer(\.exe)?$/i.test(entry.app)) return false;
       if (entry.title !== "") return true;
       if (untitled.has(entry.pid)) return false;
       untitled.add(entry.pid);
@@ -240,6 +242,25 @@ const listable = (found: ReadonlyArray<Target>): ReadonlyArray<Target> => {
 
 const describeWindows = (found: ReadonlyArray<Target>): ReadonlyArray<DesktopWindow> =>
   found.slice(0, 30).map(({ window, app, title }) => ({ window, app, title }));
+
+/** The driver's refusals in this tool's words: what the agent can do about each. */
+const explain = (error: CuaDriver.CuaDriverError, args: Readonly<Record<string, unknown>>) => {
+  if (args["delivery_mode"] !== "background") return error.message;
+  if (error.code === "background_uipi_blocked") {
+    return "That app runs as administrator, so Windows blocks control from a normal app. Ask the user to do this step, or to reopen the app without administrator rights.";
+  }
+  if (error.code === "background_unavailable" || error.code === "background_occluded") {
+    return "This app doesn't take that in the background. Try pressing an element instead. Otherwise ask the user to let you have the window for a moment, then call act again with foreground: true.";
+  }
+  return error.message;
+};
+
+/** To the Windows driver "cmd" is the Windows key and "option" is no key; agents mean ctrl and alt. */
+const windowsKeys: Readonly<Record<string, string | undefined>> = {
+  cmd: "ctrl",
+  option: "alt",
+  fn: undefined,
+};
 
 const capped = (elements: string) =>
   elements.length > ELEMENTS_MAX_CHARS
@@ -295,7 +316,7 @@ export const make = Effect.gen(function* () {
   const driverCall = (tool: string, args: Readonly<Record<string, unknown>>) =>
     driver
       .call(tool, args)
-      .pipe(Effect.mapError((error) => new DesktopError({ message: error.message })));
+      .pipe(Effect.mapError((error) => new DesktopError({ message: explain(error, args) })));
 
   /** Takes the desktop from its holder at once. `tidy` then puts back what was borrowed. */
   const detach = (threadId: ThreadId) =>
@@ -701,10 +722,10 @@ export const make = Effect.gen(function* () {
         };
       case "press": {
         if (!step.key) return yield* fail("A press step needs key, such as return or tab.");
-        // To the Windows driver "cmd" is the Windows key; an agent writing cmd means ctrl.
-        const modifiers = (step.modifiers ?? []).map((key) =>
-          key === "cmd" && driver.platform === "win32" ? "ctrl" : key,
-        );
+        const modifiers = (step.modifiers ?? []).flatMap((key) => {
+          if (driver.platform !== "win32" || !(key in windowsKeys)) return [key];
+          return windowsKeys[key] ?? [];
+        });
         const done = `Pressed ${[...modifiers, step.key].join("+")} in ${target.app}`;
         return modifiers.length > 0
           ? { tool: "hotkey", args: { ...base, ...at, keys: [...modifiers, step.key] }, done }

@@ -228,10 +228,10 @@ index b2930759d5cb8c78f42515d89050d6cca77c6a06..0a8b52ade915f07b24f1b0a2afc7f173
        label: "environment-data:projects:list-ignored-files",
        tag: WS_METHODS.projectsListIgnoredFiles,
 diff --git a/packages/client-runtime/src/state/server.ts b/packages/client-runtime/src/state/server.ts
-index 8cf0be6f31705ecf14b11f4d1f87fc46b5f23297..607d5118f4456508ffec9a18daf8b325ebcf27a5 100644
+index 8cf0be6f31705ecf14b11f4d1f87fc46b5f23297..5d1f02542a55d370e8a67191464ed7f1dac7e9ab 100644
 --- a/packages/client-runtime/src/state/server.ts
 +++ b/packages/client-runtime/src/state/server.ts
-@@ -1900,6 +1900,78 @@ export function createServerEnvironmentAtoms<R, E>(
+@@ -1900,6 +1900,79 @@ export function createServerEnvironmentAtoms<R, E>(
        label: "environment-data:server:check-secret-source",
        tag: WS_METHODS.serverCheckSecretSource,
      }),
@@ -255,9 +255,10 @@ index 8cf0be6f31705ecf14b11f4d1f87fc46b5f23297..607d5118f4456508ffec9a18daf8b325
 +      label: "environment-data:server:omnitrix-config-update",
 +      tag: WS_METHODS.serverOmnitrixConfigUpdate,
 +    }),
-+    omnitrixDesktopStatus: createEnvironmentRpcCommand(runtime, {
++    omnitrixDesktopStatus: createEnvironmentQueryAtomFamily(runtime, {
 +      label: "environment-data:server:omnitrix-desktop-status",
-+      tag: WS_METHODS.serverOmnitrixDesktopStatus,
++      execute: (input: EnvironmentRpcInput<typeof WS_METHODS.serverOmnitrixDesktopStatus>) =>
++        requestGuarded(WS_METHODS.serverOmnitrixDesktopStatus, input),
 +    }),
 +    omnitrixDesktopSetup: createEnvironmentRpcCommand(runtime, {
 +      label: "environment-data:server:omnitrix-desktop-setup",

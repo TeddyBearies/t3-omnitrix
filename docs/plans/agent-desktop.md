@@ -74,17 +74,30 @@ These locks prevent accidents. They are not a sandbox: an agent in Full access a
 
 Built, not yet run on a PC. What differs from the Mac:
 
-- No hidden screen. Apps open on the user's screen without taking focus.
+- No hidden screen: the driver has none on Windows. Apps open on the user's screen without taking focus.
 - No permission switches. **Set up** downloads the driver and that is all.
 - Store apps (Calculator, Settings) share one host process, so their windows are named by title.
-- `cmd` in a key step is sent as `ctrl`.
-- A server running inside WSL has no desktop control.
+- `cmd` in a key step is sent as `ctrl`, `option` as `alt`.
+- Some apps drop background input. The agent is told to press an element instead, or to ask before using `foreground`.
+- Apps running as administrator can't be driven from a normal app.
+- WSL mode runs the server T3 Code bundles for Linux, so no Omnitrix server feature works there.
 
-Checked against the 0.84.1 Windows source and release: both archives match the pinned hashes and hold `cua-driver.exe` where it is expected, and the parameters sent are ones the Windows tools accept. That check found and fixed: batched clicks refused, a Store app opening onto another app's window, Settings and Omnitrix not blocked, field values shown raw, and Git's `tar` able to break Set up.
+### Installing Omnitrix on Windows
+
+This was broken for every Omnitrix feature, not only this one, and is fixed in the repackager:
+
+- Packaged Windows runs its server and web app from `resources/server.asar`. The installer only patched `app.asar`, so a PC kept running stock T3 Code's server and interface. It now rewrites `apps/server/dist` inside `server.asar`.
+- It looked for official T3 Code in folders the installer doesn't use (it installs to `Programs\t3code`).
+- It never read the installed version, so a newer T3 Code would have been patched with an older server. It now refuses, or rebuilds from an Omnitrix already on the right version.
+- An in-app update replaced files while the app was running. It now closes the app first and reopens it.
+
+Checked on the official 0.1.11 x64 installer's own files: the install step ran, the 2,367 files outside the server folder were unchanged, the 24 native files stayed unpacked, and our server imports no package the Windows app doesn't ship. The app has not been started on Windows.
+
+**Still open:** Omnitrix is built on T3 Code 0.1.11 and the latest is 0.1.17. A first install on Windows needs 0.1.11 installed; the Mac downloads the matching version itself and Windows does not.
 
 ## 8. Verification (2026-12-23)
 
-Automated: desktop tool and driver tests (42, two of them for Windows behaviour against a stand-in driver), repackager feature check, mod-layer verify, web build. Of 803 server tests across desktop, MCP, preview and agent budget, one failed: `PortScanner.test.ts`, in upstream files this work does not touch.
+Automated: desktop tool and driver tests (43), repackager tests (41, including a mock Windows install), mod-layer verify, web build. Of 556 web settings tests one fails, in project icon generation, which this work does not touch. Of 803 server tests across desktop, MCP, preview and agent budget, one failed: `PortScanner.test.ts`, in upstream files this work does not touch.
 
 Real turns on an isolated server built from this branch, on a Mac with Stage Manager on:
 
@@ -103,6 +116,6 @@ Real turns on an isolated server built from this branch, on a Mac with Stage Man
 
 Not verified:
 
-- Windows on a real PC or VM.
+- Anything running on Windows: the app, the driver, the in-app update.
 - The permission walkthrough on a Mac with no grants yet; this Mac already had them.
 - A packaged app. Nothing was installed or released.

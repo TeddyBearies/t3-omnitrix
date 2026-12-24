@@ -3,6 +3,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { readAsarFile, replaceAsarDirectory } from "./asar.js";
 import { withSigningIdentity } from "./signing.js";
 
 export interface FeatureCheckSpec {
@@ -316,8 +317,33 @@ export function resolveModpackBaseAppDecision(params: {
     action: "mismatch-error",
     targetVersion: manifestVersion,
     installedVersion: officialVersion,
-    reason: `Installed official T3 Code is v${officialVersion}, but this Omnitrix mod-pack was built for v${manifestVersion}. Install T3 Code v${manifestVersion} (or wait for an Omnitrix release targeting v${officialVersion}), or pass --allow-version-mismatch to force.`,
+    reason: `Installed official T3 Code is v${officialVersion}, but this Omnitrix mod-pack was built for v${manifestVersion}. Install T3 Code v${manifestVersion} from https://github.com/pingdotgg/t3code/releases/tag/v${manifestVersion} (or wait for an Omnitrix release targeting v${officialVersion}), or pass --allow-version-mismatch to force.`,
   };
+}
+
+/**
+ * What to build Omnitrix on Windows from: official T3 Code when it is the version the release needs,
+ * otherwise an installed Omnitrix already built on that version. Nothing on Windows can fetch an
+ * older T3 Code, and official T3 Code keeps updating itself.
+ */
+export function windowsBaseApp(
+  installs: {
+    readonly officialAppPath: string | null;
+    readonly officialVersion: string | null;
+    readonly omnitrixAppPath: string;
+  },
+  wanted: string | null,
+  allowMismatch?: boolean,
+): string {
+  const decision = resolveModpackBaseAppDecision({
+    platform: "win32",
+    officialVersion: installs.officialVersion,
+    manifestVersion: wanted,
+    allowMismatch,
+  });
+  if (decision.action !== "mismatch-error" && installs.officialAppPath) return installs.officialAppPath;
+  if (wanted && readWindowsAppVersion(installs.omnitrixAppPath) === wanted) return installs.omnitrixAppPath;
+  throw new Error(decision.action === "mismatch-error" ? decision.reason : "Official T3 Code was not found.");
 }
 
 export interface FeatureVerifyResult {
@@ -556,6 +582,22 @@ function readMacAppVersion(appPath: string): string | null {
  * Finds the installed apps. `explicitOmnitrixAppPath` names the Omnitrix bundle that is actually running
  * (for example one dragged to /Applications from a DMG), instead of assuming the default install folder.
  */
+/** The T3 Code version a Windows install carries, or `null` when it can't be read. */
+export function readWindowsAppVersion(appPath: string): string | null {
+  try {
+    const manifest = readAsarFile(path.join(appPath, "resources", "app.asar"), "package.json");
+    const version: unknown = manifest ? JSON.parse(manifest.toString("utf8")).version : null;
+    return typeof version === "string" ? version : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Windows' own tar. Git's, when first on PATH, takes `C:` for the name of another computer. */
+export function tarCommand(platform: NodeJS.Platform = process.platform): string {
+  return platform === "win32" ? path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
+}
+
 export function detectT3Installs(
   homeDir: string = os.homedir(),
   platform: NodeJS.Platform = process.platform,
@@ -588,6 +630,8 @@ export function detectT3Installs(
     const localAppData = process.env.LOCALAPPDATA ?? path.join(homeDir, "AppData", "Local");
     const programsDir = path.join(localAppData, "Programs");
     const candidates = [
+      // Where the official installer puts it: its package name, not its display name.
+      path.join(programsDir, "t3code"),
       path.join(programsDir, "T3 Code"),
       path.join(programsDir, "t3-code"),
       path.join(programsDir, "T3 Code (Beta)"),
@@ -599,7 +643,7 @@ export function detectT3Installs(
     return {
       platform: "win32",
       officialAppPath,
-      officialVersion: null,
+      officialVersion: officialAppPath ? readWindowsAppVersion(officialAppPath) : null,
       omnitrixAppPath,
       omnitrixInstalled: fs.existsSync(omnitrixAppPath),
       legacyCustomApps: [],
@@ -721,7 +765,8 @@ function patchExtractedAsarDir(params: {
     }
   }
   const primaryClientDir = path.join(tmpDir, "apps", "server", "dist", "client");
-  if (!fs.existsSync(path.join(primaryClientDir, "index.html"))) {
+  // Windows keeps its server in server.asar, so this archive has no server to give a web app to.
+  if (fs.existsSync(path.join(tmpDir, "apps", "server")) && !fs.existsSync(path.join(primaryClientDir, "index.html"))) {
     fs.mkdirSync(primaryClientDir, { recursive: true });
     fs.cpSync(webDistDir, primaryClientDir, { recursive: true });
   }
@@ -853,6 +898,40 @@ export function repackMacAppFromDists(params: {
   return { appPath: targetAppPath, asarIntegrity };
 }
 
+/**
+ * Packaged T3 Code for Windows starts its server and serves its web app from `server.asar`, so this
+ * is where Omnitrix's builds of both have to go. `app.asar` only holds the desktop shell there.
+ */
+function patchWindowsServerArchive(params: {
+  upstreamAppPath: string;
+  targetAppPath: string;
+  webDistDir: string;
+  serverDistDir: string;
+  workDir: string;
+}): void {
+  const source = path.join(params.upstreamAppPath, "resources", "server.asar");
+  if (!fs.existsSync(source)) return;
+  const target = path.join(params.targetAppPath, "resources", "server.asar");
+
+  const staged = path.join(params.workDir, "_omnitrix_server_dist");
+  fs.rmSync(staged, { recursive: true, force: true });
+  // Without source maps, as the official build ships it: they would double its size.
+  const shipped = { recursive: true, filter: (file: string) => !file.endsWith(".map") };
+  fs.cpSync(params.serverDistDir, staged, shipped);
+  fs.rmSync(path.join(staged, "client"), { recursive: true, force: true });
+  fs.cpSync(params.webDistDir, path.join(staged, "client"), shipped);
+
+  if (path.resolve(source) !== path.resolve(target) && fs.existsSync(`${source}.unpacked`)) {
+    fs.rmSync(`${target}.unpacked`, { recursive: true, force: true });
+    fs.cpSync(`${source}.unpacked`, `${target}.unpacked`, { recursive: true, verbatimSymlinks: true });
+  }
+  replaceAsarDirectory({ source, target, directory: "apps/server/dist", from: staged });
+  fs.rmSync(staged, { recursive: true, force: true });
+  if (!readAsarFile(target, "apps/server/dist/bin.mjs")) {
+    throw new Error("The Omnitrix server is missing from the rebuilt app. Run the installer again.");
+  }
+}
+
 export function repackWinAppFromDists(params: {
   upstreamAppPath: string;
   targetAppPath: string;
@@ -897,6 +976,8 @@ export function repackWinAppFromDists(params: {
       fs.cpSync(upUnpacked, dstUnpacked, { recursive: true, verbatimSymlinks: true });
     }
   }
+
+  patchWindowsServerArchive({ upstreamAppPath, targetAppPath, webDistDir, serverDistDir, workDir });
 
   const asarPath = path.join(targetAppPath, "resources", "app.asar");
   const tmpDir = path.join(workDir, "_omnitrix_repack_tmp");

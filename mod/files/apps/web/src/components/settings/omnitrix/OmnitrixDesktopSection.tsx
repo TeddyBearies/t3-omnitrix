@@ -1,8 +1,9 @@
-import type { EnvironmentId, OmnitrixDesktopStatus } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { CheckCircle2Icon, CircleAlertIcon } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
+import { useEnvironmentQuery } from "../../../state/query";
 import { serverEnvironment } from "../../../state/server";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { Button } from "../../ui/button";
@@ -14,50 +15,40 @@ export function OmnitrixDesktopSection({
   readonly environmentId: EnvironmentId | null;
 }) {
   const gt = useGT();
-  const getStatus = useAtomCommand(serverEnvironment.omnitrixDesktopStatus, {
-    reportFailure: false,
-  });
+  const query = useEnvironmentQuery(
+    environmentId ? serverEnvironment.omnitrixDesktopStatus({ environmentId, input: {} }) : null,
+  );
   const runSetup = useAtomCommand(serverEnvironment.omnitrixDesktopSetup, {
     reportFailure: false,
   });
-  const [status, setStatus] = useState<OmnitrixDesktopStatus | null>(null);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState("");
-
-  const check = useCallback(async () => {
-    if (!environmentId) return;
-    const result = await getStatus({ environmentId, input: {} });
-    if (result._tag === "Success") {
-      setStatus(result.value);
-      setFailed("");
-    } else {
-      setFailed(gt("Couldn’t check the desktop driver."));
-    }
-  }, [environmentId, getStatus, gt]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads what is installed on the server's computer
-  useEffect(() => {
-    void check();
-  }, [check]);
+  const [setupFailed, setSetupFailed] = useState(false);
+  const { data: status, refresh } = query;
 
   // The permission switches are flipped in System Settings, so keep looking while they are missing.
   const waiting = status?.state === "needs_permission";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer that re-asks while waiting
   useEffect(() => {
     if (!waiting) return;
-    const timer = window.setInterval(() => void check(), 3_000);
+    const timer = window.setInterval(refresh, 3_000);
     return () => window.clearInterval(timer);
-  }, [waiting, check]);
+  }, [waiting, refresh]);
 
   const setUp = async (action: "install" | "grant") => {
     if (!environmentId) return;
     setBusy(true);
-    setFailed("");
+    setSetupFailed(false);
     const result = await runSetup({ environmentId, input: { action } });
-    if (result._tag === "Success") setStatus(result.value);
-    else setFailed(gt("That didn’t work. Check the connection and try again."));
+    setSetupFailed(result._tag !== "Success");
+    refresh();
     setBusy(false);
   };
 
+  const failed = setupFailed
+    ? gt("That didn’t work. Check the connection and try again.")
+    : query.error
+      ? gt("Couldn’t check the desktop driver.")
+      : "";
   const mac = status?.platform === "darwin";
   const summary = !status
     ? gt("Checking…")
@@ -96,7 +87,7 @@ export function OmnitrixDesktopSection({
             {gt("Allow access")}
           </Button>
         ) : null}
-        <Button size="xs" variant="ghost" disabled={busy} onClick={() => void check()}>
+        <Button size="xs" variant="ghost" disabled={busy} onClick={refresh}>
           {gt("Check again")}
         </Button>
       </div>
@@ -111,7 +102,7 @@ export function OmnitrixDesktopSection({
               "In a Full access chat, ask an agent to use an app. Say “show me” to watch it, with a Stop button. Start a new chat after switching this on.",
             )
           : gt(
-              "In a Full access chat, ask an agent to use an app. Say “show me” to watch it, with a Stop button. Windows support is new and not yet tried on a real PC.",
+              "In a Full access chat, ask an agent to use an app. Say “show me” to watch it, with a Stop button. Apps open on your screen without taking your keyboard. Windows support is new and not yet tried on a real PC.",
             )}
       </p>
     </div>
