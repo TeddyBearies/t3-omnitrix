@@ -3,8 +3,8 @@
   "t3Version": "0.1.11",
   "baseCommit": "59651c1761f6c63e9b6056839067066968e6a406",
   "sourceRef": "working-tree",
-  "addedFileCount": 400,
-  "modifiedFileCount": 237,
+  "addedFileCount": 417,
+  "modifiedFileCount": 238,
   "excludedPaths": [
     "apps/web/src/components/omnitrix/.omni-shot-collapsed.png",
     "apps/web/src/components/omnitrix/.omni-shot-wheel-open.png"
@@ -39,13 +39,14 @@
     },
     {
       "file": "02-server.patch",
-      "sha256": "35186e2b1367ca17a6d8c5b36586d34c242e2018ba9922653d5d89d33f496fee",
-      "bytes": 239093,
-      "fileCount": 54,
+      "sha256": "7052497ef0181b18c1867ae9968fc949a5bc3b9e6b90b54211b50867de9a6c48",
+      "bytes": 242879,
+      "fileCount": 55,
       "files": [
         "apps/server/package.json",
         "apps/server/src/auth/RpcAuthorization.test.ts",
         "apps/server/src/auth/RpcAuthorization.ts",
+        "apps/server/src/background/KeepAwake.ts",
         "apps/server/src/device/AgentDeviceTarget.ts",
         "apps/server/src/environment/ServerEnvironment.ts",
         "apps/server/src/http.ts",
@@ -101,8 +102,8 @@
     },
     {
       "file": "03-web.patch",
-      "sha256": "cc77b55ffcdd0e845d4c2a7ccdbac6ca264a2fdbc128737cbbf903fd34f6d13a",
-      "bytes": 2060182,
+      "sha256": "5dbd5992dc60fe28dd3120ae3d2c70e0697451175a36e5b2a21c398f2f2e9445",
+      "bytes": 2086278,
       "fileCount": 97,
       "files": [
         "apps/web/index.html",
@@ -228,8 +229,8 @@
     },
     {
       "file": "05-packages.patch",
-      "sha256": "24b2c55f1638579d937c7a79408557752d571cae42f3139d847aaacf7ba61f54",
-      "bytes": 179712,
+      "sha256": "583b052af5428cf7bfeb2eab555b3c2f46527cd560948c6d4ccf1d6ab811069c",
+      "bytes": 181215,
       "fileCount": 53,
       "files": [
         ".gitignore",
@@ -581,8 +582,8 @@
     },
     {
       "path": "apps/server/src/omnitrixConfig.ts",
-      "sha256": "564c1d980f281506fe06fcef578f6edb9f2d77006cc08996f64f8636ac36aad7",
-      "bytes": 31169
+      "sha256": "4bd09ff98b8288e2905f458c7de1afaad78c36f8d7ca5e90ed233f31ada7bc5b",
+      "bytes": 32620
     },
     {
       "path": "apps/server/src/omnitrixUpdater.test.ts",
@@ -658,6 +659,66 @@
       "path": "apps/server/src/providerImport/projectNaming.ts",
       "sha256": "433d95965c726dfea2a1d7a3053bbddbc7e91bb39d4da17e1ca607dc43cec7d9",
       "bytes": 1833
+    },
+    {
+      "path": "apps/server/src/stayAwake/StayAwake.test.ts",
+      "sha256": "785a175a9750c664d80e86ed16a08e9090c0d24bc66b22af2b79e385636b39d3",
+      "bytes": 2663
+    },
+    {
+      "path": "apps/server/src/stayAwake/StayAwake.ts",
+      "sha256": "0735aef728ce3f06fbe9ac0b069ae532fd0606b55a67e6b24edf89ae9ab189d9",
+      "bytes": 9549
+    },
+    {
+      "path": "apps/server/src/stayAwake/decide.test.ts",
+      "sha256": "ec54f24d26c58d0691f38e000a618c5ff04182f40a2627cf048a75aeafaff3f5",
+      "bytes": 3662
+    },
+    {
+      "path": "apps/server/src/stayAwake/decide.ts",
+      "sha256": "f16b78b204d035eb875a7844522f24d0cbaa1022add22b7292b00d78df871e94",
+      "bytes": 5463
+    },
+    {
+      "path": "apps/server/src/stayAwake/lid.test.ts",
+      "sha256": "49bfb2a36314bedd1c996c29107e9687c71d200b336c56e1171256e604088acf",
+      "bytes": 3225
+    },
+    {
+      "path": "apps/server/src/stayAwake/lid.ts",
+      "sha256": "8ca1542a809a32558181c6863cf4ac8d70f66d4dc141c69bca921eecd2592bf0",
+      "bytes": 7632
+    },
+    {
+      "path": "apps/server/src/stayAwake/signals.test.ts",
+      "sha256": "7af3879a929e8f23c1b23bd8a8dce7f0dd116a49527556e2ed08515cac8cfc5b",
+      "bytes": 5055
+    },
+    {
+      "path": "apps/server/src/stayAwake/signals.ts",
+      "sha256": "033859944d06bca2cf1a61652f4659e29860499f5594a9e6a6b9ad7418ea3977",
+      "bytes": 8350
+    },
+    {
+      "path": "apps/server/src/stayAwake/windows.test.ts",
+      "sha256": "7bfe9531d80c4e472179a35ce34a36a1cc321d52d0a4f332466c9af8c6898ebb",
+      "bytes": 2387
+    },
+    {
+      "path": "apps/server/src/stayAwake/windows.ts",
+      "sha256": "aded62ab81f46f2e6f39d44170796a1eb44c2c34876f38188d7fe4aef6d29799",
+      "bytes": 6374
+    },
+    {
+      "path": "apps/server/src/stayAwake/windowsLid.test.ts",
+      "sha256": "4fd92ad4809817a51cc44e57c394ecebfa339685db053b84866e13bbb50d3e45",
+      "bytes": 7468
+    },
+    {
+      "path": "apps/server/src/stayAwake/windowsLid.ts",
+      "sha256": "3af51e08174f51724bd0ca949429bdd4125f0cda90257575e38bee7aa248e75c",
+      "bytes": 8606
     },
     {
       "path": "apps/server/src/tester/AgentTests.test.ts",
@@ -1546,8 +1607,8 @@
     },
     {
       "path": "apps/web/src/components/settings/OmnitrixSettingsPanel.tsx",
-      "sha256": "b115517339ad0014a36245279a0a86d44e8c68db4ac2dfb3f58f4286ced23c41",
-      "bytes": 31475
+      "sha256": "e0199f032ac91159cc67debfd92982816913afcfae6ea14f1a279451031a0dff",
+      "bytes": 32298
     },
     {
       "path": "apps/web/src/components/settings/PromptEnhancerSettings.tsx",
@@ -1586,8 +1647,8 @@
     },
     {
       "path": "apps/web/src/components/settings/omnitrix/OmnitrixFeatureCard.tsx",
-      "sha256": "88d15a5d89b037299875877b94f08a6674354d9f704b7f25ccbc93a28ad62cfc",
-      "bytes": 16702
+      "sha256": "a754140f69b3f48c061e1482628dcff345e1228fe58651642a6a5771074b1616",
+      "bytes": 16738
     },
     {
       "path": "apps/web/src/components/settings/omnitrix/OmnitrixJetraySection.tsx",
@@ -1603,6 +1664,11 @@
       "path": "apps/web/src/components/settings/omnitrix/OmnitrixSettingsRail.tsx",
       "sha256": "55556df595a96f70a6d5c4bae8607e6b640574a4a7d8139bbd66a684eb59a15c",
       "bytes": 4799
+    },
+    {
+      "path": "apps/web/src/components/settings/omnitrix/OmnitrixStayAwakeSection.tsx",
+      "sha256": "a9aff4f22aac422db5b728663f96fc7d57bb31e273e409b62b122f28a19528c7",
+      "bytes": 7654
     },
     {
       "path": "apps/web/src/components/settings/omnitrix/OmnitrixSurfacePreview.tsx",
@@ -1641,8 +1707,8 @@
     },
     {
       "path": "apps/web/src/components/settings/omnitrix/omnitrixFeatures.ts",
-      "sha256": "7679252cca9da38428e215f16b064f9ded0d53c107a00d4f7945a80e43fdf99c",
-      "bytes": 44832
+      "sha256": "3638dc1bcbc8e4aff75c5ef69b5572be8060f506d9b18d30e8d800969e453100",
+      "bytes": 45420
     },
     {
       "path": "apps/web/src/components/settings/omnitrix/omnitrixWalkthroughStore.test.ts",
@@ -1670,9 +1736,19 @@
       "bytes": 15270
     },
     {
+      "path": "apps/web/src/components/sidebar/SidebarStayAwake.tsx",
+      "sha256": "a1eca5eb0ad73b548a58814605df51c964b2d88e0f57bf113f78ddca4d963ab3",
+      "bytes": 1749
+    },
+    {
       "path": "apps/web/src/components/sidebar/omnitrixUpdateLifecycle.ts",
       "sha256": "8c1b86f1f56be7dfd3bdd34a710b0a42660e4c7c18efddab994e2d46685c9339",
       "bytes": 7800
+    },
+    {
+      "path": "apps/web/src/components/stayAwake/StayAwakeControls.tsx",
+      "sha256": "6c6f1902d122d974a68550e8618ec8b8871b3752c6bae3edf4374a7f55f5356a",
+      "bytes": 5807
     },
     {
       "path": "apps/web/src/components/tester/AgentPointer.browser.test.tsx",
@@ -1921,8 +1997,8 @@
     },
     {
       "path": "apps/web/src/omnitrixConfig.ts",
-      "sha256": "5e9d1cb9d6f0ba416d71e17d9919ce09103fd223aeb8c79d6e9d658238450c83",
-      "bytes": 13014
+      "sha256": "9c8af14a217aeae8c6819167c5e2b84d7f40bdae93037cb022e2f0cfc3483459",
+      "bytes": 13725
     },
     {
       "path": "apps/web/src/omnitrixDialMain.tsx",
@@ -1990,6 +2066,11 @@
       "bytes": 11051
     },
     {
+      "path": "docs/user/stay-awake.md",
+      "sha256": "b491a7e8cf00ed20f5bb10944e9f4969e87aa04bb33d9298718eedc6431f6992",
+      "bytes": 3029
+    },
+    {
       "path": "docs/user/tester.md",
       "sha256": "fe79a9937d6c700a05096455009c03ffd50ab258d7925f8ce2ebcfe6547656b0",
       "bytes": 7584
@@ -2043,6 +2124,11 @@
       "path": "packages/contracts/src/providerImport.ts",
       "sha256": "42b32e3d9baf8ce9ba19a7cd572f03676116d3434bbd7c6abddf6edc96f904c5",
       "bytes": 11785
+    },
+    {
+      "path": "packages/contracts/src/stayAwake.ts",
+      "sha256": "87e89a833ab3370266588d164cb068b81ed9271d316a4ddf5615b394eddc5884",
+      "bytes": 3622
     },
     {
       "path": "packages/contracts/src/tester.ts",

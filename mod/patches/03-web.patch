@@ -7050,7 +7050,7 @@ index 9b8b388044f55d67c1bfd6d80c77f02f666975ce..3364207f0bafc1446d3df7b3b7a0f943
      return <DesktopUpdateDownloadingIcon percent={downloadPercent ?? null} />;
    }
 diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
-index 1dbc9b9fc6366629630f13742cf4ef9954692c81..9f0918d0b6e7413fac743b8209591005e40fe8ec 100644
+index 1dbc9b9fc6366629630f13742cf4ef9954692c81..8fd007f753ef3ba34ae796211e39b1ac3d5451dc 100644
 --- a/apps/web/src/components/sidebar/SidebarChrome.tsx
 +++ b/apps/web/src/components/sidebar/SidebarChrome.tsx
 @@ -1,4 +1,11 @@
@@ -7075,11 +7075,12 @@ index 1dbc9b9fc6366629630f13742cf4ef9954692c81..9f0918d0b6e7413fac743b8209591005
  import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
  import { readIssueListPreferences } from "../issue/issueListPreferences";
  import { IssueGlyph } from "../issue/issuePresentation";
-@@ -41,6 +50,11 @@ import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
+@@ -41,6 +50,12 @@ import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
  import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
  import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
  import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 +import { useOmnitrixConfig } from "~/omnitrixConfig";
++import { SidebarStayAwake } from "./SidebarStayAwake";
 +import { useTotalTesterOpenBugs } from "~/state/testerAtoms";
 +import { openBrainstorm } from "~/components/brainstorm/brainstormPopupStore";
 +import { readProjects, readThreadShells } from "~/state/entities";
@@ -7087,7 +7088,7 @@ index 1dbc9b9fc6366629630f13742cf4ef9954692c81..9f0918d0b6e7413fac743b8209591005
  import { observeResize } from "~/lib/observeResize";
  
  export const SidebarChromeHeader = memo(function SidebarChromeHeader({
-@@ -225,6 +239,47 @@ function SidebarUtilityItem({
+@@ -225,6 +240,47 @@ function SidebarUtilityItem({
    );
  }
  
@@ -7135,7 +7136,7 @@ index 1dbc9b9fc6366629630f13742cf4ef9954692c81..9f0918d0b6e7413fac743b8209591005
  const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
    const navigate = useNavigate();
    const navigateToMainApp = useNavigateToMainApp();
-@@ -251,6 +306,25 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+@@ -251,6 +307,30 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
      closeMobileSidebar();
      void navigate({ to: "/issues", search: readIssueListPreferences() });
    };
@@ -7148,12 +7149,17 @@ index 1dbc9b9fc6366629630f13742cf4ef9954692c81..9f0918d0b6e7413fac743b8209591005
 +      .toSorted((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
 +      .flatMap((shell) =>
 +        projects.filter(
-+          (project) => project.environmentId === shell.environmentId && project.id === shell.projectId,
++          (project) =>
++            project.environmentId === shell.environmentId && project.id === shell.projectId,
 +        ),
 +      )[0];
 +    const project = latest ?? projects[0];
 +    if (project) {
-+      openBrainstorm({ environmentId: project.environmentId, projectId: project.id, threadId: null });
++      openBrainstorm({
++        environmentId: project.environmentId,
++        projectId: project.id,
++        threadId: null,
++      });
 +    } else {
 +      toastManager.add({ type: "info", title: gt("Add a project to start brainstorming") });
 +    }
@@ -7161,7 +7167,7 @@ index 1dbc9b9fc6366629630f13742cf4ef9954692c81..9f0918d0b6e7413fac743b8209591005
    const handleSettingsClick = () => {
      closeMobileSidebar();
      void navigate({ to: "/settings" });
-@@ -286,6 +360,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+@@ -286,6 +366,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
              label={gt("Settings")}
              onClick={handleSettingsClick}
            />
@@ -7175,7 +7181,7 @@ index 1dbc9b9fc6366629630f13742cf4ef9954692c81..9f0918d0b6e7413fac743b8209591005
            {pullRequestsSupported ? (
              <SidebarUtilityItem
                icon={<PullRequestGlyph.pullRequest />}
-@@ -300,11 +381,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+@@ -300,11 +387,9 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
                onClick={handleIssuesClick}
              />
            ) : null}
@@ -7185,11 +7191,12 @@ index 1dbc9b9fc6366629630f13742cf4ef9954692c81..9f0918d0b6e7413fac743b8209591005
 -            onClick={handleUsageClick}
 -          />
 +          <SidebarUsageUtilityItem onClick={handleUsageClick} />
++          <SidebarStayAwake />
 +          <SidebarTesterBugBadge />
          </>
        )}
        <SidebarThreadUndoNotice />
-@@ -322,3 +400,35 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
+@@ -322,3 +407,35 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
      </SidebarFooter>
    );
  });
@@ -9707,7 +9714,7 @@ index 2a591127044d129955e6e44b00f55da81c001cc4..33d312b7e2bb600cef53c3e7367f1c58
    };
  }
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index 5439ee39688eade31897af144b50a5f5383f290e..f952540444bb1acd71bb7a011ba8bde3c706ade9 100644
+index 5439ee39688eade31897af144b50a5f5383f290e..5947182b237be9712aa9ccfecb236cb55d1831af 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
 @@ -1319,6 +1319,13 @@
@@ -12413,7 +12420,7 @@ index 5439ee39688eade31897af144b50a5f5383f290e..f952540444bb1acd71bb7a011ba8bde3
    "8367779e149f723b": "Anfrage an die primäre Umgebung während {operation} fehlgeschlagen (HTTP {status}).",
    "c5cd027743a2b5a6": "Ungültiges Kopplungstoken. Prüfe das Token und versuch es erneut.",
    "0e4b49c8203aae81": "Zeitüberschreitung beim Warten auf eine authentifizierte Sitzung nach dem Bootstrap.",
-@@ -12196,5 +13806,408 @@
+@@ -12196,5 +13806,454 @@
    "27d76249d09eb69f": "Review-Leitfaden bereit",
    "faa3bb26abb39c93": "Review-Leitfaden fehlgeschlagen",
    "b7df38b7d8792d78": "Leitfaden öffnen",
@@ -12821,10 +12828,56 @@ index 5439ee39688eade31897af144b50a5f5383f290e..f952540444bb1acd71bb7a011ba8bde3
 +  "067c1dc9d1a27e78": "Resize the app view",
 +  "f6ca0e0bb5969a9a": "Everything so far is kept. Choose another model, or try this one again.",
 +  "2bb85bf4fb193209": "Another model",
-+  "bd1a32dddeb0b3e2": "Use this model"
++  "bd1a32dddeb0b3e2": "Use this model",
++  "e90b6b823f170ff8": "Stay Awake: on",
++  "cc8649386d8a40ae": "Stay Awake",
++  "7b02725c137d4f62": "{minutes} min left",
++  "c3ca76b2a4e0da28": "{hours} h left",
++  "670accbed191ebf7": "{hours} h {minutes} min left",
++  "48b34058611678fe": "Until you stop",
++  "8cd7670f21aa73cf": "Agents working",
++  "b3f657a6d2ffc3fa": "On power",
++  "99e6d7e4e2a4003b": "External display",
++  "3ac102adfc0010bf": "Remote session",
++  "6b92dd41ae3d0949": "Microphone in use",
++  "087f47eb91314a8c": "Keeping your computer awake",
++  "4e7545da69bcf266": "Letting your computer sleep",
++  "2a9e88c3413c99b9": "Your computer can sleep",
++  "20cebb7c0e65a360": "The battery is low. Plug in to resume.",
++  "5b071b87d4ad518b": "It is running hot. This resumes once it cools down.",
++  "116bb6684aee7785": "As you asked.",
++  "93427e27fc6c77fd": "Nothing needs it awake.",
++  "6f066c127f2ce4ff": "15 min",
++  "e0d47b39498ebd05": "30 min",
++  "e8ee3c10be8c2336": "1 hour",
++  "5cfd187a5265bacd": "Until I stop",
++  "6eab5b72b9f972b2": "Keep awake for",
++  "0ce25649c458d888": "Let it sleep",
++  "281fd43440dae2b7": "Keepresso is running too. Quit it so only one app decides when your Mac sleeps.",
++  "f93fa5c7051b98de": "Windows would not let Omnitrix change what closing the lid does. A work or school policy may control it.",
++  "b908f9ce6fc5008e": "Stay Awake is not available when the server runs on Linux or in WSL.",
++  "02f03cc02cd043c6": "Stay awake when",
++  "e3a3d9eddaf820a1": "Agents are working",
++  "38deedc0835f1dd8": "Here, and Claude Code, Codex or Antigravity anywhere on this computer.",
++  "76315376bffcd097": "Plugged into power",
++  "10296a472d02c65a": "An external display is connected",
++  "b87aabc7d25f7496": "Someone is signed in over SSH",
++  "8f3f0c523220c667": "Someone is connected over SSH or Remote Desktop",
++  "cac4028312853c6b": "The microphone is in use",
++  "79c5fe43cbcb8018": "Calls and recordings.",
++  "5c6aa4f2a08f5808": "Safety",
++  "b25ee49aa331e979": "Let it sleep on low battery",
++  "4102dca6f80aa1d4": "Let it sleep when it runs hot",
++  "19024003a42cc216": "Lid closed",
++  "2f199b9f2aec01a0": "Keep working with the lid closed",
++  "e9e053964b0276b6": "The screen turns off. Your computer keeps running.",
++  "1e0825882361aa1d": "Changes what closing the lid does while needed, then puts your setting back.",
++  "32b2546d8a755f0b": "Remove the permission",
++  "57cb9d3b164bc19f": "macOS needs your password once, so Omnitrix can switch lid sleep on and off. It can do nothing else with it.",
++  "ff726adac07763c6": "Set this up from the desktop app on that Mac."
  }
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index c378e66342505d9a5fa15fb0767a74aad29325d5..97e7a44e04455805060f7d3dc5b211914a9f7e34 100644
+index c378e66342505d9a5fa15fb0767a74aad29325d5..8c08c3818d49ab4f4ffb8689109760db8d094a55 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
 @@ -1319,6 +1319,13 @@
@@ -15530,7 +15583,7 @@ index c378e66342505d9a5fa15fb0767a74aad29325d5..97e7a44e04455805060f7d3dc5b21191
    "8367779e149f723b": "Primary environment request failed during {operation} (HTTP {status}).",
    "c5cd027743a2b5a6": "Invalid pairing token. Check the token and try again.",
    "0e4b49c8203aae81": "Timed out waiting for authenticated session after bootstrap.",
-@@ -12205,5 +13815,408 @@
+@@ -12205,5 +13815,454 @@
    "27d76249d09eb69f": "Review guide ready",
    "faa3bb26abb39c93": "Review guide failed",
    "b7df38b7d8792d78": "Open guide",
@@ -15938,10 +15991,56 @@ index c378e66342505d9a5fa15fb0767a74aad29325d5..97e7a44e04455805060f7d3dc5b21191
 +  "067c1dc9d1a27e78": "Resize the app view",
 +  "f6ca0e0bb5969a9a": "Everything so far is kept. Choose another model, or try this one again.",
 +  "2bb85bf4fb193209": "Another model",
-+  "bd1a32dddeb0b3e2": "Use this model"
++  "bd1a32dddeb0b3e2": "Use this model",
++  "e90b6b823f170ff8": "Stay Awake: on",
++  "cc8649386d8a40ae": "Stay Awake",
++  "7b02725c137d4f62": "{minutes} min left",
++  "c3ca76b2a4e0da28": "{hours} h left",
++  "670accbed191ebf7": "{hours} h {minutes} min left",
++  "48b34058611678fe": "Until you stop",
++  "8cd7670f21aa73cf": "Agents working",
++  "b3f657a6d2ffc3fa": "On power",
++  "99e6d7e4e2a4003b": "External display",
++  "3ac102adfc0010bf": "Remote session",
++  "6b92dd41ae3d0949": "Microphone in use",
++  "087f47eb91314a8c": "Keeping your computer awake",
++  "4e7545da69bcf266": "Letting your computer sleep",
++  "2a9e88c3413c99b9": "Your computer can sleep",
++  "20cebb7c0e65a360": "The battery is low. Plug in to resume.",
++  "5b071b87d4ad518b": "It is running hot. This resumes once it cools down.",
++  "116bb6684aee7785": "As you asked.",
++  "93427e27fc6c77fd": "Nothing needs it awake.",
++  "6f066c127f2ce4ff": "15 min",
++  "e0d47b39498ebd05": "30 min",
++  "e8ee3c10be8c2336": "1 hour",
++  "5cfd187a5265bacd": "Until I stop",
++  "6eab5b72b9f972b2": "Keep awake for",
++  "0ce25649c458d888": "Let it sleep",
++  "281fd43440dae2b7": "Keepresso is running too. Quit it so only one app decides when your Mac sleeps.",
++  "f93fa5c7051b98de": "Windows would not let Omnitrix change what closing the lid does. A work or school policy may control it.",
++  "b908f9ce6fc5008e": "Stay Awake is not available when the server runs on Linux or in WSL.",
++  "02f03cc02cd043c6": "Stay awake when",
++  "e3a3d9eddaf820a1": "Agents are working",
++  "38deedc0835f1dd8": "Here, and Claude Code, Codex or Antigravity anywhere on this computer.",
++  "76315376bffcd097": "Plugged into power",
++  "10296a472d02c65a": "An external display is connected",
++  "b87aabc7d25f7496": "Someone is signed in over SSH",
++  "8f3f0c523220c667": "Someone is connected over SSH or Remote Desktop",
++  "cac4028312853c6b": "The microphone is in use",
++  "79c5fe43cbcb8018": "Calls and recordings.",
++  "5c6aa4f2a08f5808": "Safety",
++  "b25ee49aa331e979": "Let it sleep on low battery",
++  "4102dca6f80aa1d4": "Let it sleep when it runs hot",
++  "19024003a42cc216": "Lid closed",
++  "2f199b9f2aec01a0": "Keep working with the lid closed",
++  "e9e053964b0276b6": "The screen turns off. Your computer keeps running.",
++  "1e0825882361aa1d": "Changes what closing the lid does while needed, then puts your setting back.",
++  "32b2546d8a755f0b": "Remove the permission",
++  "57cb9d3b164bc19f": "macOS needs your password once, so Omnitrix can switch lid sleep on and off. It can do nothing else with it.",
++  "ff726adac07763c6": "Set this up from the desktop app on that Mac."
  }
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 1538850527718730a5137e340ce7f8f44d40e643..af2d66f5e7a704ecb399adce6f698b6b4b8d225d 100644
+index 1538850527718730a5137e340ce7f8f44d40e643..d13541c1b22a09dd81efcf5e157677eb4e7f2d3b 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
 @@ -1319,6 +1319,13 @@
@@ -18647,7 +18746,7 @@ index 1538850527718730a5137e340ce7f8f44d40e643..af2d66f5e7a704ecb399adce6f698b6b
    "8367779e149f723b": "Falló una solicitud al entorno principal durante {operation} (HTTP {status}).",
    "c5cd027743a2b5a6": "El token de emparejamiento no es válido. Revísalo e inténtalo de nuevo.",
    "0e4b49c8203aae81": "Se agotó el tiempo de espera de la sesión autenticada tras el arranque.",
-@@ -12191,5 +13801,408 @@
+@@ -12191,5 +13801,454 @@
    "27d76249d09eb69f": "Guía de revisión lista",
    "faa3bb26abb39c93": "Falló la guía de revisión",
    "b7df38b7d8792d78": "Abrir guía",
@@ -19055,10 +19154,56 @@ index 1538850527718730a5137e340ce7f8f44d40e643..af2d66f5e7a704ecb399adce6f698b6b
 +  "067c1dc9d1a27e78": "Resize the app view",
 +  "f6ca0e0bb5969a9a": "Everything so far is kept. Choose another model, or try this one again.",
 +  "2bb85bf4fb193209": "Another model",
-+  "bd1a32dddeb0b3e2": "Use this model"
++  "bd1a32dddeb0b3e2": "Use this model",
++  "e90b6b823f170ff8": "Stay Awake: on",
++  "cc8649386d8a40ae": "Stay Awake",
++  "7b02725c137d4f62": "{minutes} min left",
++  "c3ca76b2a4e0da28": "{hours} h left",
++  "670accbed191ebf7": "{hours} h {minutes} min left",
++  "48b34058611678fe": "Until you stop",
++  "8cd7670f21aa73cf": "Agents working",
++  "b3f657a6d2ffc3fa": "On power",
++  "99e6d7e4e2a4003b": "External display",
++  "3ac102adfc0010bf": "Remote session",
++  "6b92dd41ae3d0949": "Microphone in use",
++  "087f47eb91314a8c": "Keeping your computer awake",
++  "4e7545da69bcf266": "Letting your computer sleep",
++  "2a9e88c3413c99b9": "Your computer can sleep",
++  "20cebb7c0e65a360": "The battery is low. Plug in to resume.",
++  "5b071b87d4ad518b": "It is running hot. This resumes once it cools down.",
++  "116bb6684aee7785": "As you asked.",
++  "93427e27fc6c77fd": "Nothing needs it awake.",
++  "6f066c127f2ce4ff": "15 min",
++  "e0d47b39498ebd05": "30 min",
++  "e8ee3c10be8c2336": "1 hour",
++  "5cfd187a5265bacd": "Until I stop",
++  "6eab5b72b9f972b2": "Keep awake for",
++  "0ce25649c458d888": "Let it sleep",
++  "281fd43440dae2b7": "Keepresso is running too. Quit it so only one app decides when your Mac sleeps.",
++  "f93fa5c7051b98de": "Windows would not let Omnitrix change what closing the lid does. A work or school policy may control it.",
++  "b908f9ce6fc5008e": "Stay Awake is not available when the server runs on Linux or in WSL.",
++  "02f03cc02cd043c6": "Stay awake when",
++  "e3a3d9eddaf820a1": "Agents are working",
++  "38deedc0835f1dd8": "Here, and Claude Code, Codex or Antigravity anywhere on this computer.",
++  "76315376bffcd097": "Plugged into power",
++  "10296a472d02c65a": "An external display is connected",
++  "b87aabc7d25f7496": "Someone is signed in over SSH",
++  "8f3f0c523220c667": "Someone is connected over SSH or Remote Desktop",
++  "cac4028312853c6b": "The microphone is in use",
++  "79c5fe43cbcb8018": "Calls and recordings.",
++  "5c6aa4f2a08f5808": "Safety",
++  "b25ee49aa331e979": "Let it sleep on low battery",
++  "4102dca6f80aa1d4": "Let it sleep when it runs hot",
++  "19024003a42cc216": "Lid closed",
++  "2f199b9f2aec01a0": "Keep working with the lid closed",
++  "e9e053964b0276b6": "The screen turns off. Your computer keeps running.",
++  "1e0825882361aa1d": "Changes what closing the lid does while needed, then puts your setting back.",
++  "32b2546d8a755f0b": "Remove the permission",
++  "57cb9d3b164bc19f": "macOS needs your password once, so Omnitrix can switch lid sleep on and off. It can do nothing else with it.",
++  "ff726adac07763c6": "Set this up from the desktop app on that Mac."
  }
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index b9166940ccf6600d3a91ab869aa0279f7c05258a..625150d6d85c1e6aeafc2628a5c54356548b99dd 100644
+index b9166940ccf6600d3a91ab869aa0279f7c05258a..b4cd8fe0596c55d2099cf078245a44b900d9d488 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
 @@ -1319,6 +1319,13 @@
@@ -21764,7 +21909,7 @@ index b9166940ccf6600d3a91ab869aa0279f7c05258a..625150d6d85c1e6aeafc2628a5c54356
    "8367779e149f723b": "La requête vers l’environnement principal a échoué pendant {operation} (HTTP {status}).",
    "c5cd027743a2b5a6": "Jeton d’appairage non valide. Vérifiez le jeton et réessayez.",
    "0e4b49c8203aae81": "Délai dépassé en attendant la session authentifiée après l’amorçage.",
-@@ -12196,5 +13806,408 @@
+@@ -12196,5 +13806,454 @@
    "27d76249d09eb69f": "Guide de revue prêt",
    "faa3bb26abb39c93": "Échec du guide de revue",
    "b7df38b7d8792d78": "Ouvrir le guide",
@@ -22172,10 +22317,56 @@ index b9166940ccf6600d3a91ab869aa0279f7c05258a..625150d6d85c1e6aeafc2628a5c54356
 +  "067c1dc9d1a27e78": "Resize the app view",
 +  "f6ca0e0bb5969a9a": "Everything so far is kept. Choose another model, or try this one again.",
 +  "2bb85bf4fb193209": "Another model",
-+  "bd1a32dddeb0b3e2": "Use this model"
++  "bd1a32dddeb0b3e2": "Use this model",
++  "e90b6b823f170ff8": "Stay Awake: on",
++  "cc8649386d8a40ae": "Stay Awake",
++  "7b02725c137d4f62": "{minutes} min left",
++  "c3ca76b2a4e0da28": "{hours} h left",
++  "670accbed191ebf7": "{hours} h {minutes} min left",
++  "48b34058611678fe": "Until you stop",
++  "8cd7670f21aa73cf": "Agents working",
++  "b3f657a6d2ffc3fa": "On power",
++  "99e6d7e4e2a4003b": "External display",
++  "3ac102adfc0010bf": "Remote session",
++  "6b92dd41ae3d0949": "Microphone in use",
++  "087f47eb91314a8c": "Keeping your computer awake",
++  "4e7545da69bcf266": "Letting your computer sleep",
++  "2a9e88c3413c99b9": "Your computer can sleep",
++  "20cebb7c0e65a360": "The battery is low. Plug in to resume.",
++  "5b071b87d4ad518b": "It is running hot. This resumes once it cools down.",
++  "116bb6684aee7785": "As you asked.",
++  "93427e27fc6c77fd": "Nothing needs it awake.",
++  "6f066c127f2ce4ff": "15 min",
++  "e0d47b39498ebd05": "30 min",
++  "e8ee3c10be8c2336": "1 hour",
++  "5cfd187a5265bacd": "Until I stop",
++  "6eab5b72b9f972b2": "Keep awake for",
++  "0ce25649c458d888": "Let it sleep",
++  "281fd43440dae2b7": "Keepresso is running too. Quit it so only one app decides when your Mac sleeps.",
++  "f93fa5c7051b98de": "Windows would not let Omnitrix change what closing the lid does. A work or school policy may control it.",
++  "b908f9ce6fc5008e": "Stay Awake is not available when the server runs on Linux or in WSL.",
++  "02f03cc02cd043c6": "Stay awake when",
++  "e3a3d9eddaf820a1": "Agents are working",
++  "38deedc0835f1dd8": "Here, and Claude Code, Codex or Antigravity anywhere on this computer.",
++  "76315376bffcd097": "Plugged into power",
++  "10296a472d02c65a": "An external display is connected",
++  "b87aabc7d25f7496": "Someone is signed in over SSH",
++  "8f3f0c523220c667": "Someone is connected over SSH or Remote Desktop",
++  "cac4028312853c6b": "The microphone is in use",
++  "79c5fe43cbcb8018": "Calls and recordings.",
++  "5c6aa4f2a08f5808": "Safety",
++  "b25ee49aa331e979": "Let it sleep on low battery",
++  "4102dca6f80aa1d4": "Let it sleep when it runs hot",
++  "19024003a42cc216": "Lid closed",
++  "2f199b9f2aec01a0": "Keep working with the lid closed",
++  "e9e053964b0276b6": "The screen turns off. Your computer keeps running.",
++  "1e0825882361aa1d": "Changes what closing the lid does while needed, then puts your setting back.",
++  "32b2546d8a755f0b": "Remove the permission",
++  "57cb9d3b164bc19f": "macOS needs your password once, so Omnitrix can switch lid sleep on and off. It can do nothing else with it.",
++  "ff726adac07763c6": "Set this up from the desktop app on that Mac."
  }
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index da6a34749df883d48fa5ec7db9008751c412cd09..f8e0ae7c149632ce0832cec1abb993e6832e1c99 100644
+index da6a34749df883d48fa5ec7db9008751c412cd09..babdfbaf68c00a11e82608106c215312d411a80c 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
 @@ -1319,6 +1319,13 @@
@@ -24880,7 +25071,7 @@ index da6a34749df883d48fa5ec7db9008751c412cd09..f8e0ae7c149632ce0832cec1abb993e6
    "8367779e149f723b": "プライマリ環境へのリクエストが {operation} 中に失敗しました (HTTP {status})。",
    "c5cd027743a2b5a6": "ペアリングトークンが無効です。トークンを確認して、もう一度お試しください。",
    "0e4b49c8203aae81": "ブートストラップ後、認証済みセッションの待機がタイムアウトしました。",
-@@ -12144,5 +13753,408 @@
+@@ -12144,5 +13753,454 @@
    "27d76249d09eb69f": "レビューガイドの準備ができました",
    "faa3bb26abb39c93": "レビューガイドの作成に失敗しました",
    "b7df38b7d8792d78": "ガイドを開く",
@@ -25288,10 +25479,56 @@ index da6a34749df883d48fa5ec7db9008751c412cd09..f8e0ae7c149632ce0832cec1abb993e6
 +  "067c1dc9d1a27e78": "Resize the app view",
 +  "f6ca0e0bb5969a9a": "Everything so far is kept. Choose another model, or try this one again.",
 +  "2bb85bf4fb193209": "Another model",
-+  "bd1a32dddeb0b3e2": "Use this model"
++  "bd1a32dddeb0b3e2": "Use this model",
++  "e90b6b823f170ff8": "Stay Awake: on",
++  "cc8649386d8a40ae": "Stay Awake",
++  "7b02725c137d4f62": "{minutes} min left",
++  "c3ca76b2a4e0da28": "{hours} h left",
++  "670accbed191ebf7": "{hours} h {minutes} min left",
++  "48b34058611678fe": "Until you stop",
++  "8cd7670f21aa73cf": "Agents working",
++  "b3f657a6d2ffc3fa": "On power",
++  "99e6d7e4e2a4003b": "External display",
++  "3ac102adfc0010bf": "Remote session",
++  "6b92dd41ae3d0949": "Microphone in use",
++  "087f47eb91314a8c": "Keeping your computer awake",
++  "4e7545da69bcf266": "Letting your computer sleep",
++  "2a9e88c3413c99b9": "Your computer can sleep",
++  "20cebb7c0e65a360": "The battery is low. Plug in to resume.",
++  "5b071b87d4ad518b": "It is running hot. This resumes once it cools down.",
++  "116bb6684aee7785": "As you asked.",
++  "93427e27fc6c77fd": "Nothing needs it awake.",
++  "6f066c127f2ce4ff": "15 min",
++  "e0d47b39498ebd05": "30 min",
++  "e8ee3c10be8c2336": "1 hour",
++  "5cfd187a5265bacd": "Until I stop",
++  "6eab5b72b9f972b2": "Keep awake for",
++  "0ce25649c458d888": "Let it sleep",
++  "281fd43440dae2b7": "Keepresso is running too. Quit it so only one app decides when your Mac sleeps.",
++  "f93fa5c7051b98de": "Windows would not let Omnitrix change what closing the lid does. A work or school policy may control it.",
++  "b908f9ce6fc5008e": "Stay Awake is not available when the server runs on Linux or in WSL.",
++  "02f03cc02cd043c6": "Stay awake when",
++  "e3a3d9eddaf820a1": "Agents are working",
++  "38deedc0835f1dd8": "Here, and Claude Code, Codex or Antigravity anywhere on this computer.",
++  "76315376bffcd097": "Plugged into power",
++  "10296a472d02c65a": "An external display is connected",
++  "b87aabc7d25f7496": "Someone is signed in over SSH",
++  "8f3f0c523220c667": "Someone is connected over SSH or Remote Desktop",
++  "cac4028312853c6b": "The microphone is in use",
++  "79c5fe43cbcb8018": "Calls and recordings.",
++  "5c6aa4f2a08f5808": "Safety",
++  "b25ee49aa331e979": "Let it sleep on low battery",
++  "4102dca6f80aa1d4": "Let it sleep when it runs hot",
++  "19024003a42cc216": "Lid closed",
++  "2f199b9f2aec01a0": "Keep working with the lid closed",
++  "e9e053964b0276b6": "The screen turns off. Your computer keeps running.",
++  "1e0825882361aa1d": "Changes what closing the lid does while needed, then puts your setting back.",
++  "32b2546d8a755f0b": "Remove the permission",
++  "57cb9d3b164bc19f": "macOS needs your password once, so Omnitrix can switch lid sleep on and off. It can do nothing else with it.",
++  "ff726adac07763c6": "Set this up from the desktop app on that Mac."
  }
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index f38e81a9b93989d17c0eda0dedd40d6c3a7ef3d3..c7e8ea37cd0672f054b35fbfa032b77be2868e42 100644
+index f38e81a9b93989d17c0eda0dedd40d6c3a7ef3d3..7c466c0cd1c3d8135d1bc958c320937ac0e661d8 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
 @@ -1319,6 +1319,13 @@
@@ -27996,7 +28233,7 @@ index f38e81a9b93989d17c0eda0dedd40d6c3a7ef3d3..c7e8ea37cd0672f054b35fbfa032b77b
    "8367779e149f723b": "{operation} 중 기본 환경 요청에 실패했습니다(HTTP {status}).",
    "c5cd027743a2b5a6": "잘못된 페어링 토큰입니다. 토큰을 확인하고 다시 시도하세요.",
    "0e4b49c8203aae81": "부트스트랩 후 인증된 세션을 기다리다 시간이 초과되었습니다.",
-@@ -12140,5 +13749,408 @@
+@@ -12140,5 +13749,454 @@
    "27d76249d09eb69f": "검토 가이드 준비됨",
    "faa3bb26abb39c93": "검토 가이드 실패",
    "b7df38b7d8792d78": "가이드 열기",
@@ -28404,10 +28641,56 @@ index f38e81a9b93989d17c0eda0dedd40d6c3a7ef3d3..c7e8ea37cd0672f054b35fbfa032b77b
 +  "067c1dc9d1a27e78": "Resize the app view",
 +  "f6ca0e0bb5969a9a": "Everything so far is kept. Choose another model, or try this one again.",
 +  "2bb85bf4fb193209": "Another model",
-+  "bd1a32dddeb0b3e2": "Use this model"
++  "bd1a32dddeb0b3e2": "Use this model",
++  "e90b6b823f170ff8": "Stay Awake: on",
++  "cc8649386d8a40ae": "Stay Awake",
++  "7b02725c137d4f62": "{minutes} min left",
++  "c3ca76b2a4e0da28": "{hours} h left",
++  "670accbed191ebf7": "{hours} h {minutes} min left",
++  "48b34058611678fe": "Until you stop",
++  "8cd7670f21aa73cf": "Agents working",
++  "b3f657a6d2ffc3fa": "On power",
++  "99e6d7e4e2a4003b": "External display",
++  "3ac102adfc0010bf": "Remote session",
++  "6b92dd41ae3d0949": "Microphone in use",
++  "087f47eb91314a8c": "Keeping your computer awake",
++  "4e7545da69bcf266": "Letting your computer sleep",
++  "2a9e88c3413c99b9": "Your computer can sleep",
++  "20cebb7c0e65a360": "The battery is low. Plug in to resume.",
++  "5b071b87d4ad518b": "It is running hot. This resumes once it cools down.",
++  "116bb6684aee7785": "As you asked.",
++  "93427e27fc6c77fd": "Nothing needs it awake.",
++  "6f066c127f2ce4ff": "15 min",
++  "e0d47b39498ebd05": "30 min",
++  "e8ee3c10be8c2336": "1 hour",
++  "5cfd187a5265bacd": "Until I stop",
++  "6eab5b72b9f972b2": "Keep awake for",
++  "0ce25649c458d888": "Let it sleep",
++  "281fd43440dae2b7": "Keepresso is running too. Quit it so only one app decides when your Mac sleeps.",
++  "f93fa5c7051b98de": "Windows would not let Omnitrix change what closing the lid does. A work or school policy may control it.",
++  "b908f9ce6fc5008e": "Stay Awake is not available when the server runs on Linux or in WSL.",
++  "02f03cc02cd043c6": "Stay awake when",
++  "e3a3d9eddaf820a1": "Agents are working",
++  "38deedc0835f1dd8": "Here, and Claude Code, Codex or Antigravity anywhere on this computer.",
++  "76315376bffcd097": "Plugged into power",
++  "10296a472d02c65a": "An external display is connected",
++  "b87aabc7d25f7496": "Someone is signed in over SSH",
++  "8f3f0c523220c667": "Someone is connected over SSH or Remote Desktop",
++  "cac4028312853c6b": "The microphone is in use",
++  "79c5fe43cbcb8018": "Calls and recordings.",
++  "5c6aa4f2a08f5808": "Safety",
++  "b25ee49aa331e979": "Let it sleep on low battery",
++  "4102dca6f80aa1d4": "Let it sleep when it runs hot",
++  "19024003a42cc216": "Lid closed",
++  "2f199b9f2aec01a0": "Keep working with the lid closed",
++  "e9e053964b0276b6": "The screen turns off. Your computer keeps running.",
++  "1e0825882361aa1d": "Changes what closing the lid does while needed, then puts your setting back.",
++  "32b2546d8a755f0b": "Remove the permission",
++  "57cb9d3b164bc19f": "macOS needs your password once, so Omnitrix can switch lid sleep on and off. It can do nothing else with it.",
++  "ff726adac07763c6": "Set this up from the desktop app on that Mac."
  }
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 24ce6764ab312c0d95c39c915b54103a0fd9ab21..7061e555b4b167154ac11d041bbf64df97b2b97e 100644
+index 24ce6764ab312c0d95c39c915b54103a0fd9ab21..aabab005b56fe1361aa5b231f81087e9160befd2 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
 @@ -1319,6 +1319,13 @@
@@ -31113,7 +31396,7 @@ index 24ce6764ab312c0d95c39c915b54103a0fd9ab21..7061e555b4b167154ac11d041bbf64df
    "8367779e149f723b": "A requisição ao ambiente principal falhou durante {operation} (HTTP {status}).",
    "c5cd027743a2b5a6": "Token de pareamento inválido. Verifique o token e tente novamente.",
    "0e4b49c8203aae81": "Tempo esgotado aguardando a sessão autenticada após a inicialização.",
-@@ -12195,5 +13805,408 @@
+@@ -12195,5 +13805,454 @@
    "27d76249d09eb69f": "Guia de revisão pronto",
    "faa3bb26abb39c93": "O guia de revisão falhou",
    "b7df38b7d8792d78": "Abrir guia",
@@ -31521,10 +31804,56 @@ index 24ce6764ab312c0d95c39c915b54103a0fd9ab21..7061e555b4b167154ac11d041bbf64df
 +  "067c1dc9d1a27e78": "Resize the app view",
 +  "f6ca0e0bb5969a9a": "Everything so far is kept. Choose another model, or try this one again.",
 +  "2bb85bf4fb193209": "Another model",
-+  "bd1a32dddeb0b3e2": "Use this model"
++  "bd1a32dddeb0b3e2": "Use this model",
++  "e90b6b823f170ff8": "Stay Awake: on",
++  "cc8649386d8a40ae": "Stay Awake",
++  "7b02725c137d4f62": "{minutes} min left",
++  "c3ca76b2a4e0da28": "{hours} h left",
++  "670accbed191ebf7": "{hours} h {minutes} min left",
++  "48b34058611678fe": "Until you stop",
++  "8cd7670f21aa73cf": "Agents working",
++  "b3f657a6d2ffc3fa": "On power",
++  "99e6d7e4e2a4003b": "External display",
++  "3ac102adfc0010bf": "Remote session",
++  "6b92dd41ae3d0949": "Microphone in use",
++  "087f47eb91314a8c": "Keeping your computer awake",
++  "4e7545da69bcf266": "Letting your computer sleep",
++  "2a9e88c3413c99b9": "Your computer can sleep",
++  "20cebb7c0e65a360": "The battery is low. Plug in to resume.",
++  "5b071b87d4ad518b": "It is running hot. This resumes once it cools down.",
++  "116bb6684aee7785": "As you asked.",
++  "93427e27fc6c77fd": "Nothing needs it awake.",
++  "6f066c127f2ce4ff": "15 min",
++  "e0d47b39498ebd05": "30 min",
++  "e8ee3c10be8c2336": "1 hour",
++  "5cfd187a5265bacd": "Until I stop",
++  "6eab5b72b9f972b2": "Keep awake for",
++  "0ce25649c458d888": "Let it sleep",
++  "281fd43440dae2b7": "Keepresso is running too. Quit it so only one app decides when your Mac sleeps.",
++  "f93fa5c7051b98de": "Windows would not let Omnitrix change what closing the lid does. A work or school policy may control it.",
++  "b908f9ce6fc5008e": "Stay Awake is not available when the server runs on Linux or in WSL.",
++  "02f03cc02cd043c6": "Stay awake when",
++  "e3a3d9eddaf820a1": "Agents are working",
++  "38deedc0835f1dd8": "Here, and Claude Code, Codex or Antigravity anywhere on this computer.",
++  "76315376bffcd097": "Plugged into power",
++  "10296a472d02c65a": "An external display is connected",
++  "b87aabc7d25f7496": "Someone is signed in over SSH",
++  "8f3f0c523220c667": "Someone is connected over SSH or Remote Desktop",
++  "cac4028312853c6b": "The microphone is in use",
++  "79c5fe43cbcb8018": "Calls and recordings.",
++  "5c6aa4f2a08f5808": "Safety",
++  "b25ee49aa331e979": "Let it sleep on low battery",
++  "4102dca6f80aa1d4": "Let it sleep when it runs hot",
++  "19024003a42cc216": "Lid closed",
++  "2f199b9f2aec01a0": "Keep working with the lid closed",
++  "e9e053964b0276b6": "The screen turns off. Your computer keeps running.",
++  "1e0825882361aa1d": "Changes what closing the lid does while needed, then puts your setting back.",
++  "32b2546d8a755f0b": "Remove the permission",
++  "57cb9d3b164bc19f": "macOS needs your password once, so Omnitrix can switch lid sleep on and off. It can do nothing else with it.",
++  "ff726adac07763c6": "Set this up from the desktop app on that Mac."
  }
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index a5f0c249e2ffc2be56462b457778a176924b8c9b..e51905f1bce0e52c0e528dd94e649b6265775df3 100644
+index a5f0c249e2ffc2be56462b457778a176924b8c9b..87bfed7e477428fb5dab63304d96ed0964174b20 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
 @@ -1319,6 +1319,13 @@
@@ -34231,7 +34560,7 @@ index a5f0c249e2ffc2be56462b457778a176924b8c9b..e51905f1bce0e52c0e528dd94e649b62
    "8367779e149f723b": "Запрос к основному окружению не удался во время {operation} (HTTP {status}).",
    "c5cd027743a2b5a6": "Недействительный токен сопряжения. Проверьте токен и попробуйте ещё раз.",
    "0e4b49c8203aae81": "Истекло время ожидания аутентифицированного сеанса после начальной загрузки.",
-@@ -12195,5 +13806,408 @@
+@@ -12195,5 +13806,454 @@
    "27d76249d09eb69f": "Гид по ревью готов",
    "faa3bb26abb39c93": "Не удалось создать гид по ревью",
    "b7df38b7d8792d78": "Открыть гид",
@@ -34639,10 +34968,56 @@ index a5f0c249e2ffc2be56462b457778a176924b8c9b..e51905f1bce0e52c0e528dd94e649b62
 +  "067c1dc9d1a27e78": "Resize the app view",
 +  "f6ca0e0bb5969a9a": "Everything so far is kept. Choose another model, or try this one again.",
 +  "2bb85bf4fb193209": "Another model",
-+  "bd1a32dddeb0b3e2": "Use this model"
++  "bd1a32dddeb0b3e2": "Use this model",
++  "e90b6b823f170ff8": "Stay Awake: on",
++  "cc8649386d8a40ae": "Stay Awake",
++  "7b02725c137d4f62": "{minutes} min left",
++  "c3ca76b2a4e0da28": "{hours} h left",
++  "670accbed191ebf7": "{hours} h {minutes} min left",
++  "48b34058611678fe": "Until you stop",
++  "8cd7670f21aa73cf": "Agents working",
++  "b3f657a6d2ffc3fa": "On power",
++  "99e6d7e4e2a4003b": "External display",
++  "3ac102adfc0010bf": "Remote session",
++  "6b92dd41ae3d0949": "Microphone in use",
++  "087f47eb91314a8c": "Keeping your computer awake",
++  "4e7545da69bcf266": "Letting your computer sleep",
++  "2a9e88c3413c99b9": "Your computer can sleep",
++  "20cebb7c0e65a360": "The battery is low. Plug in to resume.",
++  "5b071b87d4ad518b": "It is running hot. This resumes once it cools down.",
++  "116bb6684aee7785": "As you asked.",
++  "93427e27fc6c77fd": "Nothing needs it awake.",
++  "6f066c127f2ce4ff": "15 min",
++  "e0d47b39498ebd05": "30 min",
++  "e8ee3c10be8c2336": "1 hour",
++  "5cfd187a5265bacd": "Until I stop",
++  "6eab5b72b9f972b2": "Keep awake for",
++  "0ce25649c458d888": "Let it sleep",
++  "281fd43440dae2b7": "Keepresso is running too. Quit it so only one app decides when your Mac sleeps.",
++  "f93fa5c7051b98de": "Windows would not let Omnitrix change what closing the lid does. A work or school policy may control it.",
++  "b908f9ce6fc5008e": "Stay Awake is not available when the server runs on Linux or in WSL.",
++  "02f03cc02cd043c6": "Stay awake when",
++  "e3a3d9eddaf820a1": "Agents are working",
++  "38deedc0835f1dd8": "Here, and Claude Code, Codex or Antigravity anywhere on this computer.",
++  "76315376bffcd097": "Plugged into power",
++  "10296a472d02c65a": "An external display is connected",
++  "b87aabc7d25f7496": "Someone is signed in over SSH",
++  "8f3f0c523220c667": "Someone is connected over SSH or Remote Desktop",
++  "cac4028312853c6b": "The microphone is in use",
++  "79c5fe43cbcb8018": "Calls and recordings.",
++  "5c6aa4f2a08f5808": "Safety",
++  "b25ee49aa331e979": "Let it sleep on low battery",
++  "4102dca6f80aa1d4": "Let it sleep when it runs hot",
++  "19024003a42cc216": "Lid closed",
++  "2f199b9f2aec01a0": "Keep working with the lid closed",
++  "e9e053964b0276b6": "The screen turns off. Your computer keeps running.",
++  "1e0825882361aa1d": "Changes what closing the lid does while needed, then puts your setting back.",
++  "32b2546d8a755f0b": "Remove the permission",
++  "57cb9d3b164bc19f": "macOS needs your password once, so Omnitrix can switch lid sleep on and off. It can do nothing else with it.",
++  "ff726adac07763c6": "Set this up from the desktop app on that Mac."
  }
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index 353df28a8a9aa036f0fc25eb10340f3a03156f99..dd77c1010649c871eed605eaf967a5ff165f3969 100644
+index 353df28a8a9aa036f0fc25eb10340f3a03156f99..b4d50412d2a5c1ca41ee3dd0c8359814f6444194 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
 @@ -1319,6 +1319,13 @@
@@ -37348,7 +37723,7 @@ index 353df28a8a9aa036f0fc25eb10340f3a03156f99..dd77c1010649c871eed605eaf967a5ff
    "8367779e149f723b": "Begäran till den primära miljön misslyckades under {operation} (HTTP {status}).",
    "c5cd027743a2b5a6": "Ogiltig parkopplingstoken. Kontrollera token och försök igen.",
    "0e4b49c8203aae81": "Tidsgränsen överskreds i väntan på en autentiserad session efter uppstart.",
-@@ -12203,5 +13813,408 @@
+@@ -12203,5 +13813,454 @@
    "27d76249d09eb69f": "Granskningsguiden är klar",
    "faa3bb26abb39c93": "Granskningsguiden misslyckades",
    "b7df38b7d8792d78": "Öppna guiden",
@@ -37756,10 +38131,56 @@ index 353df28a8a9aa036f0fc25eb10340f3a03156f99..dd77c1010649c871eed605eaf967a5ff
 +  "067c1dc9d1a27e78": "Resize the app view",
 +  "f6ca0e0bb5969a9a": "Everything so far is kept. Choose another model, or try this one again.",
 +  "2bb85bf4fb193209": "Another model",
-+  "bd1a32dddeb0b3e2": "Use this model"
++  "bd1a32dddeb0b3e2": "Use this model",
++  "e90b6b823f170ff8": "Stay Awake: on",
++  "cc8649386d8a40ae": "Stay Awake",
++  "7b02725c137d4f62": "{minutes} min left",
++  "c3ca76b2a4e0da28": "{hours} h left",
++  "670accbed191ebf7": "{hours} h {minutes} min left",
++  "48b34058611678fe": "Until you stop",
++  "8cd7670f21aa73cf": "Agents working",
++  "b3f657a6d2ffc3fa": "On power",
++  "99e6d7e4e2a4003b": "External display",
++  "3ac102adfc0010bf": "Remote session",
++  "6b92dd41ae3d0949": "Microphone in use",
++  "087f47eb91314a8c": "Keeping your computer awake",
++  "4e7545da69bcf266": "Letting your computer sleep",
++  "2a9e88c3413c99b9": "Your computer can sleep",
++  "20cebb7c0e65a360": "The battery is low. Plug in to resume.",
++  "5b071b87d4ad518b": "It is running hot. This resumes once it cools down.",
++  "116bb6684aee7785": "As you asked.",
++  "93427e27fc6c77fd": "Nothing needs it awake.",
++  "6f066c127f2ce4ff": "15 min",
++  "e0d47b39498ebd05": "30 min",
++  "e8ee3c10be8c2336": "1 hour",
++  "5cfd187a5265bacd": "Until I stop",
++  "6eab5b72b9f972b2": "Keep awake for",
++  "0ce25649c458d888": "Let it sleep",
++  "281fd43440dae2b7": "Keepresso is running too. Quit it so only one app decides when your Mac sleeps.",
++  "f93fa5c7051b98de": "Windows would not let Omnitrix change what closing the lid does. A work or school policy may control it.",
++  "b908f9ce6fc5008e": "Stay Awake is not available when the server runs on Linux or in WSL.",
++  "02f03cc02cd043c6": "Stay awake when",
++  "e3a3d9eddaf820a1": "Agents are working",
++  "38deedc0835f1dd8": "Here, and Claude Code, Codex or Antigravity anywhere on this computer.",
++  "76315376bffcd097": "Plugged into power",
++  "10296a472d02c65a": "An external display is connected",
++  "b87aabc7d25f7496": "Someone is signed in over SSH",
++  "8f3f0c523220c667": "Someone is connected over SSH or Remote Desktop",
++  "cac4028312853c6b": "The microphone is in use",
++  "79c5fe43cbcb8018": "Calls and recordings.",
++  "5c6aa4f2a08f5808": "Safety",
++  "b25ee49aa331e979": "Let it sleep on low battery",
++  "4102dca6f80aa1d4": "Let it sleep when it runs hot",
++  "19024003a42cc216": "Lid closed",
++  "2f199b9f2aec01a0": "Keep working with the lid closed",
++  "e9e053964b0276b6": "The screen turns off. Your computer keeps running.",
++  "1e0825882361aa1d": "Changes what closing the lid does while needed, then puts your setting back.",
++  "32b2546d8a755f0b": "Remove the permission",
++  "57cb9d3b164bc19f": "macOS needs your password once, so Omnitrix can switch lid sleep on and off. It can do nothing else with it.",
++  "ff726adac07763c6": "Set this up from the desktop app on that Mac."
  }
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 4acdfc14e2cb43a8480093dcafb4de404d8cfc85..1aaeccc717ecf196518ec8f458fa1db14d80fc2b 100644
+index 4acdfc14e2cb43a8480093dcafb4de404d8cfc85..b5e86d14dc8b9716f81bee91b19bf51721e92734 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
 @@ -1319,6 +1319,13 @@
@@ -40465,7 +40886,7 @@ index 4acdfc14e2cb43a8480093dcafb4de404d8cfc85..1aaeccc717ecf196518ec8f458fa1db1
    "8367779e149f723b": "主环境请求在 {operation} 期间失败（HTTP {status}）。",
    "c5cd027743a2b5a6": "配对 token 无效。请检查后重试。",
    "0e4b49c8203aae81": "引导完成后等待登录状态超时。",
-@@ -12221,5 +13831,408 @@
+@@ -12221,5 +13831,454 @@
    "27d76249d09eb69f": "审查导览已就绪",
    "faa3bb26abb39c93": "审查导览生成失败",
    "b7df38b7d8792d78": "打开导览",
@@ -40873,7 +41294,53 @@ index 4acdfc14e2cb43a8480093dcafb4de404d8cfc85..1aaeccc717ecf196518ec8f458fa1db1
 +  "067c1dc9d1a27e78": "Resize the app view",
 +  "f6ca0e0bb5969a9a": "Everything so far is kept. Choose another model, or try this one again.",
 +  "2bb85bf4fb193209": "Another model",
-+  "bd1a32dddeb0b3e2": "Use this model"
++  "bd1a32dddeb0b3e2": "Use this model",
++  "e90b6b823f170ff8": "Stay Awake: on",
++  "cc8649386d8a40ae": "Stay Awake",
++  "7b02725c137d4f62": "{minutes} min left",
++  "c3ca76b2a4e0da28": "{hours} h left",
++  "670accbed191ebf7": "{hours} h {minutes} min left",
++  "48b34058611678fe": "Until you stop",
++  "8cd7670f21aa73cf": "Agents working",
++  "b3f657a6d2ffc3fa": "On power",
++  "99e6d7e4e2a4003b": "External display",
++  "3ac102adfc0010bf": "Remote session",
++  "6b92dd41ae3d0949": "Microphone in use",
++  "087f47eb91314a8c": "Keeping your computer awake",
++  "4e7545da69bcf266": "Letting your computer sleep",
++  "2a9e88c3413c99b9": "Your computer can sleep",
++  "20cebb7c0e65a360": "The battery is low. Plug in to resume.",
++  "5b071b87d4ad518b": "It is running hot. This resumes once it cools down.",
++  "116bb6684aee7785": "As you asked.",
++  "93427e27fc6c77fd": "Nothing needs it awake.",
++  "6f066c127f2ce4ff": "15 min",
++  "e0d47b39498ebd05": "30 min",
++  "e8ee3c10be8c2336": "1 hour",
++  "5cfd187a5265bacd": "Until I stop",
++  "6eab5b72b9f972b2": "Keep awake for",
++  "0ce25649c458d888": "Let it sleep",
++  "281fd43440dae2b7": "Keepresso is running too. Quit it so only one app decides when your Mac sleeps.",
++  "f93fa5c7051b98de": "Windows would not let Omnitrix change what closing the lid does. A work or school policy may control it.",
++  "b908f9ce6fc5008e": "Stay Awake is not available when the server runs on Linux or in WSL.",
++  "02f03cc02cd043c6": "Stay awake when",
++  "e3a3d9eddaf820a1": "Agents are working",
++  "38deedc0835f1dd8": "Here, and Claude Code, Codex or Antigravity anywhere on this computer.",
++  "76315376bffcd097": "Plugged into power",
++  "10296a472d02c65a": "An external display is connected",
++  "b87aabc7d25f7496": "Someone is signed in over SSH",
++  "8f3f0c523220c667": "Someone is connected over SSH or Remote Desktop",
++  "cac4028312853c6b": "The microphone is in use",
++  "79c5fe43cbcb8018": "Calls and recordings.",
++  "5c6aa4f2a08f5808": "Safety",
++  "b25ee49aa331e979": "Let it sleep on low battery",
++  "4102dca6f80aa1d4": "Let it sleep when it runs hot",
++  "19024003a42cc216": "Lid closed",
++  "2f199b9f2aec01a0": "Keep working with the lid closed",
++  "e9e053964b0276b6": "The screen turns off. Your computer keeps running.",
++  "1e0825882361aa1d": "Changes what closing the lid does while needed, then puts your setting back.",
++  "32b2546d8a755f0b": "Remove the permission",
++  "57cb9d3b164bc19f": "macOS needs your password once, so Omnitrix can switch lid sleep on and off. It can do nothing else with it.",
++  "ff726adac07763c6": "Set this up from the desktop app on that Mac."
  }
 diff --git a/apps/web/src/index.css b/apps/web/src/index.css
 index 05541d3970d1aad77b906204987a202d5f09e360..bd03f8fccaf12d2555130244428410d6c8fd0e98 100644

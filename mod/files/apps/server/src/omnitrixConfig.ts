@@ -4,6 +4,12 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
+import {
+  DEFAULT_STAY_AWAKE_PREFS,
+  STAY_AWAKE_BATTERY_FLOORS,
+  type StayAwakePrefs,
+} from "@t3tools/contracts";
+
 export type OmnitrixPresetId = "full" | "essentials" | "vanilla" | "custom";
 
 const TESTER_KEEP_RECORDINGS = ["all", "month", "week"] as const;
@@ -34,6 +40,7 @@ export interface OmnitrixServerModules {
     /** Offer only T3's desktop tool where a provider brings its own computer use. */
     readonly replaceProviderTools: boolean;
   };
+  readonly stayAwake: StayAwakePrefs;
   readonly appTester: {
     readonly enabled: boolean;
     readonly desktopLiveView: boolean;
@@ -231,6 +238,9 @@ export type OmnitrixServerConfigPatch = {
               readonly ownScreen?: boolean | undefined;
               readonly replaceProviderTools?: boolean | undefined;
             }
+            | undefined;
+        readonly stayAwake?:
+          | { readonly [K in keyof StayAwakePrefs]?: StayAwakePrefs[K] | undefined }
           | undefined;
         readonly appTester?:
           | {
@@ -301,6 +311,7 @@ export function createDefaultOmnitrixServerConfig(
         agentTests: true,
         keepRecordings: "all",
       },
+      stayAwake: DEFAULT_STAY_AWAKE_PREFS,
       promptEnhancer: { enabled: mod },
       previewStudio: { enabled: mod, autoApplyLiveCode: false },
       inlineMediaAndReasoning: { enabled: mod },
@@ -329,6 +340,23 @@ function asString(v: unknown, fallback: string): string {
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
   return Math.max(min, Math.min(max, Math.round(value * 100) / 100));
+}
+
+function normalizeStayAwake(raw: unknown, base: StayAwakePrefs): StayAwakePrefs {
+  const input = asObj(raw);
+  const floor = input["batteryFloor"];
+  return {
+    enabled: asBool(input["enabled"], base.enabled),
+    onPower: asBool(input["onPower"], base.onPower),
+    externalDisplay: asBool(input["externalDisplay"], base.externalDisplay),
+    remoteSession: asBool(input["remoteSession"], base.remoteSession),
+    calls: asBool(input["calls"], base.calls),
+    batteryFloor: STAY_AWAKE_BATTERY_FLOORS.some((allowed) => allowed === floor)
+      ? (floor as number)
+      : base.batteryFloor,
+    pauseWhenHot: asBool(input["pauseWhenHot"], base.pauseWhenHot),
+    lidClosed: asBool(input["lidClosed"], base.lidClosed),
+  };
 }
 
 function normalizeDialPrefs(
@@ -563,6 +591,7 @@ function normalizeOmnitrixServerConfig(raw: unknown): OmnitrixServerConfig {
         ownScreen: asBool(asObj(m["desktopControl"])["ownScreen"], true),
         replaceProviderTools: asBool(asObj(m["desktopControl"])["replaceProviderTools"], true),
       },
+      stayAwake: normalizeStayAwake(m["stayAwake"], def.modules.stayAwake),
       appTester: {
         enabled: asBool(asObj(m.appTester).enabled, def.modules.appTester.enabled),
         desktopLiveView: asBool(
@@ -666,6 +695,11 @@ export function updateOmnitrixServerConfig(
     !patch.promptEnhancer
       ? {
           ...createDefaultOmnitrixServerConfig(patch.preset),
+          // Presets never change how the Mac sleeps.
+          modules: {
+            ...createDefaultOmnitrixServerConfig(patch.preset).modules,
+            stayAwake: current.modules.stayAwake,
+          },
           ...(currentDial ? { dial: currentDial } : {}),
           ...(currentNotch ? { notch: currentNotch } : {}),
           ...(currentPromptEnhancer ? { promptEnhancer: currentPromptEnhancer } : {}),
@@ -714,6 +748,7 @@ export function updateOmnitrixServerConfig(
                 patch.modules?.desktopControl?.replaceProviderTools ??
                 current.modules.desktopControl.replaceProviderTools,
             },
+            stayAwake: normalizeStayAwake(patch.modules?.stayAwake, current.modules.stayAwake),
             appTester: {
               enabled: patch.modules?.appTester?.enabled ?? current.modules.appTester.enabled,
               desktopLiveView:
