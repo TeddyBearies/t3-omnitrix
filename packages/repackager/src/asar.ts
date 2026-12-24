@@ -123,5 +123,20 @@ export function replaceAsarDirectory(params: {
   } finally {
     fs.closeSync(input);
   }
-  fs.renameSync(next, target);
+  moveOver(next, target);
+}
+
+/**
+ * Puts `from` where `to` is. Windows refuses to rename over a file that something still has open (a
+ * writer that has not finished closing it, or a virus scanner), so there it is written over instead.
+ */
+function moveOver(from: string, to: string): void {
+  try {
+    fs.renameSync(from, to);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") throw error;
+    fs.copyFileSync(from, to);
+    fs.rmSync(from, { force: true, maxRetries: 5, retryDelay: 200 });
+  }
 }
