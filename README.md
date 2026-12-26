@@ -14,7 +14,7 @@
 <br />
 <br />
 
-<b><a href="#new-in-v034">New</a> · <a href="#stay-in-the-loop">Surfaces</a> · <a href="#install">Install</a> · <a href="#pick-a-setup">Setups</a> · <a href="#everything-inside">Features</a> · <a href="#jetray-for-raycast">Raycast</a> · <a href="#chromastone-for-chrome">Chromastone</a> · <a href="#build-from-source">Build from source</a></b>
+<b><a href="#new-in-v035">New</a> · <a href="#stay-in-the-loop">Surfaces</a> · <a href="#install">Install</a> · <a href="#pick-a-setup">Setups</a> · <a href="#everything-inside">Features</a> · <a href="#jetray-for-raycast">Raycast</a> · <a href="#chromastone-for-chrome">Chromastone</a> · <a href="#build-from-source">Build from source</a></b>
 
 <br />
 
@@ -22,18 +22,18 @@
 
 </div>
 
-## New in v0.3.4
+## New in v0.3.5
+
+<p align="center">
+  <img src="./assets/readme/whats-new.svg" width="900" alt="New in v0.3.5. Stay Awake keeps your computer awake while agents work, then lets it sleep. Desktop control lets agents see and use desktop apps, and is off until you turn it on. Juryrigg, still early, now tests desktop and phone apps with live pictures." />
+</p>
+
+<sub>Not tried for real yet: Stay Awake and Desktop control on Windows, closing a Mac's lid, the microphone trigger in a call, and much of Juryrigg's new testing. <a href="https://github.com/TeddyBearies/t3-omnitrix/releases/latest">Full release notes</a></sub>
+
+### Also recent, from v0.3.4
 
 - **Updates work again.** The Update button can rebuild the app without Node or npm, retries network hiccups, and checks the new build before swapping it in.
 - **A clearer Updates screen.** One status, one next step, live progress, and **Try again** with the log if something fails.
-
-### Also recent, from v0.3.3
-
-<p align="center">
-  <img src="./assets/readme/whats-new.svg" width="900" alt="New in v0.3.3. Juryrigg opens faster, remembers each chat and shows where the agent clicks. Clips is built to keep screenshot access after updates. Brainstorm has a tidier MagicPath board. Prompt Enhancer shows a clearer review. Chromastone has new art and Big Chill. Turn chats into projects and update with one button." />
-</p>
-
-<sub>Brainstorm sign-in, and the Clips changes through a real update and on Windows, have not been tried yet. <a href="https://github.com/TeddyBearies/t3-omnitrix/releases/latest">Full release notes</a></sub>
 
 ## Stay in the loop
 
@@ -120,7 +120,7 @@ Presets are a starting point. Every feature keeps its own switch in **Settings �
 <sub>¹ On a Mac without a notch, **Everything** leaves the notch and Quick Chat off.</sub>
 
 > [!TIP]
-> Presets never touch **Clipboard history** or **System-wide shortcuts**. Clipboard history is off by default and keeps copies in memory only, never on disk. Shortcuts are off by default because common combos like `⌥ Space` already belong to Raycast, Alfred and ChatGPT. Turn either on under **Settings → Omnitrix** when you want it. **Desktop control** is also off until you switch it on yourself.
+> Presets never touch **Clipboard history** or **System-wide shortcuts**. Clipboard history is off by default and keeps copies in memory only, never on disk. Shortcuts are off by default because common combos like `⌥ Space` already belong to Raycast, Alfred and ChatGPT. Turn either on under **Settings → Omnitrix** when you want it. **Desktop control** is also off until you switch it on yourself. Presets leave **Stay Awake** alone, because it changes how your computer sleeps.
 
 ## Everything inside
 
@@ -142,6 +142,7 @@ Presets are a starting point. Every feature keeps its own switch in **Settings �
 | Sketch ideas or iterate on a design | Open **Brainstorm** for a free-form pop-up board (notes, drawings, images, links, and shared MagicPath MCP/OAuth). Pick elements in **Preview Studio** or use **Open Design** for live design previews. |
 | Let an agent use an app on your computer | Switch on **Desktop control** under **Settings → Omnitrix → Features** and press **Set up** once. Ask a Full access chat to use the app, and say "show me" to watch it with a Stop button. Mac; Windows is not yet tried. |
 | Test your app beside chat | Open **Juryrigg (App Tester)** to run AI vision and Playwright sweeps, watch live, take control, and send bug fixes back to chat. |
+| Keep a long run going while you are away | Set up **Stay Awake** under **Settings → Omnitrix → Features**. It keeps your computer awake while agents work, or for as long as you ask. |
 | Tune an agent run | Upgrade prompts with **Prompt Enhancer v2** (inline review, token locking, workspace grounding, background persistence), check model credit tiers, or follow streaming reasoning and media in chat. |
 | Manage quota | See limits across accounts of the same provider and set usage reserves for later. |
 
