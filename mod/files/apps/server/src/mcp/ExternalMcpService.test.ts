@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -235,7 +236,9 @@ describe("ExternalMcpService", () => {
           expect(probe.ok).toBe(true);
           expect(probe.tools).toEqual(["get_context", "create_design"]);
           expect(
-            calls.some((c) => c.url.endsWith("/mcp") && c.body?.includes("notifications/initialized")),
+            calls.some(
+              (c) => c.url.endsWith("/mcp") && c.body?.includes("notifications/initialized"),
+            ),
           ).toBe(true);
           expect(calls.some((c) => c.url.endsWith("/mcp") && c.method === "DELETE")).toBe(true);
 
@@ -346,6 +349,102 @@ describe("ExternalMcpService", () => {
     } finally {
       NodeFS.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("ExternalMcpService.callTool", () => {
+  effectIt.effect("asks for a sign-in, calls a tool, and retries once on a stale token", () => {
+    const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ext-mcp-call-"));
+    const toolCalls: Array<{ token: string; params: unknown }> = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const body = typeof init?.body === "string" ? init.body : "";
+      if (url.endsWith("/.well-known/oauth-authorization-server")) {
+        return new Response(
+          JSON.stringify({
+            authorization_endpoint: "https://api.magicpath.ai/authorize",
+            token_endpoint: "https://api.magicpath.ai/token",
+            registration_endpoint: "https://api.magicpath.ai/register",
+          }),
+        );
+      }
+      if (url.endsWith("/register")) {
+        return new Response(JSON.stringify({ client_id: "dyn-call-client" }), { status: 201 });
+      }
+      if (url.endsWith("/token")) {
+        const stale = body.includes("grant_type=authorization_code");
+        return new Response(
+          JSON.stringify({
+            access_token: stale ? "mp-stale" : "mp-fresh",
+            refresh_token: "mp-refresh",
+            expires_in: 3600,
+          }),
+        );
+      }
+      if (!url.endsWith("/mcp") || init?.method === "DELETE") return new Response("");
+      const token = new Headers(init?.headers).get("authorization") ?? "";
+      const request = JSON.parse(body) as { method: string; params?: { name?: string } };
+      if (request.method !== "tools/call") {
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }));
+      }
+      if (token.endsWith("mp-stale")) return new Response("", { status: 401 });
+      toolCalls.push({ token, params: request.params });
+      const failed = request.params?.name === "get_project";
+      return new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          result: {
+            isError: failed,
+            content: [
+              {
+                type: "text",
+                text: failed ? "Project not found" : '{"result":{"unlimited":true}}',
+              },
+            ],
+          },
+        }),
+      );
+    };
+
+    const layer = Layer.effect(
+      ExternalMcpService,
+      makeWithOptions({ fetchImpl: mockFetch, now: () => 1_700_000_000_000 }),
+    ).pipe(
+      Layer.provide(makeMemorySecretStore()),
+      Layer.provide(
+        Layer.succeed(ServerConfig.ServerConfig, {
+          stateDir: tmpDir,
+        } as ServerConfig.ServerConfig["Service"]),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      const svc = yield* ExternalMcpService;
+      const early = yield* Effect.result(svc.callTool("magicpath", "get_api_quota", {}));
+      expect(early).toMatchObject({ failure: { detail: "Sign in to MagicPath first." } });
+
+      const auth = yield* svc.startAuth({
+        id: "magicpath",
+        callbackOrigin: "http://127.0.0.1:3773",
+      });
+      const state = new URL(auth.authorizationUrl).searchParams.get("state")!;
+      expect((yield* svc.completeAuthCallback({ state, code: "c" })).ok).toBe(true);
+
+      expect(yield* svc.callTool("magicpath", "get_api_quota", {})).toEqual({
+        unlimited: true,
+      });
+      expect(toolCalls).toEqual([
+        { token: "Bearer mp-fresh", params: { name: "get_api_quota", arguments: {} } },
+      ]);
+      const missing = yield* Effect.result(
+        svc.callTool("magicpath", "get_project", { projectId: "1234567" }),
+      );
+      expect(missing).toMatchObject({ failure: { detail: "Project not found" } });
+    }).pipe(
+      Effect.provide(layer),
+      Effect.ensuring(Effect.sync(() => NodeFS.rmSync(tmpDir, { recursive: true, force: true }))),
+    );
   });
 });
 

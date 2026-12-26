@@ -1,0 +1,166 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Brainstorm mockups</title>
+<style>
+  :root { --amber: var(--warning, #d98a00); --line: var(--border, #e3e3e8); --soft: var(--muted-foreground, #6b6b76);
+          --panel: var(--card, #fff); --blue: var(--primary, #2a4fd0); --ok: var(--success, #178a50); }
+  body { margin: 0; font: 12px/1.45 var(--font-sans, -apple-system, system-ui, sans-serif); color: var(--foreground, #17171c); }
+  h2 { font-size: 13px; margin: 22px 0 8px; } h2:first-of-type { margin-top: 0; }
+  h2 span { color: var(--soft); font-weight: 400; }
+  .win { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--panel); }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 7px 10px; border-bottom: 1px solid var(--line); }
+  .bar.bottom { border: 0; border-top: 1px solid var(--line); }
+  .grow { flex: 1; }
+  .btn { border: 1px solid var(--line); border-radius: 7px; padding: 2px 8px; white-space: nowrap; }
+  .btn.main { background: var(--blue); border-color: var(--blue); color: var(--primary-foreground, #fff); }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
+  .seg b, .seg i { padding: 0 8px; border-radius: 6px; font-style: normal; font-weight: 500; }
+  .seg b { background: var(--muted, #eee); box-shadow: inset 0 0 0 1px var(--line); }
+  .chip { border: 1px solid var(--line); border-radius: 99px; padding: 1px 8px; white-space: nowrap; }
+  .chip.on { border-color: var(--amber); color: var(--amber); }
+  .dim { color: var(--soft); }
+  .body { display: flex; flex-wrap: wrap; }
+  .canvas { flex: 1 1 420px; position: relative; min-height: 290px; overflow: hidden;
+            background-image: radial-gradient(var(--line) 1px, transparent 1px); background-size: 16px 16px; }
+  .side { flex: 1 1 210px; border-left: 1px solid var(--line); padding: 10px; }
+  .frame { position: absolute; border: 1.5px solid var(--line); border-radius: 8px; }
+  .frame > em { position: absolute; top: -9px; left: 8px; font-style: normal; font-size: 10px; background: var(--panel); padding: 0 5px; border-radius: 4px; }
+  .screen { position: absolute; width: 70px; height: 128px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 8px 6px; box-sizing: border-box; }
+  .screen u { display: block; height: 6px; border-radius: 4px; background: var(--line); margin-bottom: 6px; }
+  .screen u.head { height: 16px; } .screen u.go { background: var(--blue); height: 12px; margin-top: 14px; }
+  .note { position: absolute; width: 92px; padding: 6px; border-radius: 4px; background: #ffe79a; color: #3b3100; font-size: 10px; transform: rotate(-2deg); }
+  .num { display: inline-grid; place-items: center; width: 15px; height: 15px; border-radius: 99px; background: #e0447a; color: #fff; font-size: 9px; font-weight: 700; }
+  .row { display: flex; gap: 6px; align-items: flex-start; padding: 7px 0; border-top: 1px solid var(--line); }
+  .card { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: var(--panel); }
+  .tree { margin-left: 16px; border-left: 2px solid var(--amber); }
+  .leaf { position: relative; padding: 4px 0 8px 26px; }
+  .leaf::before { content: ""; position: absolute; left: 0; top: 30px; width: 24px; border-top: 2px solid var(--amber); }
+  .leaf.off::before { border-top-style: dashed; border-color: var(--soft); }
+  .leaf:last-child::after { content: ""; position: absolute; left: -2px; top: 32px; bottom: 0; width: 2px; background: var(--background, #fff); }
+  .how { font-size: 10px; color: var(--amber); margin-bottom: 2px; }
+  .two { display: flex; flex-wrap: wrap; gap: 10px; } .two > div { flex: 1 1 260px; }
+  dl { margin: 0; display: grid; grid-template-columns: 92px 1fr; gap: 5px 8px; } dt { color: var(--soft); } dd { margin: 0; }
+  .ok { color: var(--ok); } .hot { color: var(--amber); }
+  .acts { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
+</style>
+
+<h2>1. Design, with a review open <span>the panel sits beside the canvas, never over it</span></h2>
+<div class="win">
+  <div class="bar">
+    <span class="hot">⚡</span><span class="dim">habit-tracker ›</span><b>Sign-in ▾</b>
+    <span class="chip on">● Connected</span>
+    <span class="seg"><b>Design</b><i>Canvases</i></span>
+    <span class="grow"></span><span class="dim">38 left</span><span class="btn">Brief</span><span class="btn">Chat</span><span class="btn">?</span><span class="btn">✕</span>
+  </div>
+  <div class="body">
+    <div class="canvas">
+      <div class="frame" style="left:12px;top:22px;width:112px;height:176px"><em>Project canvas</em></div>
+      <div class="screen" style="left:33px;top:46px"><u class="head"></u><u></u><u></u><u></u></div>
+      <div class="frame" style="left:196px;top:22px;width:212px;height:250px;border-color:var(--amber)"><em>Sign-in</em></div>
+      <div class="screen" style="left:214px;top:50px"><u class="head"></u><u></u><u></u><u class="go"></u></div>
+      <div class="screen" style="left:316px;top:50px"><u class="head"></u><u></u><u></u><u class="go"></u></div>
+      <div style="position:absolute;left:126px;top:108px;width:68px;border-top:1.5px solid var(--soft)"></div>
+      <div style="position:absolute;left:124px;top:101px;color:var(--soft);font-size:10px">◀</div>
+      <div style="position:absolute;left:127px;top:88px;font-size:9px;color:var(--soft)">before Home</div>
+      <svg style="position:absolute;left:206px;top:50px" width="90" height="42" fill="none" stroke="#e0447a" stroke-width="2"><path d="M12 8C40-2 86 6 80 22 74 40 10 40 7 24 5 14 18 7 34 6"/></svg>
+      <span class="num" style="position:absolute;left:287px;top:46px">1</span>
+      <div class="note" style="left:214px;top:196px">make this smaller</div>
+      <div class="note" style="left:318px;top:200px">tap goes to settings</div>
+      <span class="num" style="position:absolute;left:400px;top:194px">2</span>
+    </div>
+    <div class="side">
+      <b>Review · 2 new marks</b><div class="dim">Here is what I understood.</div>
+      <div class="row"><span class="num">1</span><div><span class="dim">Sign in, top</span><br>Make the header smaller</div><span class="grow"></span><span class="ok">✓</span></div>
+      <div class="row"><span class="num">2</span><div><span class="dim">Second screen</span><br>Link the button to Settings</div><span class="grow"></span><span class="ok">✓</span></div>
+      <div style="margin-top:8px"><span class="btn main">Make these changes</span></div>
+      <div class="dim" style="margin-top:6px">Uses MagicPath calls. Your drawings stay as they are.</div>
+      <div class="dim" style="margin-top:8px">Done · 3 ▸</div>
+    </div>
+  </div>
+  <div class="bar bottom">
+    <span class="btn">Draw screens</span><span class="btn">3 directions</span><span class="btn">Map the flow</span>
+    <span class="btn">Review <b class="hot">2</b></span><span class="btn main">Build it</span>
+    <span class="grow dim" style="min-width:90px">Ask your AI…</span><span class="btn">➤</span>
+  </div>
+</div>
+
+<h2>2. Canvases <span>how everything connects; opens instantly and free</span></h2>
+<div class="card" style="border-color:var(--amber)">
+  <b>Project canvas</b> <span class="dim">· habit-tracker · 3 screens · look and rules</span>
+  <div class="dim">Home was changed by Sign-in, not built yet.</div>
+</div>
+<div class="tree">
+  <div class="leaf">
+    <div class="how">adds sign-in before Home</div>
+    <div class="card"><b>● Sign-in</b> <span class="dim">2 screens · 1 changed since built</span>
+      <div class="dim">Chats: Design sign-in, Build sign-in · <u>Add a chat</u></div>
+      <div class="dim">“Should this replace the old home?”</div>
+      <div class="acts"><span class="btn">Open chat ▾</span><span class="btn">Review 2</span><span class="btn main">Build</span></div>
+    </div>
+  </div>
+  <div class="leaf">
+    <div class="how">reuses the card style</div>
+    <div class="card"><b>● Weekly summary</b> <span class="dim">1 screen ·</span> <span class="ok">built ✓</span></div>
+  </div>
+  <div class="leaf off">
+    <div class="how dim">&nbsp;</div>
+    <div class="card" style="border-style:dashed"><b>○ Just exploring</b> <span class="dim">4 screens · not connected</span> <span class="btn" style="float:right">Connect…</span></div>
+  </div>
+</div>
+<div class="card" style="border-style:dashed;margin:6px 0 8px"><b>Unsorted · 2 designs</b> <span class="dim">“Card”, “Toast”</span> <span class="btn" style="float:right">Put in a canvas…</span></div>
+<div class="dim">Read from MagicPath 2 hours ago · <span class="btn">Refresh · 1 call</span></div>
+
+<h2>3. Brief and Build it <span>both live in the side panel</span></h2>
+<div class="two">
+  <div class="card">
+    <b>Brief · Sign-in</b>
+    <dl style="margin-top:8px">
+      <dt>Making</dt><dd>Email and Google sign-in before Home</dd>
+      <dt>For</dt><dd>Students on a phone</dd>
+      <dt>Must have</dt><dd>One-tap Google</dd>
+      <dt>Avoid</dt><dd>Long forms</dd>
+      <dt>Open</dt><dd>Do we need a guest mode?</dd>
+      <dt>Files</dt><dd>login-sketch.png · spec.md <span class="btn">+ Add</span></dd>
+    </dl>
+    <div class="dim" style="margin-top:8px">Free. Shared by this canvas's chats. Goes into every hand-off.</div>
+  </div>
+  <div class="card">
+    <b>Build it</b>
+    <div style="margin:8px 0">☑ Sign in <span class="hot">new</span><br>☑ Home <span class="hot">changed</span><br>☐ Settings <span class="dim">built</span><br>☐ Tab bar <span class="dim">changed by Weekly summary</span></div>
+    <div class="ok">✓ Read 2 screens</div>
+    <div class="ok">✓ Saved code and assets</div>
+    <div class="hot">● Wiring into your app</div>
+    <div class="dim">○ Checking files<br>○ Showing you the result</div>
+    <div class="acts"><span class="btn">Hand off only</span></div>
+    <div class="dim" style="margin-top:6px">About 5 calls · 38 left</div>
+  </div>
+  <div class="card">
+    <b>After you accept</b>
+    <div style="margin-top:8px">Move <b>Sign in</b> to the project canvas?</div>
+    <div class="acts"><span class="btn main">Move</span><span class="btn">Keep here</span></div>
+    <div style="margin-top:14px;border-top:1px solid var(--line);padding-top:8px"><b>From a sketch</b> <span class="dim">(a chat with no project)</span></div>
+    <div style="margin-top:6px">Where should the code go?<br>◉ A project: <span class="btn">habit-tracker ▾</span><br>○ This chat's own folder</div>
+  </div>
+</div>
+
+<h2>4. Sync follows your plan <span>detected, not asked</span></h2>
+<div class="two">
+  <div class="card">
+    <b>Free plan</b>
+    <div style="margin-top:8px">◉ Sync when I build<br><span class="dim">○ After every change (paid)</span></div>
+    <div class="dim" style="margin-top:8px">12 of 50 calls left · back Monday</div>
+  </div>
+  <div class="card">
+    <b>Paid plan</b>
+    <div style="margin-top:8px">◉ After every change<br>○ Only when I build</div>
+    <div class="dim" style="margin-top:8px">No call limit · <span class="btn">Check again</span></div>
+  </div>
+</div>
+
+<h2>5. First connection <span>shown once per project</span></h2>
+<div class="card">
+  <b>Connect habit-tracker to MagicPath</b>
+  <div style="margin:8px 0">◉ Use the project I have open <span class="ok">free</span><br>○ Create one called habit-tracker <span class="dim">1 call</span><br>○ Paste a project link <span class="ok">free</span></div>
+  <div class="dim">Canvas names are stored on MagicPath.</div>
+  <div class="acts"><span class="btn main">Connect</span></div>
+</div>

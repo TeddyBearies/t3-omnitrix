@@ -1,5 +1,7 @@
 # Brainstorm: the pop-up board is MagicPath
 
+> **Superseded 2026-12-23** by [brainstorm-final-plan.md](brainstorm-final-plan.md) for what comes next.
+
 Status: plan, written before implementation. Supersedes `brainstorm-popup-board.md` where they disagree (that plan made our own whiteboard the board; this one makes MagicPath the board).
 
 ## 1. What happened

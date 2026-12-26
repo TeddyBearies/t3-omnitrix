@@ -137,7 +137,7 @@ Presets are a starting point. Every feature keeps its own switch in **Settings �
 | Bring up controls from another app | Enable **System-wide shortcuts** under **Settings → Omnitrix → Hotkeys**. |
 | Keep files, links, and text handy | Drop them on the watch or notch to save them to **Clips** — with undo, select mode, keyboard navigation, Finder files, and Grid/Comfy/Compact views. Clipboard history is opt-in. |
 | Find a project, import history, or inspect output | Switch projects from the **Projects rail**, locate missing folders, turn any chat into a named project, import existing agent chats, and open files with Quick Look in the **Artifacts browser**. |
-| Sketch ideas or iterate on a design | Open **Brainstorm** for a free-form pop-up board (notes, drawings, images, links, and shared MagicPath MCP/OAuth). Pick elements in **Preview Studio** or use **Open Design** for live design previews. |
+| Sketch ideas or iterate on a design | Open **Brainstorm** for a pop-up MagicPath board with a short brief and your chat beside it, and one MagicPath sign-in for your agents. Pick elements in **Preview Studio** or use **Open Design** for live design previews. |
 | Test your app beside chat | Open **Juryrigg (App Tester)** to run AI vision and Playwright sweeps, watch live, take control, and send bug fixes back to chat. |
 | Tune an agent run | Upgrade prompts with **Prompt Enhancer v2** (inline review, token locking, workspace grounding, background persistence), check model credit tiers, or follow streaming reasoning and media in chat. |
 | Manage quota | See limits across accounts of the same provider and set usage reserves for later. |

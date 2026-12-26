@@ -1,4 +1,5 @@
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import { briefIsEmpty } from "@t3tools/shared/brainstormBoard";
 import { useGT } from "gt-react";
 import { BrainCircuitIcon, XIcon } from "lucide-react";
 
@@ -6,8 +7,8 @@ import { useBrainstormStore } from "~/brainstormStore";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useOmnitrixConfig } from "~/omnitrixConfig";
 
+import { useBrainstormData } from "./useBrainstormData";
 import { useBrainstormScope } from "./useBrainstormScope";
-import { useBoards } from "./useBoards";
 
 interface ChipProps {
   readonly environmentId: EnvironmentId;
@@ -25,17 +26,21 @@ function ConnectedCanvasChip({ environmentId, projectId, threadRef }: ChipProps)
   const gt = useGT();
   const scope = useBrainstormScope({ environmentId, projectId, threadRef });
   const boards = useBrainstormStore((state) => state.boardsByProjectKey);
-  const docs = useBoards(environmentId, projectId);
+  const data = useBrainstormData(environmentId, projectId);
   const own = scope.chatKey ? boards[scope.chatKey] : undefined;
-  const ownDoc = scope.chatKey !== null && docs.docFor(scope.threadId) !== null;
-  const hasOwn = ownDoc || (own?.boards.length ?? 0) > 0;
+  const work =
+    scope.chatKey !== null && scope.threadId !== null ? data.workOf(scope.threadId) : null;
+  const ownBrief = work !== null && !briefIsEmpty(work.brief);
+  const hasOwn = ownBrief || (own?.boards.length ?? 0) > 0;
   const hasProject =
-    docs.docFor(null) !== null || (boards[scope.projectKey]?.boards.length ?? 0) > 0;
+    data.design.magicpath !== null ||
+    !briefIsEmpty(data.design.brief) ||
+    (boards[scope.projectKey]?.boards.length ?? 0) > 0;
   // Mirrors what the server adds to the turn.
   const connected =
     scope.isProjectThread ||
     (scope.attached && (hasOwn || hasProject)) ||
-    (ownDoc && own?.attached !== false);
+    (ownBrief && own?.attached !== false);
   if (!connected) return null;
   const label = hasOwn ? gt("Brainstorm: this chat") : gt("Brainstorm: project board");
 

@@ -92,9 +92,9 @@ interface BrainstormArtifactsTrayProps {
   readonly onIdeateArtifact?: ((project: Project, item: ArtifactItem) => void) | undefined;
   readonly onDropClip: (clip: DesktopOmnitrixClip) => void;
   readonly onClipToChat?: ((clip: DesktopOmnitrixClip) => void) | undefined;
-  /** Puts an artifact or clip on the free-form notes board. */
-  readonly onAddArtifactToNotes?: ((project: Project, item: ArtifactItem) => void) | undefined;
-  readonly onAddClipToNotes?: ((clip: DesktopOmnitrixClip) => void) | undefined;
+  /** Lists an artifact or clip in the brief. */
+  readonly onAddArtifactToBrief?: ((project: Project, item: ArtifactItem) => void) | undefined;
+  readonly onAddClipToBrief?: ((clip: DesktopOmnitrixClip) => void) | undefined;
   /** Where this board's snapshots are saved; they count as this board's files. */
   readonly boardFolder?: string | undefined;
   /** The connected chat: what it made or changed counts too. */
@@ -116,8 +116,8 @@ export function BrainstormArtifactsTray({
   onIdeateArtifact,
   onDropClip,
   onClipToChat,
-  onAddArtifactToNotes,
-  onAddClipToNotes,
+  onAddArtifactToBrief,
+  onAddClipToBrief,
   boardFolder,
   chatRef = null,
   scopeLabel,
@@ -398,10 +398,10 @@ export function BrainstormArtifactsTray({
                           item,
                         ))
                     }
-                    onAddToNotes={
-                      onAddArtifactToNotes &&
+                    onAddToBrief={
+                      onAddArtifactToBrief &&
                       (() =>
-                        onAddArtifactToNotes(
+                        onAddArtifactToBrief(
                           fromChatItems.has(item) ? (chatProject ?? project) : project,
                           item,
                         ))
@@ -435,7 +435,7 @@ export function BrainstormArtifactsTray({
                     dropLabel={drop}
                     dropEnabled={dropEnabled}
                     onToChat={onClipToChat && (() => onClipToChat(clip))}
-                    onAddToNotes={onAddClipToNotes && (() => onAddClipToNotes(clip))}
+                    onAddToBrief={onAddClipToBrief && (() => onAddClipToBrief(clip))}
                   />
                 ))}
               </ul>
@@ -455,7 +455,7 @@ function TrayArtifactRow({
   dropLabel,
   dropEnabled,
   onIdeate,
-  onAddToNotes,
+  onAddToBrief,
 }: {
   readonly project: Project;
   readonly item: ArtifactItem;
@@ -464,7 +464,7 @@ function TrayArtifactRow({
   readonly dropLabel: string;
   readonly dropEnabled: boolean;
   readonly onIdeate?: (() => void) | undefined;
-  readonly onAddToNotes?: (() => void) | undefined;
+  readonly onAddToBrief?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const asset = useAssetUrlState(
@@ -526,14 +526,14 @@ function TrayArtifactRow({
             <span>{dropLabel}</span>
           </button>
         ) : null}
-        {onAddToNotes ? (
+        {onAddToBrief ? (
           <button
             type="button"
-            onClick={onAddToNotes}
+            onClick={onAddToBrief}
             className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-border/70 bg-background px-1.5 py-0.5 text-3xs font-medium text-foreground hover:bg-accent"
           >
             <FileTextIcon className="size-2.5" />
-            <span>{gt("To notes")}</span>
+            <span>{gt("To brief")}</span>
           </button>
         ) : null}
         {onIdeate ? (
@@ -558,7 +558,7 @@ function TrayClipRow({
   dropLabel,
   dropEnabled,
   onToChat,
-  onAddToNotes,
+  onAddToBrief,
 }: {
   readonly clip: DesktopOmnitrixClip;
   readonly busy: boolean;
@@ -566,7 +566,7 @@ function TrayClipRow({
   readonly dropLabel: string;
   readonly dropEnabled: boolean;
   readonly onToChat?: (() => void) | undefined;
-  readonly onAddToNotes?: (() => void) | undefined;
+  readonly onAddToBrief?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const isImageClip =
@@ -617,14 +617,14 @@ function TrayClipRow({
             <span>{dropLabel}</span>
           </button>
         ) : null}
-        {onAddToNotes ? (
+        {onAddToBrief ? (
           <button
             type="button"
-            onClick={onAddToNotes}
+            onClick={onAddToBrief}
             className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-border/70 bg-background px-1.5 py-0.5 text-3xs font-medium text-foreground hover:bg-accent"
           >
             <FileTextIcon className="size-2.5" />
-            <span>{gt("To notes")}</span>
+            <span>{gt("To brief")}</span>
           </button>
         ) : null}
         {onToChat ? (

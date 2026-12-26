@@ -2,9 +2,9 @@ import { T, useGT } from "gt-react";
 import {
   CheckIcon,
   ChevronDownIcon,
+  FileTextIcon,
   HammerIcon,
   LayoutDashboardIcon,
-  StickyNoteIcon,
   XIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -118,14 +118,14 @@ function Next({ on, children }: { readonly on: boolean; readonly children: React
 export function BrainstormGuide({
   magic,
   desktop,
-  projectOpen,
+  pageOpen,
+  connected: projectConnected,
   designed,
   built,
-  onShowDesign,
+  onConnectProject,
+  onOpenBrief,
   onTry,
-  onShowNotes,
   onBringIn,
-  onJot,
   onClose,
 }: {
   readonly magic: {
@@ -136,22 +136,23 @@ export function BrainstormGuide({
   /** MagicPath shows inside the pop-up, rather than in a browser tab. */
   readonly desktop: boolean;
   /** The MagicPath board on screen has a project open. */
-  readonly projectOpen: boolean;
+  readonly pageOpen: boolean;
+  /** This project is connected to a MagicPath project. */
+  readonly connected: boolean;
   readonly designed: boolean;
   readonly built: boolean;
-  readonly onShowDesign: () => void;
+  readonly onConnectProject: () => void;
+  readonly onOpenBrief: () => void;
   /** Puts words in the message box for the person to change and send. */
   readonly onTry: (text: string) => void;
-  readonly onShowNotes: () => void;
   readonly onBringIn: () => void;
-  readonly onJot: () => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
   const starters = useStarters();
-  const connected = magic.state === "connected";
+  const signedIn = magic.state === "connected";
   const done: Record<GuideStep, boolean> = {
-    connect: connected && projectOpen,
+    connect: signedIn && projectConnected,
     design: designed,
     build: built,
   };
@@ -184,7 +185,7 @@ export function BrainstormGuide({
           className="grid grid-cols-3 gap-1.5 text-center text-2xs text-muted-foreground"
         >
           {[
-            { icon: StickyNoteIcon, name: gt("Notes"), what: gt("what and why") },
+            { icon: FileTextIcon, name: gt("Brief"), what: gt("what and why") },
             { icon: LayoutDashboardIcon, name: gt("Design"), what: gt("look and motion") },
             { icon: HammerIcon, name: gt("Build it"), what: gt("real code") },
           ].map(({ icon: Icon, name, what }) => (
@@ -207,27 +208,22 @@ export function BrainstormGuide({
             onToggle={() => toggle("connect")}
           >
             <div className="flex items-start gap-2">
-              <Tick done={projectOpen} />
+              <Tick done={pageOpen || projectConnected} />
               <div className="min-w-0 flex-1">
                 <p className="font-medium">
                   <T>Sign in on the page</T>
                 </p>
                 <p className="text-muted-foreground">
                   {desktop ? (
-                    <T>Sign in on the MagicPath page and open a project. A free account works.</T>
+                    <T>Sign in on the MagicPath page beside this. A free account works.</T>
                   ) : (
                     <T>Sign in to MagicPath in the browser tab. A free account works.</T>
                   )}
                 </p>
               </div>
-              <Next on={next === "connect" && !projectOpen}>
-                <Button size="xs" variant="outline" onClick={onShowDesign}>
-                  <T>Show me</T>
-                </Button>
-              </Next>
             </div>
             <div className="flex items-start gap-2">
-              <Tick done={connected} />
+              <Tick done={signedIn} />
               <div className="min-w-0 flex-1">
                 <p className="font-medium">
                   <T>Let your AI draw on it</T>
@@ -239,11 +235,11 @@ export function BrainstormGuide({
                   </T>
                 </p>
               </div>
-              {connected ? null : (
-                <Next on={next === "connect" && projectOpen}>
+              {signedIn ? null : (
+                <Next on={next === "connect"}>
                   <Button
                     size="xs"
-                    variant={projectOpen ? "default" : "outline"}
+                    variant="default"
                     disabled={magic.busy}
                     onClick={() => void magic.signIn()}
                   >
@@ -257,6 +253,24 @@ export function BrainstormGuide({
                 <T>Finish signing in in your browser. This ticks itself when you are done.</T>
               </p>
             ) : null}
+            <div className="flex items-start gap-2">
+              <Tick done={projectConnected} />
+              <div className="min-w-0 flex-1">
+                <p className="font-medium">
+                  <T>Connect this project</T>
+                </p>
+                <p className="text-muted-foreground">
+                  <T>Pick the MagicPath project that holds this app's designs.</T>
+                </p>
+              </div>
+              {projectConnected ? null : (
+                <Next on={next === "connect" && signedIn}>
+                  <Button size="xs" variant="outline" onClick={onConnectProject}>
+                    <T>Choose</T>
+                  </Button>
+                </Next>
+              )}
+            </div>
           </Step>
 
           <Step
@@ -285,21 +299,30 @@ export function BrainstormGuide({
             <p className="text-muted-foreground">
               <T>It goes into the box below the board. Change anything, then press Return.</T>
             </p>
+            {desktop ? (
+              <p className="text-muted-foreground">
+                <T>
+                  To change something you see, press Mark up, circle it and say what to do. It uses
+                  no MagicPath calls.
+                </T>
+              </p>
+            ) : null}
           </Step>
 
           <Step
             number={3}
             icon={HammerIcon}
             title={gt("Build it")}
-            summary={gt("Turns the design and your notes into code in this project.")}
+            summary={gt("Turns the design and your brief into code in this project.")}
             done={done.build}
             open={open === "build"}
             onToggle={() => toggle("build")}
           >
             <p>
               <T>
-                Write what it is for on Notes. When the design looks right, press Build it. You are
-                asked before any file changes.
+                Write what it is for in the brief. When the design looks right, press Build it and
+                tick the screens. Omnitrix saves their exact files, then your AI builds them and the
+                result is checked against what was saved.
               </T>
             </p>
             <p className="text-muted-foreground">
@@ -309,9 +332,9 @@ export function BrainstormGuide({
               </T>
             </p>
             <Next on={next === "build"}>
-              <Button size="xs" variant="outline" onClick={onShowNotes}>
-                <StickyNoteIcon />
-                <T>Open Notes</T>
+              <Button size="xs" variant="outline" onClick={onOpenBrief}>
+                <FileTextIcon />
+                <T>Open the brief</T>
               </Button>
             </Next>
           </Step>
@@ -326,7 +349,7 @@ export function BrainstormGuide({
               <T>Select something on MagicPath and ask to change “this”.</T>
             </li>
             <li>
-              <T>Snapshot keeps a picture of the page on Notes, in the chat or in Artifacts.</T>
+              <T>Snapshot keeps a picture of the page in the brief, the chat or Artifacts.</T>
             </li>
             <li>
               <T>A chat can share the project board or have its own. Switch at the top left.</T>
@@ -338,9 +361,6 @@ export function BrainstormGuide({
           <span className="flex flex-wrap gap-1.5 pt-1">
             <Button size="xs" variant="ghost" onClick={onBringIn}>
               <T>Bring in a file or clip</T>
-            </Button>
-            <Button size="xs" variant="ghost" onClick={onJot}>
-              <T>Jot a note</T>
             </Button>
           </span>
         </div>

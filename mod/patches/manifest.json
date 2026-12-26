@@ -3,8 +3,8 @@
   "t3Version": "0.1.11",
   "baseCommit": "59651c1761f6c63e9b6056839067066968e6a406",
   "sourceRef": "working-tree",
-  "addedFileCount": 361,
-  "modifiedFileCount": 224,
+  "addedFileCount": 379,
+  "modifiedFileCount": 223,
   "excludedPaths": [
     "apps/web/src/components/omnitrix/.omni-shot-collapsed.png",
     "apps/web/src/components/omnitrix/.omni-shot-wheel-open.png"
@@ -39,8 +39,8 @@
     },
     {
       "file": "02-server.patch",
-      "sha256": "c5e804f1e84e7c14ee52eefe9bb080cc50bf05dc9f7413d064ba5a8c74a61694",
-      "bytes": 216972,
+      "sha256": "bbd8f79e0cfb15443a7c9ec0f505c6c0028b77f30f6577fcebc3f616ccfbd652",
+      "bytes": 219717,
       "fileCount": 44,
       "files": [
         "apps/server/package.json",
@@ -91,12 +91,11 @@
     },
     {
       "file": "03-web.patch",
-      "sha256": "b75b403cec534ec4c88d0ad75f8267506f8843e9c2af2f02e678121614b41716",
-      "bytes": 2104456,
-      "fileCount": 95,
+      "sha256": "53227937779c4c5879724d838a6f39909797caf5933ab1f596618227d7733ec2",
+      "bytes": 2170058,
+      "fileCount": 94,
       "files": [
         "apps/web/index.html",
-        "apps/web/package.json",
         "apps/web/src/AppRoot.tsx",
         "apps/web/src/appInit.tsx",
         "apps/web/src/bootstrap.ts",
@@ -216,8 +215,8 @@
     },
     {
       "file": "05-packages.patch",
-      "sha256": "941dba163c4e419508ff71c16de5227ff9c76f8184cc5d9e41f8b718a33b28be",
-      "bytes": 171038,
+      "sha256": "a95148dfeadea87441f7de34eaee35fa4b9be4bd831f1c2ef4ffe36052797905",
+      "bytes": 167455,
       "fileCount": 52,
       "files": [
         ".gitignore",
@@ -428,18 +427,18 @@
     },
     {
       "path": "apps/server/src/brainstorm/BrainstormStore.test.ts",
-      "sha256": "b074a06857f164d6fd05d68fa017f0903c91f711131643f1f8bb3e01edeb0d7c",
-      "bytes": 8963
+      "sha256": "8c6aca0d7e084786d5d42809d7a2da8b7643db8c0a2c7e5197409c9d2a5b0890",
+      "bytes": 14392
     },
     {
       "path": "apps/server/src/brainstorm/BrainstormStore.ts",
-      "sha256": "4f5bcffee4567ff52b113e9e58e70878257e283bd505f12648c2c6800bd97930",
-      "bytes": 17905
+      "sha256": "52b1abdb2db52f9df09bd4d1359f726e1ce326fce6329a7a126bf21ad2e60f0d",
+      "bytes": 28298
     },
     {
       "path": "apps/server/src/brainstorm/brainstormRpc.ts",
-      "sha256": "a7b58a96e3b629b2362b60a88cca27b6ec35d26ace8625a2d02de765053bb366",
-      "bytes": 2930
+      "sha256": "d484f9b97244e274e7fcf4669a88b57f16ed56d018166ecf428ac28c659cfafb",
+      "bytes": 7504
     },
     {
       "path": "apps/server/src/brainstorm/brainstormTurnNote.test.ts",
@@ -450,6 +449,66 @@
       "path": "apps/server/src/brainstorm/brainstormTurnNote.ts",
       "sha256": "652683559454e1df5079cf9175b9cbad1e5e1c04a05c33f07c63fe1b3753c05f",
       "bytes": 1897
+    },
+    {
+      "path": "apps/server/src/brainstorm/buildRecord.ts",
+      "sha256": "a81113ed5ac9124d064bcc862a112efcaa6a17132bdfceaa33759ce80c487db0",
+      "bytes": 10022
+    },
+    {
+      "path": "apps/server/src/brainstorm/checkBuild.test.ts",
+      "sha256": "0435c7d68011ccb89b28d0b0ed1874e98ad8118e53b9476168dd6c034e134bad",
+      "bytes": 14301
+    },
+    {
+      "path": "apps/server/src/brainstorm/checkBuild.ts",
+      "sha256": "7c041808c0f7bffc8931c04374565160c9c0f819262d9be75027477d07843481",
+      "bytes": 18341
+    },
+    {
+      "path": "apps/server/src/brainstorm/designCapture.test.ts",
+      "sha256": "a6e7e5c0cd88bea26e006c094c201f672e0f0dcd44c272807143ace3efd0610e",
+      "bytes": 9753
+    },
+    {
+      "path": "apps/server/src/brainstorm/designCompare.ts",
+      "sha256": "8f92b2f973f2b62080392809e650009358857d4a55199db282ddeb35f242f8a4",
+      "bytes": 7680
+    },
+    {
+      "path": "apps/server/src/brainstorm/designObserver.ts",
+      "sha256": "b74d07b3e4adf07d612e7e02b0a29caf30d7af202df731277978195f0b9a9922",
+      "bytes": 6246
+    },
+    {
+      "path": "apps/server/src/brainstorm/designSource.test.ts",
+      "sha256": "30dfc04b1c147e46f50ac4ad390e8238835c9391ffe65e3a75ca90a9d528d5f5",
+      "bytes": 9530
+    },
+    {
+      "path": "apps/server/src/brainstorm/designSource.ts",
+      "sha256": "bd9cb0d69001642cd3c88372f85d1ec3201dc412f675e16ab761211dc74d6a49",
+      "bytes": 10555
+    },
+    {
+      "path": "apps/server/src/brainstorm/magicPathPages.test.ts",
+      "sha256": "cd060103f622ebed18548ecfe531bf886344cb57ec458522854a36acf4ee24e9",
+      "bytes": 19564
+    },
+    {
+      "path": "apps/server/src/brainstorm/magicPathPages.ts",
+      "sha256": "7849ad0cbfadc561582726233e84f7df84ae527d8f6c81dc03f579678120687e",
+      "bytes": 20402
+    },
+    {
+      "path": "apps/server/src/brainstorm/magicPathProject.test.ts",
+      "sha256": "862fe289759c11c643dbd98b251ad04045972a3fc10e4e1b1f97aadb739fcfce",
+      "bytes": 4352
+    },
+    {
+      "path": "apps/server/src/brainstorm/magicPathProject.ts",
+      "sha256": "8aa7411d9f5b9d30cf1c7f84e32a31e19b4588e95cce3536546d54fa501eff43",
+      "bytes": 5980
     },
     {
       "path": "apps/server/src/enhancePromptBuilder.test.ts",
@@ -463,43 +522,38 @@
     },
     {
       "path": "apps/server/src/mcp/ExternalMcpHttp.test.ts",
-      "sha256": "aad57e608a3986ee5c636e0acd104fe2ddffe798668ebd20eb5d34544d563875",
-      "bytes": 18478
+      "sha256": "c54da2df9a204f57feb0ba490aa30611e6d096faa5c36159ccf66d0957a2314a",
+      "bytes": 18525
     },
     {
       "path": "apps/server/src/mcp/ExternalMcpHttp.ts",
-      "sha256": "70a5914fcf188fd17af9a4c9ff18385740a652088f1fbf9a64240d79dfd6d033",
-      "bytes": 14170
+      "sha256": "a95a072dc4d5d7dbf675b898b6bec09febb02e6ea33ad308257acb6b862d446d",
+      "bytes": 15238
     },
     {
       "path": "apps/server/src/mcp/ExternalMcpService.test.ts",
-      "sha256": "7e5a81300eabe01f1b313d0bb1f43b548a817670317b7c2239888783c7c891f7",
-      "bytes": 14715
+      "sha256": "76c97192c3e523872f092ca061cccb61ab3cab237aa0106c6a01fa7f7214a2bd",
+      "bytes": 18657
     },
     {
       "path": "apps/server/src/mcp/ExternalMcpService.ts",
-      "sha256": "f8b58133136666a5ff5bf90709af9ef08b2432491c6123fe5febb4727ddd9b5e",
-      "bytes": 38820
+      "sha256": "ef53804e5bd49f255e645594ebe0095b77b85cb2d4dc41b9c834fe5f9f1b7e77",
+      "bytes": 42745
     },
     {
       "path": "apps/server/src/mcp/toolkits/brainstorm/handlers.test.ts",
-      "sha256": "dde64f0df3a4b22b64aca3a37807d6a204ce8e5bc3248a936d7002177532fc6a",
-      "bytes": 6308
+      "sha256": "1b3dd7fcbf247e516b80f2f24b677ce47dfe7a14ec7973dccad92e279de012fc",
+      "bytes": 5476
     },
     {
       "path": "apps/server/src/mcp/toolkits/brainstorm/handlers.ts",
-      "sha256": "4b454e7730a63949c4112e6cd8c909ea149bfc9befe786cbaa50a0e407fe10b9",
-      "bytes": 7314
-    },
-    {
-      "path": "apps/server/src/mcp/toolkits/brainstorm/ideaOps.ts",
-      "sha256": "04946f73dc0e9fd6b4da1c969a458332591e2e049fa7f435abcf85176c069c6f",
-      "bytes": 5270
+      "sha256": "42c9a2ad674a745fdcbf64d35514d28c8d1e2ddc643eff233bdc0ea13a895b67",
+      "bytes": 9634
     },
     {
       "path": "apps/server/src/mcp/toolkits/brainstorm/tools.ts",
-      "sha256": "069ac0075036187ed7364bb0895cf00a72805dca041b9eca5fb3553b35a2b390",
-      "bytes": 4343
+      "sha256": "e85d44b4a34a6271cfb2df4f097f596e572538549c03280e205a65710595b1e8",
+      "bytes": 6338
     },
     {
       "path": "apps/server/src/omnitrixConfig.test.ts",
@@ -788,13 +842,13 @@
     },
     {
       "path": "apps/web/src/brainstormStore.test.ts",
-      "sha256": "48b7d0daaf52a9694ab522d983a2fb9c4835125c95e22190b8f7ff87ef15ad3c",
-      "bytes": 7112
+      "sha256": "5897611b11d619c9b38395930b00c19f3e6bd3d1e0131100db1196e2d7581a54",
+      "bytes": 6845
     },
     {
       "path": "apps/web/src/brainstormStore.ts",
-      "sha256": "29bba7d01351c02f01cade861ce4ec23b66a821f7cdd8531a141b439e570376b",
-      "bytes": 21136
+      "sha256": "f049c6e6e9c679248b0719b6787897eb5451e564349664b934a01019f6bd606e",
+      "bytes": 18531
     },
     {
       "path": "apps/web/src/browser/BrainstormBrowserHost.test.ts",
@@ -837,24 +891,19 @@
       "bytes": 989
     },
     {
-      "path": "apps/web/src/components/brainstorm/BoardCanvas.tsx",
-      "sha256": "9531634595d84c49cc21bd2a47d882b9d44e709e07c8c46fcf10a3ed5d2942ad",
-      "bytes": 48105
-    },
-    {
-      "path": "apps/web/src/components/brainstorm/BoardNodes.tsx",
-      "sha256": "3c3b015de0c6c0e1e4dcab79aaa8f5da3ab20bdb26bd4ae742fb80ef3942af16",
-      "bytes": 15824
-    },
-    {
       "path": "apps/web/src/components/brainstorm/BoardPromptBar.tsx",
-      "sha256": "637375985b5e938a668854945273a443f6e6866136ab8a1fa167be4a23e90e1a",
-      "bytes": 10445
+      "sha256": "562243ebc6dddba64c47fc4527f34861c4cbc0a65d41a1ee50fdd3db73c342a4",
+      "bytes": 9594
     },
     {
       "path": "apps/web/src/components/brainstorm/BrainstormArtifactsTray.tsx",
-      "sha256": "48e2854377d416ad8c048fed117644f7bf69d153e2edde9d73c0e37c7fdd55a5",
-      "bytes": 23926
+      "sha256": "a54793a3e5e2ec5d55a6edd5d8a8cbf170e99fb1ad4f7e94c559da5dd26dfc1a",
+      "bytes": 23911
+    },
+    {
+      "path": "apps/web/src/components/brainstorm/BrainstormBriefPanel.tsx",
+      "sha256": "bf3c08b9e94ee0f89189ef17c2100cdd5cb33613cb664fc9125a69a4518aa937",
+      "bytes": 7995
     },
     {
       "path": "apps/web/src/components/brainstorm/BrainstormChatDock.tsx",
@@ -863,13 +912,18 @@
     },
     {
       "path": "apps/web/src/components/brainstorm/BrainstormComposerChip.tsx",
-      "sha256": "360bfa526e5e2031e7785bced625f0b6c7e7a172fc536deaa56e58b2a23e2cce",
-      "bytes": 2883
+      "sha256": "574a828dc17fdf6ac39a978de5ea06b2e346e78934e1f753daaebc36eb2b6134",
+      "bytes": 3112
+    },
+    {
+      "path": "apps/web/src/components/brainstorm/BrainstormConnectPanel.tsx",
+      "sha256": "1a49d2099b11d53e2b828c127505b8f3dec698e65669e5d704392748b7023a7b",
+      "bytes": 12902
     },
     {
       "path": "apps/web/src/components/brainstorm/BrainstormGuide.tsx",
-      "sha256": "74de7c3cb338dee0195f988c15a98167ab96c032e530c995889e33317464d1cc",
-      "bytes": 12599
+      "sha256": "ac0d9ae0c468656c6769cb935aec9a5218a415a2b7063e77077431946f07e85b",
+      "bytes": 13463
     },
     {
       "path": "apps/web/src/components/brainstorm/BrainstormHeaderButton.tsx",
@@ -877,14 +931,19 @@
       "bytes": 1636
     },
     {
+      "path": "apps/web/src/components/brainstorm/BrainstormMapPanel.tsx",
+      "sha256": "321f2172a4430ef3ace2041261b07a40b59f7c6706c4104833dfebd18a02b680",
+      "bytes": 11772
+    },
+    {
       "path": "apps/web/src/components/brainstorm/BrainstormPanel.tsx",
-      "sha256": "435549c78b88a94789bc9a4eb543a17643648e59168d83837221e1650728c171",
-      "bytes": 30338
+      "sha256": "f3a9b45f12d7e2e0db4f9028cf121b491d5fc4a1f5eb4bca829d509d8575b528",
+      "bytes": 35913
     },
     {
       "path": "apps/web/src/components/brainstorm/BrainstormPopup.tsx",
-      "sha256": "54b2ae3b2df55d691ce2d599e4b5d9ce9855e195ca3cb47de653e2a76ee88c4d",
-      "bytes": 52262
+      "sha256": "ae99d9b60cc7370b3cd0d0de9d225f36f275d93cc8565878c2d98a2bb6ca8def",
+      "bytes": 46219
     },
     {
       "path": "apps/web/src/components/brainstorm/BrainstormSurface.tsx",
@@ -897,14 +956,19 @@
       "bytes": 3359
     },
     {
-      "path": "apps/web/src/components/brainstorm/HandoffBar.tsx",
-      "sha256": "faf5348d447a079285c23585b6dd28d0b3c424fdd5c2a08615f1c485483adb6f",
-      "bytes": 2449
+      "path": "apps/web/src/components/brainstorm/BuildPanel.tsx",
+      "sha256": "252f6bd94909d84c348f8718907d750660b240ab5ed2a197abbd76503ad2bf90",
+      "bytes": 12118
     },
     {
-      "path": "apps/web/src/components/brainstorm/SendToMenu.tsx",
-      "sha256": "4962a0beea107b90fcaa84c1d6812a7eef849c8bf845ea2b88c63c74d90a8659",
-      "bytes": 1556
+      "path": "apps/web/src/components/brainstorm/DesignCheckList.tsx",
+      "sha256": "78e3a5294f9c41706e4e4d0971e6ee02c4574dfbc4740f130fd10291be1a9624",
+      "bytes": 1274
+    },
+    {
+      "path": "apps/web/src/components/brainstorm/HandoffBar.tsx",
+      "sha256": "3c014720370575bc09a56a6c48dac74a8d2b15359d8247729eeafd1d9698c9a2",
+      "bytes": 8632
     },
     {
       "path": "apps/web/src/components/brainstorm/boardImages.ts",
@@ -912,24 +976,24 @@
       "bytes": 2103
     },
     {
+      "path": "apps/web/src/components/brainstorm/boardMarks.test.ts",
+      "sha256": "158d51f4d0326683f37606fb9fffa577db9c819362742d971873516a2a4380a2",
+      "bytes": 1398
+    },
+    {
+      "path": "apps/web/src/components/brainstorm/boardMarks.ts",
+      "sha256": "c595ad5c98218b042b5c7772da55ebefdabb300e255783c83b0064e7f2a35634",
+      "bytes": 3960
+    },
+    {
       "path": "apps/web/src/components/brainstorm/boardPrompts.test.ts",
-      "sha256": "1b4f936ffbf6a6ce983007b97a7462bb2e758684f134f2e5a775f6c01b559219",
-      "bytes": 488
+      "sha256": "bb560487ff81e33b9411286280199b9db2b42854386186eed85a1469876f7d4a",
+      "bytes": 490
     },
     {
       "path": "apps/web/src/components/brainstorm/boardPrompts.ts",
-      "sha256": "4a04144c211965d883db38fdefe45b50068ce009a382dc50edcfc4d8880e8c3e",
-      "bytes": 5170
-    },
-    {
-      "path": "apps/web/src/components/brainstorm/boardTransfer.test.ts",
-      "sha256": "097e65a1945895e752333366165689f151b47fd1fe667e0aa12f73487b8397e4",
-      "bytes": 2435
-    },
-    {
-      "path": "apps/web/src/components/brainstorm/boardTransfer.ts",
-      "sha256": "1773cff2da90f8438b03c9c85caddfe12fc58be661abee9ac81ae32a828128d1",
-      "bytes": 2386
+      "sha256": "be6607d59de66c319e1f66eade5b94e0a195d30434d6bc787354cf37bf4b2dde",
+      "bytes": 3295
     },
     {
       "path": "apps/web/src/components/brainstorm/brainstormBoards.test.ts",
@@ -940,6 +1004,16 @@
       "path": "apps/web/src/components/brainstorm/brainstormBoards.ts",
       "sha256": "120e209b8b9baf135940d9987554a63cfc00f455aad591a0c8052e4f25016a63",
       "bytes": 6797
+    },
+    {
+      "path": "apps/web/src/components/brainstorm/brainstormMap.test.ts",
+      "sha256": "eb78ca6f1e8edbc2a909b398ee7b64c7762d47b6a641b21b6692c7340076f671",
+      "bytes": 3872
+    },
+    {
+      "path": "apps/web/src/components/brainstorm/brainstormMap.ts",
+      "sha256": "8475b475a0941e60d924bc2d62e07eab623557c69018e53860928cdacc840ed5",
+      "bytes": 1805
     },
     {
       "path": "apps/web/src/components/brainstorm/brainstormPopupStore.ts",
@@ -977,24 +1051,29 @@
       "bytes": 1842
     },
     {
+      "path": "apps/web/src/components/brainstorm/designCheck.ts",
+      "sha256": "2fdf6f4f14258a28b7f0caeab3d64b7ab1aa16c33008a6e7ebb479eee4a61dbf",
+      "bytes": 2678
+    },
+    {
       "path": "apps/web/src/components/brainstorm/handoff.test.ts",
-      "sha256": "911fe006b88671bb84bd163454fe223919fdd24bb61d770b59bdb3fcb7f850cb",
-      "bytes": 3351
+      "sha256": "7c83a902500dc1acdfa5a9f03db299b43d5455fc909008e63f741929f4dd72fa",
+      "bytes": 4146
     },
     {
       "path": "apps/web/src/components/brainstorm/handoff.ts",
-      "sha256": "7c7b8264762e583a773425bc065c127a71b6818a0fe7af658da4883cc8e1ad39",
-      "bytes": 6971
-    },
-    {
-      "path": "apps/web/src/components/brainstorm/useBoards.ts",
-      "sha256": "fa4a3426d9387f9505d88561ad3b007997cdfc01bedda6a6605bf151c8264e33",
-      "bytes": 2962
+      "sha256": "c0b8d0914b2c8519673156a29015e09ad3941ed88041004a5f00884542d5182d",
+      "bytes": 9328
     },
     {
       "path": "apps/web/src/components/brainstorm/useBrainstormChat.ts",
       "sha256": "e9bd4ce464beade6a10ce098bc3628f584966f597226fc94f2a137ae55d02581",
       "bytes": 4832
+    },
+    {
+      "path": "apps/web/src/components/brainstorm/useBrainstormData.ts",
+      "sha256": "3e50b6e3167ed8fdd3f3020ac2706bd779bc503bee7bd4813bacb4519ffc3d03",
+      "bytes": 997
     },
     {
       "path": "apps/web/src/components/brainstorm/useBrainstormScope.ts",
@@ -1005,6 +1084,11 @@
       "path": "apps/web/src/components/brainstorm/useMagicPath.ts",
       "sha256": "b88995375035714a66a55d2957238e38e8d362427f726e0e6806433538b70636",
       "bytes": 3674
+    },
+    {
+      "path": "apps/web/src/components/brainstorm/useMagicPathMap.ts",
+      "sha256": "4fc3f6538aeefc69a03f06cad969b150cfdaf6fa833586ef1cbdfd045594fe00",
+      "bytes": 2578
     },
     {
       "path": "apps/web/src/components/brainstorm/useOpenBrainstormChat.ts",
@@ -1468,8 +1552,8 @@
     },
     {
       "path": "apps/web/src/components/settings/omnitrix/omnitrixFeatures.ts",
-      "sha256": "7719946b2ec19f1f9474261b46c844796ecfe9d9f8aaedbf3c010bfdbd651af8",
-      "bytes": 41868
+      "sha256": "1746395edd3c2aaa5676bdbc16dfbc7db824c4db0a6deb2927067f13cb8e2b27",
+      "bytes": 41880
     },
     {
       "path": "apps/web/src/components/settings/omnitrix/omnitrixWalkthroughStore.test.ts",
@@ -1788,8 +1872,8 @@
     },
     {
       "path": "docs/user/brainstorm.md",
-      "sha256": "807a8bd327e682b0704bdd0cc372a58a959bb49d2f9cc6c64e6069e6b66ca7e2",
-      "bytes": 7098
+      "sha256": "4109334e66854494ef7ac3b0a7c2713ba35408d9ba4d15c8025169af9aeae671",
+      "bytes": 9883
     },
     {
       "path": "docs/user/tester.md",
@@ -1818,8 +1902,8 @@
     },
     {
       "path": "packages/contracts/src/brainstorm.ts",
-      "sha256": "685dde2aead5038d4b1a41767fc9cb29cc9304fc910b1badbbd1737e55e7c01c",
-      "bytes": 7401
+      "sha256": "dc36f9f6dcaebe9076279d37e682023cef52e3263c2b1849269e1a59086af183",
+      "bytes": 16046
     },
     {
       "path": "packages/contracts/src/externalMcp.ts",
@@ -2028,13 +2112,18 @@
     },
     {
       "path": "packages/shared/src/brainstormBoard.test.ts",
-      "sha256": "8f26b3b87be1822e5a1ecc5a4f95f972a34e4a85ef60bf7cd8330f37c9030b9e",
-      "bytes": 3889
+      "sha256": "3a386cd6276774181edac8c9826a90dda035b03cce7a6d9b533efdb7a10d9041",
+      "bytes": 1810
     },
     {
       "path": "packages/shared/src/brainstormBoard.ts",
-      "sha256": "98928953edf2bad14372ec3278031e3fcbc991f29c146cd6b3765d30e9e88ce6",
-      "bytes": 13238
+      "sha256": "2ecdecb7fbfeeb84cc229cf12320524bf225bac0fceb467544c7652b5e7929c5",
+      "bytes": 5124
+    },
+    {
+      "path": "packages/shared/src/brainstormPages.ts",
+      "sha256": "e879a0b6a052e73305b6a3d37ca6240fe56d1eddf63edb1d72f8c470e2d35373",
+      "bytes": 4939
     },
     {
       "path": "packages/shared/src/enhancePromptTokens.test.ts",

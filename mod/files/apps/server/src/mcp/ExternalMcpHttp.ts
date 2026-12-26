@@ -9,6 +9,11 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { ExternalMcpId } from "@t3tools/contracts";
 
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
+import {
+  DesignObserver,
+  type DesignObserverShape,
+  isObservedTool,
+} from "../brainstorm/designObserver.ts";
 import { requestUrl } from "../requestUrl.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import {
@@ -103,15 +108,18 @@ function renderOAuthCompletionHtml(input: {
 </html>`;
 }
 
-function extractMcpToolCallName(bodyBytes: Uint8Array | undefined): string | null {
+function extractMcpToolCall(
+  bodyBytes: Uint8Array | undefined,
+): { readonly name: string; readonly args: unknown } | null {
   if (!bodyBytes || bodyBytes.byteLength === 0) return null;
   try {
     const parsed = JSON.parse(new TextDecoder().decode(bodyBytes)) as {
       method?: unknown;
-      params?: { name?: unknown };
+      params?: { name?: unknown; arguments?: unknown };
     };
     if (parsed.method === "tools/call") {
-      return typeof parsed.params?.name === "string" ? parsed.params.name : "tool";
+      const name = typeof parsed.params?.name === "string" ? parsed.params.name : "tool";
+      return { name, args: parsed.params?.arguments };
     }
     return null;
   } catch {
@@ -204,7 +212,9 @@ export function makeRouteLayer(options: ExternalMcpProxyOptions = {}) {
     });
   });
 
-  const handleProxyRequest = Effect.fn("ExternalMcpHttp.handleProxyRequest")(function* () {
+  const handleProxyRequest = Effect.fn("ExternalMcpHttp.handleProxyRequest")(function* (
+    observer: DesignObserverShape,
+  ) {
     const request = yield* HttpServerRequest.HttpServerRequest;
     // Same browser-isolation invariant as `/mcp`: never accept cross-origin browser calls.
     if (request.headers.origin !== undefined) {
@@ -248,7 +258,8 @@ export function makeRouteLayer(options: ExternalMcpProxyOptions = {}) {
             Effect.orElseSucceed(() => undefined),
           );
 
-    const toolCallName = extractMcpToolCallName(bodyBytes);
+    const toolCall = extractMcpToolCall(bodyBytes);
+    const toolCallName = toolCall?.name ?? null;
     const threadId = scope.thread.threadId;
     const reqSessionId = request.headers["mcp-session-id"];
     const affinityCookie = reqSessionId
@@ -296,7 +307,9 @@ export function makeRouteLayer(options: ExternalMcpProxyOptions = {}) {
       let upstreamRes = yield* sendUpstream(tokenResult.success);
       if (upstreamRes.status === 401) {
         // Consume/cancel the 401 body before retrying with a fresh token.
-        yield* Effect.promise(() => upstreamRes.body?.cancel().catch(() => undefined) ?? Promise.resolve());
+        yield* Effect.promise(
+          () => upstreamRes.body?.cancel().catch(() => undefined) ?? Promise.resolve(),
+        );
         const refreshed = yield* service
           .getAccessToken(rawId, { forceRefresh: true })
           .pipe(Effect.result);
@@ -318,7 +331,13 @@ export function makeRouteLayer(options: ExternalMcpProxyOptions = {}) {
         if (val) outHeaders[key] = val;
       }
 
-      if (upstreamRes.body && (outHeaders["content-type"] ?? "").includes("text/event-stream")) {
+      // A design's answer is read whole, and noted before the AI is handed it.
+      const keep = upstreamRes.ok && toolCall !== null && isObservedTool(toolCall.name);
+      if (
+        !keep &&
+        upstreamRes.body &&
+        (outHeaders["content-type"] ?? "").includes("text/event-stream")
+      ) {
         const sseStream = Stream.fromReadableStream({
           evaluate: () => upstreamRes.body!,
           onError: (cause) =>
@@ -345,6 +364,14 @@ export function makeRouteLayer(options: ExternalMcpProxyOptions = {}) {
         try: async () => new Uint8Array(await upstreamRes.arrayBuffer()),
         catch: () => new ExternalMcpError({ detail: "Failed to read upstream MCP response body." }),
       }).pipe(Effect.orElseSucceed(() => new Uint8Array()));
+      if (keep) {
+        yield* observer.observe({
+          threadId,
+          tool: toolCall.name,
+          args: toolCall.args,
+          response: new TextDecoder().decode(responseBytes),
+        });
+      }
       if (toolCallName) {
         yield* service.recordToolEnd(rawId, threadId);
       }
@@ -356,7 +383,9 @@ export function makeRouteLayer(options: ExternalMcpProxyOptions = {}) {
       Effect.onInterrupt(() =>
         Effect.sync(() => {
           abortController.abort();
-        }).pipe(Effect.andThen(toolCallName ? service.recordToolEnd(rawId, threadId) : Effect.void)),
+        }).pipe(
+          Effect.andThen(toolCallName ? service.recordToolEnd(rawId, threadId) : Effect.void),
+        ),
       ),
       Effect.catch((error) =>
         (toolCallName ? service.recordToolEnd(rawId, threadId) : Effect.void).pipe(
@@ -373,11 +402,18 @@ export function makeRouteLayer(options: ExternalMcpProxyOptions = {}) {
     );
   });
 
-  return Layer.mergeAll(
-    HttpRouter.add("GET", EXTERNAL_MCP_CALLBACK_PATH, handleOAuthCallback),
-    HttpRouter.add("POST", `${EXTERNAL_MCP_PROXY_PREFIX}/*`, handleProxyRequest),
-    HttpRouter.add("GET", `${EXTERNAL_MCP_PROXY_PREFIX}/*`, handleProxyRequest),
-    HttpRouter.add("DELETE", `${EXTERNAL_MCP_PROXY_PREFIX}/*`, handleProxyRequest),
+  // The observer is read while the routes are built: what is provided to a route layer is not
+  // in scope while one of its requests runs.
+  return Layer.unwrap(
+    Effect.map(Effect.service(DesignObserver), (observer) => {
+      const proxy = () => handleProxyRequest(observer);
+      return Layer.mergeAll(
+        HttpRouter.add("GET", EXTERNAL_MCP_CALLBACK_PATH, handleOAuthCallback),
+        HttpRouter.add("POST", `${EXTERNAL_MCP_PROXY_PREFIX}/*`, proxy),
+        HttpRouter.add("GET", `${EXTERNAL_MCP_PROXY_PREFIX}/*`, proxy),
+        HttpRouter.add("DELETE", `${EXTERNAL_MCP_PROXY_PREFIX}/*`, proxy),
+      );
+    }),
   );
 }
 

@@ -154,13 +154,6 @@ interface BrainstormStoreState {
   readonly setAttached: (chatKey: string, attached: boolean, title: string) => void;
   /** Gives a chat its first board of its own. */
   readonly startChatCanvas: (chatKey: string, title: string) => void;
-  /** Puts a board on another level, optionally leaving it where it was too. */
-  readonly transferBoard: (
-    fromKey: string,
-    toKey: string,
-    boardId: string,
-    options: { readonly keep: boolean; readonly title?: string },
-  ) => void;
   /** The first-time guide has been on screen, so it now only opens when asked for. */
   readonly guideSeen: boolean;
   readonly markGuideSeen: () => void;
@@ -170,9 +163,6 @@ interface BrainstormStoreState {
   /** Guide steps the user has already done, anywhere. They tick themselves and never lock anything. */
   readonly stepsDone: ReadonlyArray<string>;
   readonly markStep: (id: string) => void;
-  /** Which surface of the pop-up opens: MagicPath or the notes board. */
-  readonly surface: "board" | "notes";
-  readonly setSurface: (surface: "board" | "notes") => void;
   readonly sessionMode: BrainstormSessionMode;
   readonly urlByProjectKey: Readonly<Record<string, string>>;
   readonly boardsByProjectKey: Readonly<Record<string, BrainstormProjectBoardsState>>;
@@ -227,8 +217,6 @@ export const useBrainstormStore = create<BrainstormStoreState>()(
         set((state) =>
           state.stepsDone.includes(id) ? state : { stepsDone: [...state.stepsDone, id] },
         ),
-      surface: "board",
-      setSurface: (surface) => set({ surface }),
       watchProject: (projectKey, target) =>
         set((state) =>
           state.watchedProjects[projectKey]
@@ -273,44 +261,6 @@ export const useBrainstormStore = create<BrainstormStoreState>()(
         get().addBoard(chatKey, { kind: "magicpath", title: "MagicPath" });
         get().setAttached(chatKey, true, title);
       },
-      transferBoard: (fromKey, toKey, boardId, options) =>
-        set((state) => {
-          const from = readScope(state.boardsByProjectKey, state.urlByProjectKey, fromKey);
-          const board = from.boards.find((entry) => entry.id === boardId);
-          if (!board || fromKey === toKey) return state;
-          // A project canvas nobody has saved yet must not gain the blank default beside it.
-          const to =
-            state.boardsByProjectKey[toKey] ??
-            (state.urlByProjectKey[toKey]
-              ? readScope(state.boardsByProjectKey, state.urlByProjectKey, toKey)
-              : { boards: [], activeBoardId: "" });
-          const same = to.boards.find((entry) => entry.url === board.url);
-          const titles = new Set(to.boards.map((entry) => entry.title));
-          let title = board.title;
-          for (let index = 2; titles.has(title); index += 1) title = `${board.title} ${index}`;
-          const added = same ?? { ...board, id: makeBoardId(board.kind), title };
-          const next = { ...state.boardsByProjectKey };
-          next[toKey] = {
-            ...to,
-            boards: same ? to.boards : [...to.boards, added],
-            activeBoardId: added.id,
-            ...(parseScopeKey(toKey).threadId === null || options.title === undefined
-              ? {}
-              : { attached: to.attached ?? true, title: options.title.slice(0, 200) }),
-          };
-          const isChat = parseScopeKey(fromKey).threadId !== null;
-          // The project always keeps one board; a chat may give up its last.
-          if (!options.keep && (isChat || from.boards.length > 1)) {
-            const remaining = from.boards.filter((entry) => entry.id !== boardId);
-            next[fromKey] = {
-              ...from,
-              boards: remaining,
-              activeBoardId:
-                from.activeBoardId === boardId ? (remaining[0]?.id ?? "") : from.activeBoardId,
-            };
-          }
-          return { boardsByProjectKey: next };
-        }),
       sessionMode: "dedicated",
       urlByProjectKey: {},
       boardsByProjectKey: {},
@@ -501,8 +451,7 @@ export const useBrainstormStore = create<BrainstormStoreState>()(
       setTrayOpen: (trayOpen) => set({ trayOpen }),
       setTrayTab: (trayTab) => set({ trayTab }),
       // The board has to be on screen for the action to run, so sending something shows it.
-      setPendingAction: (pendingAction) =>
-        set(pendingAction === null ? { pendingAction } : { pendingAction, surface: "board" }),
+      setPendingAction: (pendingAction) => set({ pendingAction }),
       consumePendingAction: (threadRef) => {
         const current = get().pendingAction;
         if (
@@ -523,7 +472,6 @@ export const useBrainstormStore = create<BrainstormStoreState>()(
         guideSeen: state.guideSeen,
         hiddenHandoffs: state.hiddenHandoffs,
         stepsDone: state.stepsDone,
-        surface: state.surface,
         sessionMode: state.sessionMode,
         urlByProjectKey: state.urlByProjectKey,
         boardsByProjectKey: state.boardsByProjectKey,

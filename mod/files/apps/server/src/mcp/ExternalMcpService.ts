@@ -141,7 +141,11 @@ export interface ExternalMcpServiceShape {
     readonly iss?: string;
     readonly error?: string;
     readonly errorDescription?: string;
-  }) => Effect.Effect<{ readonly ok: boolean; readonly displayName: string; readonly message: string }>;
+  }) => Effect.Effect<{
+    readonly ok: boolean;
+    readonly displayName: string;
+    readonly message: string;
+  }>;
   readonly disconnect: (id: ExternalMcpId) => Effect.Effect<ExternalMcpListResult>;
   readonly setProviderAccess: (input: {
     readonly id: ExternalMcpId;
@@ -153,6 +157,12 @@ export interface ExternalMcpServiceShape {
     options?: { readonly forceRefresh?: boolean },
   ) => Effect.Effect<string | null, ExternalMcpError>;
   readonly testConnection: (id: ExternalMcpId) => Effect.Effect<ExternalMcpTestResult>;
+  /** Runs one tool as the signed-in account, with no model turn. Calls run one at a time. */
+  readonly callTool: (
+    id: ExternalMcpId,
+    name: string,
+    args: Readonly<Record<string, unknown>>,
+  ) => Effect.Effect<unknown, ExternalMcpError>;
   readonly resolveSessionServers: (input: {
     readonly providerInstanceId: string;
     readonly proxyOrigin: string;
@@ -415,11 +425,29 @@ export function extractCookiePairsFromResponse(res: Response): string | null {
   return pairs.length > 0 ? pairs.join("; ") : null;
 }
 
-async function probeMcpTools(input: {
-  readonly descriptor: ExternalMcpDescriptor;
-  readonly token: string;
-  readonly fetchImpl: typeof fetch;
-}): Promise<ReadonlyArray<string>> {
+class McpHttpError extends Schema.TaggedError<McpHttpError>()("McpHttpError", {
+  status: Schema.Number,
+  detail: Schema.String,
+}) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+const isMcpHttpError = Schema.is(McpHttpError);
+
+type McpSend = (id: number, method: string, params: unknown) => Promise<unknown>;
+
+/** One MCP session: initialize, run the requests, and always close it. */
+async function withMcpSession<A>(
+  input: {
+    readonly descriptor: ExternalMcpDescriptor;
+    readonly token: string;
+    readonly fetchImpl: typeof fetch;
+    readonly timeoutMs: number;
+  },
+  run: (send: McpSend) => Promise<A>,
+): Promise<A> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     Accept: "application/json, text/event-stream",
@@ -441,7 +469,10 @@ async function probeMcpTools(input: {
     signal: AbortSignal.timeout(12_000),
   });
   if (!initRes.ok) {
-    throw new Error(`HTTP ${initRes.status} from ${input.descriptor.displayName}`);
+    throw new McpHttpError({
+      status: initRes.status,
+      detail: `HTTP ${initRes.status} from ${input.descriptor.displayName}`,
+    });
   }
   const sessionId = initRes.headers.get("mcp-session-id");
   const affinityCookie = extractCookiePairsFromResponse(initRes);
@@ -451,7 +482,7 @@ async function probeMcpTools(input: {
     ...(affinityCookie ? { Cookie: affinityCookie } : {}),
   };
 
-  // Streamable HTTP MCP servers expect notifications/initialized before tools/list.
+  // Streamable HTTP MCP servers expect notifications/initialized before anything else.
   await input
     .fetchImpl(input.descriptor.url, {
       method: "POST",
@@ -461,22 +492,33 @@ async function probeMcpTools(input: {
     })
     .catch(() => undefined);
 
-  try {
-    const toolsRes = await input.fetchImpl(input.descriptor.url, {
+  const send: McpSend = async (id, method, params) => {
+    const response = await input.fetchImpl(input.descriptor.url, {
       method: "POST",
       headers: sessionHeaders,
-      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
-      signal: AbortSignal.timeout(12_000),
+      body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+      signal: AbortSignal.timeout(input.timeoutMs),
     });
-    if (!toolsRes.ok) {
-      throw new Error(`tools/list failed with HTTP ${toolsRes.status}`);
+    if (!response.ok) {
+      throw new McpHttpError({
+        status: response.status,
+        detail: `${method} failed with HTTP ${response.status}`,
+      });
     }
-    const parsed = parseMcpJsonOrSsePayload(await toolsRes.text()) as {
-      result?: { tools?: ReadonlyArray<{ name?: unknown }> };
+    const parsed = parseMcpJsonOrSsePayload(await response.text()) as {
+      result?: unknown;
+      error?: { message?: unknown };
     } | null;
-    return (parsed?.result?.tools ?? [])
-      .map((tool) => (typeof tool.name === "string" ? tool.name : ""))
-      .filter((name) => name.length > 0);
+    if (parsed?.error) {
+      throw new Error(
+        typeof parsed.error.message === "string" ? parsed.error.message : `${method} failed`,
+      );
+    }
+    return parsed?.result;
+  };
+
+  try {
+    return await run(send);
   } finally {
     if (sessionId) {
       await input
@@ -488,6 +530,45 @@ async function probeMcpTools(input: {
         .catch(() => undefined);
     }
   }
+}
+
+/** A tool's answer as data: structured content, else the JSON in its text, out of `result`. */
+export function mcpToolData(result: unknown): unknown {
+  const answer = (result ?? {}) as {
+    isError?: boolean;
+    structuredContent?: unknown;
+    content?: ReadonlyArray<{ type?: unknown; text?: unknown }>;
+  };
+  const text = (answer.content ?? [])
+    .map((part) => (typeof part.text === "string" ? part.text : ""))
+    .join("");
+  if (answer.isError === true) throw new Error(text.trim().slice(0, 500) || "The tool failed.");
+  let data: unknown = answer.structuredContent;
+  if (data === undefined) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      return text;
+    }
+  }
+  return data !== null && typeof data === "object" && "result" in data
+    ? (data as { result: unknown }).result
+    : data;
+}
+
+async function probeMcpTools(input: {
+  readonly descriptor: ExternalMcpDescriptor;
+  readonly token: string;
+  readonly fetchImpl: typeof fetch;
+}): Promise<ReadonlyArray<string>> {
+  return withMcpSession({ ...input, timeoutMs: 12_000 }, async (send) => {
+    const result = (await send(2, "tools/list", {})) as
+      | { tools?: ReadonlyArray<{ name?: unknown }> }
+      | undefined;
+    return (result?.tools ?? [])
+      .map((tool) => (typeof tool.name === "string" ? tool.name : ""))
+      .filter((name) => name.length > 0);
+  });
 }
 
 function errorMessage(cause: unknown, fallback: string): string {
@@ -508,6 +589,7 @@ export const makeWithOptions = Effect.fn("ExternalMcpService.make")(function* (
     activityByProvider: new Map(),
   });
   const tokenLock = yield* Semaphore.make(1);
+  const callLock = yield* Semaphore.make(1);
 
   const readToken = Effect.fn("ExternalMcpService.readToken")(function* (id: ExternalMcpId) {
     const raw = yield* secretStore.get(secretKeyFor(id)).pipe(Effect.orElseSucceed(Option.none));
@@ -749,8 +831,7 @@ export const makeWithOptions = Effect.fn("ExternalMcpService.make")(function* (
     }
 
     const data = exchanged.success;
-    const accessToken =
-      typeof data["access_token"] === "string" ? data["access_token"].trim() : "";
+    const accessToken = typeof data["access_token"] === "string" ? data["access_token"].trim() : "";
     if (!accessToken) {
       const msg = "Token response did not contain an access token.";
       yield* setLastError(pending.id, msg);
@@ -1021,6 +1102,45 @@ export const makeWithOptions = Effect.fn("ExternalMcpService.make")(function* (
     });
   });
 
+  const callTool: ExternalMcpServiceShape["callTool"] = Effect.fn("ExternalMcpService.callTool")(
+    function* (id, name, args) {
+      const descriptor = EXTERNAL_MCP_DESCRIPTORS[id];
+      const signedOut = new ExternalMcpError({
+        detail: `Sign in to ${descriptor.displayName} first.`,
+      });
+      const attempt = (token: string) =>
+        Effect.tryPromise({
+          try: () =>
+            withMcpSession({ descriptor, token, fetchImpl, timeoutMs: 45_000 }, async (send) =>
+              mcpToolData(await send(2, "tools/call", { name, arguments: args })),
+            ),
+          catch: (cause) =>
+            new ExternalMcpError({
+              detail: errorMessage(cause, `${descriptor.displayName} did not answer.`),
+              cause,
+            }),
+        });
+      return yield* callLock.withPermits(1)(
+        Effect.gen(function* () {
+          const token = yield* getAccessToken(id);
+          if (token === null) return yield* signedOut;
+          return yield* attempt(token).pipe(
+            // Refused before the tool ran, so trying once more cannot repeat a change.
+            Effect.catchIf(
+              (error) => isMcpHttpError(error.cause) && error.cause.status === 401,
+              () =>
+                getAccessToken(id, { forceRefresh: true }).pipe(
+                  Effect.flatMap((fresh) =>
+                    fresh === null ? Effect.fail(signedOut) : attempt(fresh),
+                  ),
+                ),
+            ),
+          );
+        }),
+      );
+    },
+  );
+
   return ExternalMcpService.of({
     list,
     startAuth,
@@ -1029,6 +1149,7 @@ export const makeWithOptions = Effect.fn("ExternalMcpService.make")(function* (
     setProviderAccess,
     getAccessToken,
     testConnection,
+    callTool,
     resolveSessionServers,
     recordToolStart,
     recordToolEnd,

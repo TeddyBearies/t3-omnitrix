@@ -13,17 +13,25 @@ import {
   BrainCircuitIcon,
   CameraIcon,
   ExternalLinkIcon,
+  FileTextIcon,
   GlobeIcon,
   LayersIcon,
   Loader2Icon,
   MessageSquarePlusIcon,
   MonitorIcon,
+  PencilIcon,
   PlusIcon,
   RotateCwIcon,
-  StickyNoteIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useState, type FormEvent, type ReactElement, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 
 import { resolveAssetUrl } from "~/assets/assetUrls";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
@@ -43,9 +51,11 @@ import type { ArtifactItem } from "~/components/projectArtifacts";
 import { Button } from "~/components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { readComposerImageBytes } from "~/components/chat/composerAttachmentFiles";
 import { readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { isElectron } from "~/env";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { dataUrlToFile, readFileAsDataUrl } from "~/lib/imageCompression";
 import { cn } from "~/lib/utils";
 import { ensureLocalApi } from "~/localApi";
 import { useSidebarPendingFileDropStore } from "~/sidebarPendingFileDropStore";
@@ -57,6 +67,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import type { Project } from "~/types";
 import { toastManager } from "../ui/toast";
+import { numberedPicture } from "./boardMarks";
 import { BrainstormArtifactsTray } from "./BrainstormArtifactsTray";
 import { BRAINSTORM_BOARD_PRESETS } from "./brainstormBoards";
 import { readScope } from "./brainstormScopes";
@@ -106,11 +117,15 @@ interface BrainstormPanelProps {
   readonly visible: boolean;
   /** Where the page sits above the rest of the app. */
   readonly zIndex?: number;
-  /** Lets the tray put an artifact or clip on the notes board too. */
-  readonly onAddArtifactToNotes?: ((project: Project, item: ArtifactItem) => void) | undefined;
-  readonly onAddClipToNotes?: ((clip: DesktopOmnitrixClip) => void) | undefined;
-  /** Lets a snapshot of the page go straight onto the notes board. */
-  readonly onSnapshotToNotes?: ((base64: string) => Promise<void> | void) | undefined;
+  /** Lets the tray list an artifact or clip in the brief too. */
+  readonly onAddArtifactToBrief?: ((project: Project, item: ArtifactItem) => void) | undefined;
+  readonly onAddClipToBrief?: ((clip: DesktopOmnitrixClip) => void) | undefined;
+  /** Lets a snapshot of the page go straight into the brief. */
+  readonly onSnapshotToBrief?: ((base64: string) => Promise<void> | void) | undefined;
+  /** The started chat that marks drawn on the page are sent to, if there is one. */
+  readonly markupRef?: ScopedThreadRef | null | undefined;
+  /** The marks are now in that chat's message box. */
+  readonly onMarkedUp?: (() => void) | undefined;
 }
 
 /** The design surface of the pop-up: the MagicPath page, its address and its files. */
@@ -121,9 +136,11 @@ export function BrainstormPanel({
   projectId,
   visible,
   zIndex,
-  onAddArtifactToNotes,
-  onAddClipToNotes,
-  onSnapshotToNotes,
+  onAddArtifactToBrief,
+  onAddClipToBrief,
+  onSnapshotToBrief,
+  markupRef = null,
+  onMarkedUp,
 }: BrainstormPanelProps) {
   const gt = useGT();
   const scope = useBrainstormScope({ environmentId, projectId, threadRef });
@@ -163,7 +180,7 @@ export function BrainstormPanel({
     reportFailure: false,
   });
 
-  const [captureBusy, setCaptureBusy] = useState<"artifacts" | "chat" | "notes" | null>(null);
+  const [captureBusy, setCaptureBusy] = useState<"artifacts" | "chat" | "brief" | null>(null);
   const [trayBusyKey, setTrayBusyKey] = useState<string | null>(null);
   const [editingUrl, setEditingUrl] = useState(false);
   const [urlDraft, setUrlDraft] = useState(activeBoard.url);
@@ -443,16 +460,16 @@ export function BrainstormPanel({
     }
   };
 
-  const handleSnapshotToNotes = async () => {
-    if (!isElectron || !previewBridge || !onSnapshotToNotes) return;
-    setCaptureBusy("notes");
+  const handleSnapshotToBrief = async () => {
+    if (!isElectron || !previewBridge || !onSnapshotToBrief) return;
+    setCaptureBusy("brief");
     try {
       const artifact = await previewBridge.captureScreenshot(runtimeTabId);
-      await onSnapshotToNotes(await previewBridge.readArtifactBase64(artifact.path));
+      await onSnapshotToBrief(await previewBridge.readArtifactBase64(artifact.path));
     } catch (err) {
       toastManager.add({
         type: "error",
-        title: gt("Could not add the snapshot to the notes"),
+        title: gt("Could not add the snapshot to the brief"),
         description: err instanceof Error ? err.message : undefined,
       });
     } finally {
@@ -485,6 +502,126 @@ export function BrainstormPanel({
       });
     } finally {
       setCaptureBusy(null);
+    }
+  };
+
+  const [marking, setMarking] = useState(false);
+  /** The annotation tool open on a page, so it can be closed again. */
+  const marks = useRef<{ cancelled: boolean; readonly tabId: string } | null>(null);
+  const addPreviewAnnotation = useComposerDraftStore((state) => state.addPreviewAnnotation);
+  const addImage = useComposerDraftStore((state) => state.addImage);
+
+  const stopMarking = useStableCallback(() => {
+    const open = marks.current;
+    if (open === null) return;
+    open.cancelled = true;
+    marks.current = null;
+    setMarking(false);
+    void previewBridge?.cancelPickElement(open.tabId).catch(() => undefined);
+  });
+
+  // Leaving this page, or the board, puts the tool away.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the tool in the page when the page changes or goes away
+  useEffect(
+    () => () => {
+      if (marks.current?.tabId === runtimeTabId) stopMarking();
+    },
+    [runtimeTabId, stopMarking],
+  );
+
+  // Escape puts the tool away before it closes anything else on the board.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for Escape while marking
+  useEffect(() => {
+    if (!marking) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      stopMarking();
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, [marking, stopMarking]);
+
+  const handleMarkUp = async () => {
+    if (!previewBridge || !markupRef) return;
+    if (marks.current !== null) {
+      stopMarking();
+      return;
+    }
+    const tool = { cancelled: false, tabId: runtimeTabId };
+    marks.current = tool;
+    setMarking(true);
+    const close = () => {
+      if (marks.current !== tool) return;
+      marks.current = null;
+      setMarking(false);
+    };
+    try {
+      // The marks are looked over in the message box first, so the tool only offers Attach.
+      await previewBridge.setAnnotationSendEnabled(tool.tabId, false);
+      if (tool.cancelled) return;
+      const page = document.querySelector<
+        HTMLElement & { executeJavaScript: (code: string) => Promise<unknown> }
+      >(`[data-brainstorm-viewport="${CSS.escape(tool.tabId)}"] webview`);
+      // Key presses only reach the tool once the page itself has the focus.
+      page?.focus();
+      const result = await previewBridge.pickElement(tool.tabId);
+      if (!result || tool.cancelled) return;
+      close();
+      const { annotation } = result;
+
+      // The whole page with numbered marks; the tool's own crop if that cannot be made.
+      let picture = annotation.screenshot?.dataUrl ?? "";
+      let size = annotation.screenshot;
+      try {
+        const pageWidth = Number(await page?.executeJavaScript("window.innerWidth"));
+        if (!(pageWidth > 0)) throw new Error("No page width");
+        const shot = await previewBridge.captureScreenshot(tool.tabId);
+        const bytes = base64ToUint8Array(await previewBridge.readArtifactBase64(shot.path));
+        const numbered = await numberedPicture(
+          new Blob([Uint8Array.from(bytes)], { type: "image/png" }),
+          pageWidth,
+          annotation,
+        );
+        picture = await readFileAsDataUrl(numbered.picture);
+        size = {
+          dataUrl: picture,
+          width: numbered.width,
+          height: numbered.height,
+          cropRect: { x: 0, y: 0, width: numbered.width, height: numbered.height },
+        };
+      } catch {
+        // The tool's crop, if it took one, still goes with the note.
+      }
+
+      addPreviewAnnotation(markupRef, { ...annotation, screenshot: size });
+      if (picture !== "") {
+        const file = dataUrlToFile(picture, `board-marks-${annotation.id}.png`, "image/png");
+        await readComposerImageBytes(file);
+        addImage(markupRef, {
+          type: "image",
+          id: annotation.id,
+          name: file.name,
+          mimeType: file.type,
+          sizeBytes: file.size,
+          previewUrl: picture,
+          file,
+        });
+      }
+      onMarkedUp?.();
+      toastManager.add({
+        type: "success",
+        title: gt("Your marks are in the message box"),
+        description: gt("Press send when you are ready."),
+      });
+    } catch (err) {
+      toastManager.add({
+        type: "error",
+        title: gt("Could not mark up the page"),
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      close();
     }
   };
 
@@ -626,10 +763,10 @@ export function BrainstormPanel({
                   <CameraIcon />
                   <T>Save to the project's artifacts</T>
                 </MenuItem>
-                {onSnapshotToNotes ? (
-                  <MenuItem onClick={() => void handleSnapshotToNotes()}>
-                    <StickyNoteIcon />
-                    <T>Add to the notes</T>
+                {onSnapshotToBrief ? (
+                  <MenuItem onClick={() => void handleSnapshotToBrief()}>
+                    <FileTextIcon />
+                    <T>Add to the brief</T>
                   </MenuItem>
                 ) : null}
                 {chatRef ? (
@@ -640,6 +777,20 @@ export function BrainstormPanel({
                 ) : null}
               </MenuPopup>
             </Menu>
+          ) : null}
+
+          {isElectron && markupRef ? (
+            <Hint text={gt("Draw on the page and send it to the AI. Uses no MagicPath calls.")}>
+              <Button
+                size="xs"
+                variant={marking ? "secondary" : "ghost"}
+                aria-pressed={marking}
+                onClick={() => void handleMarkUp()}
+              >
+                <PencilIcon className="size-3.5" />
+                {marking ? <T>Stop marking</T> : <T>Mark up</T>}
+              </Button>
+            </Hint>
           ) : null}
 
           <Button
@@ -770,8 +921,8 @@ export function BrainstormPanel({
             onIdeateArtifact={chatRef ? handleIdeateArtifact : undefined}
             onDropClip={handleDropClip}
             onClipToChat={chatRef ? handleClipToChat : undefined}
-            onAddArtifactToNotes={onAddArtifactToNotes}
-            onAddClipToNotes={onAddClipToNotes}
+            onAddArtifactToBrief={onAddArtifactToBrief}
+            onAddClipToBrief={onAddClipToBrief}
             boardFolder={brainstormSnapshotFolder(snapshotScope)}
             chatRef={chatRef}
             scopeLabel={snapshotScope === "project" ? gt("This board") : gt("This chat")}
