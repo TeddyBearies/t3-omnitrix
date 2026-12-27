@@ -4,6 +4,7 @@ import { T, useGT } from "gt-react";
 import { ExternalLinkIcon, XIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { keepClearOfWatch } from "~/components/omnitrix/omnitrixKeepClear";
 import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
@@ -33,7 +34,7 @@ export function BrainstormChatDock({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync, react/set-state-in-effect -- the chat must render after the transition commits
   useEffect(() => setMounted(threadId), [threadId]);
   return (
-    <div data-side-chat-pane={threadId} className="flex h-full min-h-0 flex-col">
+    <div data-side-chat-pane={threadId} className="relative flex h-full min-h-0 flex-col">
       <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
         <span className="min-w-0 flex-1 truncate text-xs font-medium">
           {shell?.title ?? gt("Chat")}
@@ -77,6 +78,12 @@ export function BrainstormChatDock({
           <T>Opening the chat…</T>
         </p>
       )}
+      {/* The message box sits along the bottom; the watch waits above it. */}
+      <span
+        ref={keepClearOfWatch}
+        aria-hidden
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-32"
+      />
     </div>
   );
 }

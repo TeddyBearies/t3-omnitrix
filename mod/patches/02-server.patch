@@ -636,10 +636,10 @@ index 37f09c8c8223d17285e6ef702307bba3d035d19f..1429b9f85814bbd8d2d7654cf2204912
          Schema.Boolean.annotate({
            description: "Default false. True only to see the page.",
 diff --git a/apps/server/src/observability/RpcInstrumentation.ts b/apps/server/src/observability/RpcInstrumentation.ts
-index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..df02e410f3fbae58ed914115c0bbe5af196bcb5e 100644
+index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..f749fc5dbe499472f27353542e90110f88de9c38 100644
 --- a/apps/server/src/observability/RpcInstrumentation.ts
 +++ b/apps/server/src/observability/RpcInstrumentation.ts
-@@ -92,12 +92,32 @@ const RPC_AGGREGATES = {
+@@ -92,12 +92,41 @@ const RPC_AGGREGATES = {
    [WS_METHODS.serverRetryResourceTelemetry]: "server",
    [WS_METHODS.serverCheckOtlpEndpoint]: "server",
    [WS_METHODS.serverListTextGeneratorModels]: "server",
@@ -666,13 +666,22 @@ index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..df02e410f3fbae58ed914115c0bbe5af
 +  [WS_METHODS.stayAwakeAct]: "server",
 +  [WS_METHODS.brainstormSaveCanvas]: "server",
 +  [WS_METHODS.brainstormSetProjectThread]: "server",
-+  [WS_METHODS.brainstormEditDoc]: "server",
 +  [WS_METHODS.brainstormSaveAsset]: "server",
-+  [WS_METHODS.brainstormReadAsset]: "server",
++  [WS_METHODS.brainstormSaveBrief]: "server",
++  [WS_METHODS.brainstormConnect]: "server",
++  [WS_METHODS.brainstormDisconnect]: "server",
++  [WS_METHODS.brainstormCheckPlan]: "server",
++  [WS_METHODS.brainstormSaveConnection]: "server",
++  [WS_METHODS.brainstormCheckBuild]: "server",
++  [WS_METHODS.brainstormListScreens]: "server",
++  [WS_METHODS.brainstormSaveBuild]: "server",
++  [WS_METHODS.brainstormSetBuildColours]: "server",
++  [WS_METHODS.brainstormUpdateMap]: "server",
++  [WS_METHODS.brainstormSetMapAuto]: "server",
    [WS_METHODS.scheduledTasksUpsert]: "scheduledTasks",
    [WS_METHODS.scheduledTasksSetEnabled]: "scheduledTasks",
    [WS_METHODS.scheduledTasksDelete]: "scheduledTasks",
-@@ -173,6 +193,7 @@ const RPC_AGGREGATES = {
+@@ -173,6 +202,7 @@ const RPC_AGGREGATES = {
    [WS_METHODS.subscribeProjectClones]: "source-control",
    [WS_METHODS.projectsListEntries]: "workspace",
    [WS_METHODS.projectsListIgnoredFiles]: "workspace",
@@ -680,7 +689,7 @@ index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..df02e410f3fbae58ed914115c0bbe5af
    [WS_METHODS.projectsReadFile]: "workspace",
    [WS_METHODS.projectsSearchContents]: "workspace",
    [WS_METHODS.projectsSearchEntries]: "workspace",
-@@ -185,6 +206,12 @@ const RPC_AGGREGATES = {
+@@ -185,6 +215,12 @@ const RPC_AGGREGATES = {
    [WS_METHODS.filesystemGetMetadata]: "workspace",
    [WS_METHODS.agentSessionsScan]: "workspace",
    [WS_METHODS.agentSessionsImport]: "workspace",
@@ -693,7 +702,7 @@ index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..df02e410f3fbae58ed914115c0bbe5af
    [WS_METHODS.assetsCreateUrl]: "workspace",
    [WS_METHODS.assetsPersistChatAttachments]: "orchestration",
    [WS_METHODS.attachmentsCreateUploadUrl]: "workspace",
-@@ -232,6 +259,13 @@ const RPC_AGGREGATES = {
+@@ -232,6 +268,13 @@ const RPC_AGGREGATES = {
    [WS_METHODS.previewReportStatus]: "preview",
    [WS_METHODS.subscribePreviewEvents]: "preview",
    [WS_METHODS.subscribeDiscoveredLocalServers]: "preview",
@@ -3736,7 +3745,7 @@ index 43f57bb99a77726035ea29955a7ae2ecd13ea81e..f9d2cb5c48d8dd86b879e4a3cbd2caa2
        bootProviders.map((provider) => classifyCompatibility(provider, initialManifest)),
      );
 diff --git a/apps/server/src/provider/agentContextBudget.json b/apps/server/src/provider/agentContextBudget.json
-index 5f44bd54c29f80a03924948a3ecf8c23803daa8c..64dd60b34565f5965474418d57c7cd7ecfd342f0 100644
+index 5f44bd54c29f80a03924948a3ecf8c23803daa8c..b326e223dbd4d7fb62e80fb131e8afad04bb041d 100644
 --- a/apps/server/src/provider/agentContextBudget.json
 +++ b/apps/server/src/provider/agentContextBudget.json
 @@ -1,5 +1,5 @@
@@ -3746,7 +3755,7 @@ index 5f44bd54c29f80a03924948a3ecf8c23803daa8c..64dd60b34565f5965474418d57c7cd7e
 -  "mcpToolListJsonBytes": 57321
 +  "claudeSystemAppendBytes": 6353,
 +  "codexAdditionalContextBytes": 7747,
-+  "mcpToolListJsonBytes": 61822
++  "mcpToolListJsonBytes": 62756
  }
 diff --git a/apps/server/src/provider/antigravityUsageLimits.test.ts b/apps/server/src/provider/antigravityUsageLimits.test.ts
 index eec70e2e44fcee8c66fce006c69ce63880aa3172..2a6bd140902fe986cd1b29f1a261230abc814f78 100644
@@ -4135,7 +4144,7 @@ index ba1263ef704bbc22a5e9b079bd5552b87a388869..2e6960ec86108a41265000ad00fb5721
  
  function scopedWindow(
 diff --git a/apps/server/src/server.ts b/apps/server/src/server.ts
-index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..cd91f3b87914461777ef798c9f96a5048590de90 100644
+index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..800dd563381737c5b45448fd5e779f810cee76b6 100644
 --- a/apps/server/src/server.ts
 +++ b/apps/server/src/server.ts
 @@ -31,6 +31,7 @@ import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
@@ -4146,10 +4155,11 @@ index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..cd91f3b87914461777ef798c9f96a504
  import * as ServerConfig from "./config.ts";
  import { withRootRequestSpans, withUntracedRequests } from "./http.ts";
  import * as ServerHttp from "./http.ts";
-@@ -88,7 +89,10 @@ import * as SecretResolver from "./secrets/SecretResolver.ts";
+@@ -88,7 +89,11 @@ import * as SecretResolver from "./secrets/SecretResolver.ts";
  import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
  import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
  import * as TerminalManager from "./terminal/Manager.ts";
++import * as DesignObserver from "./brainstorm/designObserver.ts";
 +import * as ExternalMcpHttp from "./mcp/ExternalMcpHttp.ts";
 +import * as ExternalMcpService from "./mcp/ExternalMcpService.ts";
  import * as McpHttpServer from "./mcp/McpHttpServer.ts";
@@ -4157,7 +4167,7 @@ index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..cd91f3b87914461777ef798c9f96a504
  import * as PeerForwarding from "./peer/PeerForwarding.ts";
  import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
  import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
-@@ -103,6 +107,8 @@ import * as PortScanner from "./preview/PortScanner.ts";
+@@ -103,6 +108,8 @@ import * as PortScanner from "./preview/PortScanner.ts";
  import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
  import * as ServerBrowser from "./preview/ServerBrowser.ts";
  import * as PreviewAgentActivity from "./preview/PreviewAgentActivity.ts";
@@ -4166,7 +4176,7 @@ index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..cd91f3b87914461777ef798c9f96a504
  import * as DesktopBrowserChannel from "./preview/DesktopBrowserChannel.ts";
  import * as ServerBrowserStream from "./preview/ServerBrowserStream.ts";
  import * as PreviewBrowser from "./preview/PreviewBrowser.ts";
-@@ -128,6 +134,7 @@ import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegi
+@@ -128,6 +135,7 @@ import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegi
  import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
  import * as ProviderUsageLimitsIngestion from "./provider/ProviderUsageLimitsIngestion.ts";
  import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
@@ -4174,7 +4184,7 @@ index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..cd91f3b87914461777ef798c9f96a504
  import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
  import * as T3ProjectFileLoader from "./project/T3ProjectFileLoader.ts";
  import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
-@@ -613,6 +620,7 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
+@@ -613,6 +621,7 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
  
  const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
    Layer.provide(UsageLimitSources.layerResetFallback),
@@ -4182,7 +4192,7 @@ index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..cd91f3b87914461777ef798c9f96a504
    Layer.provide(layerScheduledTaskWebhookOrigin),
    Layer.provide(ProviderUsageAnalytics.layer),
    Layer.provide(layerCheckpointStore),
-@@ -700,7 +708,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
+@@ -700,7 +709,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
      Layer.provide(layerServerRestart),
    ),
    layerThreadPullRequestWorker,
@@ -4191,12 +4201,12 @@ index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..cd91f3b87914461777ef798c9f96a504
    DelegatedTaskAnalytics.layer,
    Layer.effectDiscard(
      Effect.gen(function* () {
-@@ -856,11 +864,14 @@ const layerMakeRoutes = Layer.mergeAll(
+@@ -856,11 +865,14 @@ const layerMakeRoutes = Layer.mergeAll(
      ),
      ServerHttp.layerOtlpTracesProxyRoute,
      ServerHttp.layerAssetRoute,
 +    ServerHttp.layerOpenDesignArtifactRoute,
-+    ExternalMcpHttp.routeLayer,
++    ExternalMcpHttp.routeLayer.pipe(Layer.provide(DesignObserver.layer)),
      ServerHttp.layerAttachmentUploadRoute,
      GuestHttp.layer,
      DeviceHubProxy.layer,
@@ -4206,7 +4216,7 @@ index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..cd91f3b87914461777ef798c9f96a504
      ServerHttp.layerStaticAndDevRoute,
      Ws.layer,
      speechStreamRouteLayer,
-@@ -886,6 +897,14 @@ const layerMakeRoutes = Layer.mergeAll(
+@@ -886,6 +898,14 @@ const layerMakeRoutes = Layer.mergeAll(
    Layer.provide(layerPullRequestService),
    Layer.provide(layerThreadIssueService),
    Layer.provide(layerIssueService),
@@ -4221,7 +4231,7 @@ index 35f63e9c44a60c70d8dc68ce087e92ebdc4df6ae..cd91f3b87914461777ef798c9f96a504
    // The same activity instance RunExecutionService reports to, by layer memoization.
    Layer.provide(
      ServerBrowser.layer.pipe(
-@@ -1362,14 +1381,18 @@ const layerMakeServer = Layer.unwrap(
+@@ -1362,14 +1382,18 @@ const layerMakeServer = Layer.unwrap(
        HeapSnapshot.layer,
      );
  
@@ -4680,7 +4690,7 @@ index c96497c76a2c3f86de29ea35a31648ec896cc336..e950fb6b33c17abad87d053992396d5c
    Layer.mock(SourceControlDiscovery.SourceControlDiscovery)({}),
    Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
 diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
-index 7b4c232b92680e2d8f80199b61bfa58484f28d05..048cbad25905dc24f67e6b8604a52ab0ab5a1640 100644
+index 7b4c232b92680e2d8f80199b61bfa58484f28d05..64a007e9842703e12578f3214b2ba464431f9c0a 100644
 --- a/apps/server/src/ws.ts
 +++ b/apps/server/src/ws.ts
 @@ -1,4 +1,10 @@
@@ -4827,7 +4837,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..048cbad25905dc24f67e6b8604a52ab0
        const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
        const storageCleanup = yield* StorageCleanup.StorageCleanup;
        const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
-@@ -2338,6 +2393,25 @@ export const layerWsRpc = (
+@@ -2338,6 +2393,69 @@ export const layerWsRpc = (
            providerSessionManager.subscribePromptSuggestion(input.threadId),
          [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
            scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
@@ -4847,13 +4857,57 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..048cbad25905dc24f67e6b8604a52ab0
 +        [WS_METHODS.brainstormSubscribe]: (input) => brainstorm.subscribe(input),
 +        [WS_METHODS.brainstormSaveCanvas]: (input) => brainstorm.saveCanvas(input),
 +        [WS_METHODS.brainstormSetProjectThread]: (input) => brainstorm.setProjectThread(input),
-+        [WS_METHODS.brainstormEditDoc]: (input) => brainstorm.editDoc(input),
 +        [WS_METHODS.brainstormSaveAsset]: (input) => brainstorm.saveAsset(input),
-+        [WS_METHODS.brainstormReadAsset]: (input) => brainstorm.readAsset(input),
++        [WS_METHODS.brainstormSaveBrief]: (input) => brainstorm.saveBrief(input),
++        [WS_METHODS.brainstormSaveConnection]: (input) => brainstorm.saveConnection(input),
++        [WS_METHODS.brainstormCheckBuild]: (input) =>
++          brainstorm.checkBuild(input, (threadId) =>
++            threadManagement.getThreadShell(threadId).pipe(
++              Effect.map((shell) => shell?.worktreePath ?? null),
++              Effect.orElseSucceed(() => null),
++            ),
++          ),
++        [WS_METHODS.brainstormListScreens]: (input) =>
++          Effect.serviceOption(ExternalMcpService).pipe(
++            Effect.flatMap((externalMcp) => brainstorm.listScreens(input, externalMcp)),
++          ),
++        [WS_METHODS.brainstormSaveBuild]: (input) =>
++          Effect.serviceOption(ExternalMcpService).pipe(
++            Effect.flatMap((externalMcp) =>
++              brainstorm.saveBuild(input, externalMcp, (threadId) =>
++                threadManagement.getThreadShell(threadId).pipe(
++                  Effect.map((shell) => shell?.worktreePath ?? null),
++                  Effect.orElseSucceed(() => null),
++                ),
++              ),
++            ),
++          ),
++        [WS_METHODS.brainstormSetBuildColours]: (input) => brainstorm.setBuildColours(input),
++        [WS_METHODS.brainstormConnect]: (input) =>
++          Effect.serviceOption(ExternalMcpService).pipe(
++            Effect.flatMap((externalMcp) => brainstorm.connect(input, externalMcp)),
++          ),
++        [WS_METHODS.brainstormDisconnect]: (input) => brainstorm.disconnect(input),
++        [WS_METHODS.brainstormSetMapAuto]: (input) => brainstorm.setMapAuto(input),
++        [WS_METHODS.brainstormUpdateMap]: (input) =>
++          Effect.serviceOption(ExternalMcpService).pipe(
++            Effect.flatMap((externalMcp) =>
++              brainstorm.updateMap(input, externalMcp, (threadId) =>
++                threadManagement.getThreadShell(threadId).pipe(
++                  Effect.map((shell) => shell?.title || null),
++                  Effect.orElseSucceed(() => null),
++                ),
++              ),
++            ),
++          ),
++        [WS_METHODS.brainstormCheckPlan]: (input) =>
++          Effect.serviceOption(ExternalMcpService).pipe(
++            Effect.flatMap((externalMcp) => brainstorm.checkPlan(input, externalMcp)),
++          ),
          [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
          [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
            Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
-@@ -2747,6 +2821,187 @@ export const layerWsRpc = (
+@@ -2747,6 +2865,187 @@ export const layerWsRpc = (
          [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
          [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
          [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
@@ -5041,7 +5095,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..048cbad25905dc24f67e6b8604a52ab0
          [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
          [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
          [WS_METHODS.serverReportClientActivity]: (input, metadata) =>
-@@ -3012,6 +3267,17 @@ export const layerWsRpc = (
+@@ -3012,6 +3311,17 @@ export const layerWsRpc = (
                  }),
              ),
            ),
@@ -5059,7 +5113,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..048cbad25905dc24f67e6b8604a52ab0
          [WS_METHODS.projectsReadFile]: (input) =>
            workspaceFileSystem.readFile(input).pipe(
              Effect.mapError(
-@@ -3067,6 +3333,17 @@ export const layerWsRpc = (
+@@ -3067,6 +3377,17 @@ export const layerWsRpc = (
          [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,
          [WS_METHODS.agentSessionsImport]: (input) =>
            agentSessionImporter.importRecentAgentThreads(input),
@@ -5077,7 +5131,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..048cbad25905dc24f67e6b8604a52ab0
          [WS_METHODS.assetsCreateUrl]:
            /* Request instrumentation already owns the span; keep this helper in that context. */
            Effect.fnUntraced(function* (input) {
-@@ -3287,6 +3564,81 @@ export const layerWsRpc = (
+@@ -3287,6 +3608,81 @@ export const layerWsRpc = (
                (unsubscribe) => Effect.sync(unsubscribe),
              ),
            ),
@@ -5159,7 +5213,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..048cbad25905dc24f67e6b8604a52ab0
          [WS_METHODS.previewOpen]: (input) => previewManager.open(input),
          [WS_METHODS.previewResize]: (input) => previewManager.resize(input),
          [WS_METHODS.previewAdjust]: (input) => previewManager.adjust(input),
-@@ -3609,8 +3961,11 @@ export const WS_RPC_SERVER_OPTIONS = {
+@@ -3609,8 +4005,11 @@ export const WS_RPC_SERVER_OPTIONS = {
  export const layer = Layer.unwrap(
    Effect.gen(function* () {
      const serverBrowser = yield* ServerBrowser.ServerBrowser;
@@ -5171,7 +5225,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..048cbad25905dc24f67e6b8604a52ab0
      const pullRequests = yield* PullRequestService.PullRequestService;
      const issues = yield* IssueService.IssueService;
      const threadIssues = yield* ThreadIssueService.ThreadIssueService;
-@@ -3619,6 +3974,7 @@ export const layer = Layer.unwrap(
+@@ -3619,6 +4018,7 @@ export const layer = Layer.unwrap(
      const peerLinks = yield* PeerLinks.PeerLinks;
      const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
      const sql = yield* SqlClient.SqlClient;
@@ -5179,7 +5233,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..048cbad25905dc24f67e6b8604a52ab0
      return HttpRouter.add(
        "GET",
        "/ws",
-@@ -3701,6 +4057,9 @@ export const layer = Layer.unwrap(
+@@ -3701,6 +4101,9 @@ export const layer = Layer.unwrap(
                Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
                Layer.provide(ProviderMaintenanceRunner.layer),
                Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
@@ -5189,7 +5243,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..048cbad25905dc24f67e6b8604a52ab0
                Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
                // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
                Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
-@@ -3718,6 +4077,8 @@ export const layer = Layer.unwrap(
+@@ -3718,6 +4121,8 @@ export const layer = Layer.unwrap(
                ),
                Layer.provide(Layer.succeed(PeerLinks.PeerLinks, peerLinks)),
                Layer.provide(Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests)),
@@ -5198,7 +5252,7 @@ index 7b4c232b92680e2d8f80199b61bfa58484f28d05..048cbad25905dc24f67e6b8604a52ab0
                Layer.provide(
                  SourceControlDiscovery.layer.pipe(
                    Layer.provide(
-@@ -3771,4 +4132,12 @@ export const layer = Layer.unwrap(
+@@ -3771,4 +4176,12 @@ export const layer = Layer.unwrap(
        ),
      );
    }),

@@ -6,7 +6,9 @@ interface TurnItemEntry {
   readonly item: {
     readonly type: string;
     readonly fileName?: string | undefined;
-    readonly changes?: ReadonlyArray<{ readonly path: string; readonly operation: string }> | undefined;
+    readonly changes?:
+      | ReadonlyArray<{ readonly path: string; readonly operation: string }>
+      | undefined;
   };
 }
 

@@ -947,7 +947,7 @@ export const OMNITRIX_FEATURES: ReadonlyArray<OmnitrixFeature> = [
     id: "brainstorm",
     name: "Brainstorm (MagicPath)",
     description:
-      "A pop-up that embeds MagicPath as your board, with notes beside it, a chat with any model and one MagicPath sign-in shared across coding agents.",
+      "A pop-up that embeds MagicPath as your board, with a short brief and a chat with any model beside it, and one MagicPath sign-in shared across coding agents.",
     page: "connections",
     group: "connections",
     icon: "brain",

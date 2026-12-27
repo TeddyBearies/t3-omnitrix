@@ -1,3 +1,4 @@
+import { EMPTY_BRIEF } from "@t3tools/shared/brainstormBoard";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -19,30 +20,33 @@ describe("design hand-off", () => {
     expect(handoffFolder("\u2026", "abc")).toBe("design-handoff/chat-abc");
   });
 
-  it("writes down the design links and both boards' notes", () => {
-    const note = { id: "n1", type: "note", x: 0, y: 0, w: 200, h: 100 } as const;
+  it("writes down the design links and both briefs", () => {
     const context = handoffContext({
       title: "Onboarding",
       projectRoot: "/work/app",
-      designs: [{ title: "Screens", url: "https://www.magicpath.ai/projects/1" }],
-      doc: {
-        items: [
-          { ...note, text: "Skip allowed", starred: true },
-          { ...note, id: "blank", text: " " },
-        ],
-        links: [],
-      },
-      projectDoc: { items: [{ ...note, text: "Offline first" }], links: [] },
+      designs: [
+        { kind: "magicpath", title: "Screens", url: "https://www.magicpath.ai/projects/1" },
+        { kind: "local", title: "Preview", url: "http://localhost:5173/" },
+      ],
+      magicpath: "https://www.magicpath.ai/projects/123456",
+      brief: { ...EMPTY_BRIEF, must: "Skip allowed", files: ["sketch.png"] },
+      projectBrief: { ...EMPTY_BRIEF, what: "Offline first" },
     });
-    expect(context).toContain("Screens: https://www.magicpath.ai/projects/1");
-    expect(context).toContain("Skip allowed (starred)");
-    expect(context).not.toContain("[blank]");
-    expect(context).toContain("## Project notes");
-    expect(context).toContain("Offline first");
+    expect(context).toContain("MagicPath project: https://www.magicpath.ai/projects/123456");
+    expect(context).toContain(
+      "## MagicPath boards\n\n- Screens: https://www.magicpath.ai/projects/1",
+    );
+    expect(context).toContain("## Other pages on the board\n\n- Preview: http://localhost:5173/");
+    expect(context).toContain("## Brief\n\nMust have:\nSkip allowed\n\nFiles:\n- sketch.png");
+    expect(context).toContain("## Project brief\n\nWhat we're making:\nOffline first");
   });
 
   it("takes code, assets, motion, storyboard and steps", () => {
-    const prompt = handoffPrompt("design-handoff/x", "/work/app/design-handoff/x/context.md", "mascot only");
+    const prompt = handoffPrompt(
+      "design-handoff/x",
+      "/work/app/design-handoff/x/context.md",
+      "mascot only",
+    );
     expect(prompt.startsWith("mascot only\n\n")).toBe(true);
     expect(prompt).toContain("design-handoff/x/code/<component name>/");
     expect(prompt).toContain("design-handoff/x/assets/");
@@ -52,15 +56,30 @@ describe("design hand-off", () => {
     expect(prompt).toContain("Do not build anything yet");
   });
 
-  it("has nothing to build from on an empty board", () => {
-    const home = { kind: "magicpath", url: "https://www.magicpath.ai/" };
-    const blank = { id: "n", type: "note", x: 0, y: 0, w: 1, h: 1, text: " " } as const;
-    expect(buildSources({ items: [blank], links: [] }, [home])).toEqual({ notes: 0, design: false });
+  it("copies from the saved screens instead of reading MagicPath again", () => {
+    const saved = {
+      root: "/work/app/.omnitrix/brainstorm/builds/x",
+      screens: [{ componentId: "11", name: "Sign in" }],
+      colours: "design" as const,
+    };
+    const prompt = buildPrompt("design-handoff/x", "context.md", "", saved);
+    expect(prompt).toContain("- Sign in: /work/app/.omnitrix/brainstorm/builds/x/11/files/");
+    expect(prompt).toContain("Do not read these designs from MagicPath again");
+    expect(prompt).toContain("keep the design's, on these screens only");
+    expect(prompt).not.toContain("get_component_code_context");
     expect(
-      buildSources({ items: [{ ...blank, text: "Mascot" }], links: [] }, [
+      buildPrompt("design-handoff/x", "context.md", "", { ...saved, colours: null }),
+    ).not.toContain("Colours and fonts:");
+  });
+
+  it("has nothing to build from without a brief or a design", () => {
+    const home = { kind: "magicpath", url: "https://www.magicpath.ai/" };
+    expect(buildSources(EMPTY_BRIEF, [home])).toEqual({ brief: false, design: false });
+    expect(
+      buildSources({ ...EMPTY_BRIEF, what: "Mascot" }, [
         { kind: "magicpath", url: "https://www.magicpath.ai/files/1" },
       ]),
-    ).toEqual({ notes: 1, design: true });
+    ).toEqual({ brief: true, design: true });
   });
 
   it("hands everything off and builds in one go", () => {
@@ -68,6 +87,8 @@ describe("design hand-off", () => {
     expect(prompt).toContain("design-handoff/x/assets/");
     expect(prompt).toContain("4. Build it.");
     expect(prompt).not.toContain("Do not build anything yet");
-    expect(handoffBuildPrompt("/work/app/design-handoff/x")).toContain("never swap an animation");
+    const later = handoffBuildPrompt("/work/app/design-handoff/x", "design-handoff/x");
+    expect(later).toContain("never swap an animation");
+    expect(later).toContain('brainstorm_check_build with handoff "design-handoff/x"');
   });
 });

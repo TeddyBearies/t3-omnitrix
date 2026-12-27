@@ -11,9 +11,10 @@ import {
   PresentationIcon,
   SearchIcon,
   SendIcon,
-  SparklesIcon,
   XIcon,
+  ZapIcon,
 } from "lucide-react";
+import { useGT, useMessages, msg } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useAssetUrlState } from "~/assets/assetUrls";
@@ -27,6 +28,7 @@ import {
   type ArtifactItem,
 } from "~/components/projectArtifacts";
 import { isElectron } from "~/env";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 import {
   useQuietThreadVisibleTurnItems,
@@ -47,30 +49,36 @@ const TRAY_CATEGORIES: ReadonlyArray<{
   readonly id: ArtifactCategoryId;
   readonly label: string;
 }> = [
-  { id: "all", label: "All" },
-  { id: "images", label: "Images" },
-  { id: "notes", label: "Notes" },
-  { id: "pdfs", label: "PDFs" },
-  { id: "presentations", label: "Decks" },
+  { id: "all", label: msg("All") },
+  { id: "images", label: msg("Images") },
+  { id: "notes", label: msg("Notes") },
+  { id: "pdfs", label: msg("PDFs") },
+  { id: "presentations", label: msg("Decks") },
 ];
 
 function fullWorkspacePath(project: Project, relativePath: string): string {
   return `${project.workspaceRoot.replace(/\/+$/, "")}/${relativePath}`;
 }
 
-function artifactCategoryIcon(category: ArtifactItem["category"]) {
+function CategoryIcon({
+  category,
+  className,
+}: {
+  readonly category: ArtifactItem["category"];
+  readonly className: string;
+}) {
   switch (category) {
     case "images":
-      return ImageIcon;
+      return <ImageIcon className={className} />;
     case "pdfs":
     case "documents":
-      return FileTextIcon;
+      return <FileTextIcon className={className} />;
     case "presentations":
-      return PresentationIcon;
+      return <PresentationIcon className={className} />;
     case "notes":
-      return FileCode2Icon;
+      return <FileCode2Icon className={className} />;
     default:
-      return FileIcon;
+      return <FileIcon className={className} />;
   }
 }
 
@@ -84,9 +92,9 @@ interface BrainstormArtifactsTrayProps {
   readonly onIdeateArtifact?: ((project: Project, item: ArtifactItem) => void) | undefined;
   readonly onDropClip: (clip: DesktopOmnitrixClip) => void;
   readonly onClipToChat?: ((clip: DesktopOmnitrixClip) => void) | undefined;
-  /** Puts an artifact or clip on the free-form notes board. */
-  readonly onAddArtifactToNotes?: ((project: Project, item: ArtifactItem) => void) | undefined;
-  readonly onAddClipToNotes?: ((clip: DesktopOmnitrixClip) => void) | undefined;
+  /** Lists an artifact or clip in the brief. */
+  readonly onAddArtifactToBrief?: ((project: Project, item: ArtifactItem) => void) | undefined;
+  readonly onAddClipToBrief?: ((clip: DesktopOmnitrixClip) => void) | undefined;
   /** Where this board's snapshots are saved; they count as this board's files. */
   readonly boardFolder?: string | undefined;
   /** The connected chat: what it made or changed counts too. */
@@ -108,14 +116,18 @@ export function BrainstormArtifactsTray({
   onIdeateArtifact,
   onDropClip,
   onClipToChat,
-  onAddArtifactToNotes,
-  onAddClipToNotes,
+  onAddArtifactToBrief,
+  onAddClipToBrief,
   boardFolder,
   chatRef = null,
-  scopeLabel = "This board",
-  dropLabel = "Drop on Canvas",
+  scopeLabel,
+  dropLabel,
   dropEnabled = isElectron,
 }: BrainstormArtifactsTrayProps) {
+  const gt = useGT();
+  const m = useMessages();
+  const mineLabel = scopeLabel ?? gt("This board");
+  const drop = dropLabel ?? gt("Drop on page");
   const activeTab = useBrainstormStore((state) => state.trayTab);
   const setTrayTab = useBrainstormStore((state) => state.setTrayTab);
   const clips = useOmnitrixClipStore((state) => state.clips);
@@ -148,13 +160,15 @@ export function BrainstormArtifactsTray({
   );
   const files = useProjectPathSearch(baseTarget, TRAY_ARTIFACT_LIMIT, searchOptions);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes workspace artifact list when Brainstorm saves a new snapshot
-  useEffect(() => {
-    if (refreshNonce === 0) return;
+  const relist = useStableCallback(() => {
     listed.refresh();
     images.refresh();
     files.refresh();
-  }, [files.refresh, images.refresh, listed.refresh, refreshNonce]);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes workspace artifact list when Brainstorm saves a new snapshot
+  useEffect(() => {
+    if (refreshNonce !== 0) relist();
+  }, [refreshNonce, relist]);
 
   const allArtifacts: ArtifactItem[] =
     project === null
@@ -228,16 +242,13 @@ export function BrainstormArtifactsTray({
   const showMine = hasScope && (onlyMine ?? mine.length > 0);
   const fromChatItems = new Set(fromChat);
 
-  const filteredArtifacts = filterAndSortArtifacts(
-    showMine ? mine : allArtifacts,
-    {
-      query,
-      category,
-      folder: null,
-      extension: null,
-      sort: "newest",
-    },
-  );
+  const filteredArtifacts = filterAndSortArtifacts(showMine ? mine : allArtifacts, {
+    query,
+    category,
+    folder: null,
+    extension: null,
+    sort: "newest",
+  });
 
   const isLoading = listed.isPending || images.isPending || files.isPending;
 
@@ -245,7 +256,7 @@ export function BrainstormArtifactsTray({
 
   return (
     <aside
-      aria-label="Brainstorm Artifacts & Clips Tray"
+      aria-label={gt("Files and clips")}
       className="flex w-64 shrink-0 flex-col border-l border-border/70 bg-card/85 text-xs"
     >
       <div className="flex h-8 shrink-0 items-center justify-between border-b border-border/70 px-2">
@@ -254,35 +265,35 @@ export function BrainstormArtifactsTray({
             type="button"
             onClick={() => setTab("artifacts")}
             className={cn(
-              "inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors",
+              "inline-flex items-center gap-1 rounded px-2 py-1 text-2xs font-medium transition-colors",
               activeTab === "artifacts"
-                ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                ? "bg-warning/15 text-warning-foreground"
                 : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
             )}
           >
             <FolderIcon className="size-3" />
-            <span>Artifacts</span>
-            <span className="font-mono text-[10px] opacity-70">{allArtifacts.length}</span>
+            <span>{gt("Artifacts")}</span>
+            <span className="font-mono text-3xs opacity-70">{allArtifacts.length}</span>
           </button>
           <button
             type="button"
             onClick={() => setTab("clips")}
             className={cn(
-              "inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors",
+              "inline-flex items-center gap-1 rounded px-2 py-1 text-2xs font-medium transition-colors",
               activeTab === "clips"
-                ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                ? "bg-warning/15 text-warning-foreground"
                 : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
             )}
           >
             <ClipboardIcon className="size-3" />
-            <span>Clips</span>
-            <span className="font-mono text-[10px] opacity-70">{clips.length}</span>
+            <span>{gt("Clips")}</span>
+            <span className="font-mono text-3xs opacity-70">{clips.length}</span>
           </button>
         </div>
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close artifacts tray"
+          aria-label={gt("Close files")}
           className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
         >
           <XIcon className="size-3.5" />
@@ -298,16 +309,16 @@ export function BrainstormArtifactsTray({
                 type="search"
                 value={query}
                 onChange={(event) => setQuery(event.currentTarget.value)}
-                placeholder="Filter workspace artifacts…"
-                aria-label="Filter workspace artifacts"
-                className="h-7 w-full rounded-md border border-border/70 bg-background/80 pr-2 pl-6.5 text-[11px] text-foreground outline-none focus:border-amber-500/60"
+                placeholder={gt("Filter files…")}
+                aria-label={gt("Filter files")}
+                className="h-7 w-full rounded-md border border-border/70 bg-background/80 pr-2 pl-6.5 text-2xs text-foreground outline-none focus:border-warning/60"
               />
             </div>
             {hasScope ? (
-              <div role="group" aria-label="Which files" className="flex gap-1">
+              <div role="group" aria-label={gt("Which files")} className="flex gap-1">
                 {[
-                  { mine: true, label: scopeLabel, count: mine.length },
-                  { mine: false, label: "Whole project", count: allArtifacts.length },
+                  { mine: true, label: mineLabel, count: mine.length },
+                  { mine: false, label: gt("Whole project"), count: allArtifacts.length },
                 ].map((option) => (
                   <button
                     key={option.label}
@@ -315,9 +326,9 @@ export function BrainstormArtifactsTray({
                     aria-pressed={showMine === option.mine}
                     onClick={() => setOnlyMine(option.mine)}
                     className={cn(
-                      "flex-1 rounded-md border px-1.5 py-1 text-[11px] transition-colors",
+                      "flex-1 rounded-md border px-1.5 py-1 text-2xs transition-colors",
                       showMine === option.mine
-                        ? "border-amber-500/50 bg-amber-500/15 font-medium text-amber-700 dark:text-amber-300"
+                        ? "border-warning/50 bg-warning/15 font-medium text-warning-foreground"
                         : "border-border/70 bg-background/60 text-muted-foreground hover:text-foreground",
                     )}
                   >
@@ -333,13 +344,13 @@ export function BrainstormArtifactsTray({
                   type="button"
                   onClick={() => setCategory(pill.id)}
                   className={cn(
-                    "rounded border px-1.5 py-0.5 text-[10px] transition-colors",
+                    "rounded border px-1.5 py-0.5 text-3xs transition-colors",
                     category === pill.id
-                      ? "border-amber-500/50 bg-amber-500/15 font-medium text-amber-700 dark:text-amber-300"
+                      ? "border-warning/50 bg-warning/15 font-medium text-warning-foreground"
                       : "border-border/70 bg-background/60 text-muted-foreground hover:text-foreground",
                   )}
                 >
-                  {pill.label}
+                  {m(pill.label)}
                 </button>
               ))}
             </div>
@@ -347,19 +358,21 @@ export function BrainstormArtifactsTray({
 
           <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
             {project === null ? (
-              <p className="p-3 text-center text-[11px] text-muted-foreground">
-                Open a project to browse workspace artifacts.
+              <p className="p-3 text-center text-2xs text-muted-foreground">
+                {gt("Open a project to browse its files.")}
               </p>
             ) : isLoading && filteredArtifacts.length === 0 ? (
-              <div className="flex items-center justify-center gap-1.5 p-4 text-[11px] text-muted-foreground">
+              <div className="flex items-center justify-center gap-1.5 p-4 text-2xs text-muted-foreground">
                 <Loader2Icon className="size-3.5 animate-spin" />
-                <span>Scanning artifacts…</span>
+                <span>{gt("Looking for files…")}</span>
               </div>
             ) : filteredArtifacts.length === 0 ? (
-              <p className="p-3 text-center text-[11px] text-muted-foreground">
+              <p className="p-3 text-center text-2xs text-muted-foreground">
                 {showMine && mine.length === 0
-                  ? "Nothing here yet. Files the chat writes and board snapshots show up in this list."
-                  : "No matching artifacts in this workspace yet."}
+                  ? gt(
+                      "Nothing here yet. Files the chat writes and board snapshots show up in this list.",
+                    )
+                  : gt("No files match.")}
               </p>
             ) : (
               <ul className="space-y-1">
@@ -370,9 +383,12 @@ export function BrainstormArtifactsTray({
                     item={item}
                     busy={busyKey === `artifact:${item.path}`}
                     onDrop={() =>
-                      onDropArtifact(fromChatItems.has(item) ? (chatProject ?? project) : project, item)
+                      onDropArtifact(
+                        fromChatItems.has(item) ? (chatProject ?? project) : project,
+                        item,
+                      )
                     }
-                    dropLabel={dropLabel}
+                    dropLabel={drop}
                     dropEnabled={dropEnabled}
                     onIdeate={
                       onIdeateArtifact &&
@@ -382,10 +398,10 @@ export function BrainstormArtifactsTray({
                           item,
                         ))
                     }
-                    onAddToNotes={
-                      onAddArtifactToNotes &&
+                    onAddToBrief={
+                      onAddArtifactToBrief &&
                       (() =>
-                        onAddArtifactToNotes(
+                        onAddArtifactToBrief(
                           fromChatItems.has(item) ? (chatProject ?? project) : project,
                           item,
                         ))
@@ -398,14 +414,15 @@ export function BrainstormArtifactsTray({
         </>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col">
-          <div className="border-b border-border/60 bg-muted/20 px-2.5 py-1.5 text-[10px] text-muted-foreground">
-            Explicit click only — Omnitrix never auto-syncs your clipboard to MagicPath.
+          <div className="border-b border-border/60 bg-muted/20 px-2.5 py-1.5 text-3xs text-muted-foreground">
+            {gt("Nothing is sent on its own. Your clipboard is never synced to MagicPath.")}
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
             {clips.length === 0 ? (
-              <p className="p-3 text-center text-[11px] text-muted-foreground">
-                No Clips captured yet. Drop a screenshot or file on the Watch or Notch to collect
-                items here.
+              <p className="p-3 text-center text-2xs text-muted-foreground">
+                {gt(
+                  "No clips yet. Drop a screenshot or file on the Watch or Notch to collect them here.",
+                )}
               </p>
             ) : (
               <ul className="space-y-1">
@@ -415,10 +432,10 @@ export function BrainstormArtifactsTray({
                     clip={clip}
                     busy={busyKey === `clip:${clip.id}`}
                     onDrop={() => onDropClip(clip)}
-                    dropLabel={dropLabel}
+                    dropLabel={drop}
                     dropEnabled={dropEnabled}
                     onToChat={onClipToChat && (() => onClipToChat(clip))}
-                    onAddToNotes={onAddClipToNotes && (() => onAddClipToNotes(clip))}
+                    onAddToBrief={onAddClipToBrief && (() => onAddClipToBrief(clip))}
                   />
                 ))}
               </ul>
@@ -438,7 +455,7 @@ function TrayArtifactRow({
   dropLabel,
   dropEnabled,
   onIdeate,
-  onAddToNotes,
+  onAddToBrief,
 }: {
   readonly project: Project;
   readonly item: ArtifactItem;
@@ -447,8 +464,9 @@ function TrayArtifactRow({
   readonly dropLabel: string;
   readonly dropEnabled: boolean;
   readonly onIdeate?: (() => void) | undefined;
-  readonly onAddToNotes?: (() => void) | undefined;
+  readonly onAddToBrief?: (() => void) | undefined;
 }) {
+  const gt = useGT();
   const asset = useAssetUrlState(
     item.isImage ? project.environmentId : null,
     item.isImage
@@ -458,13 +476,12 @@ function TrayArtifactRow({
   const drag = useNativeFileDrag(project.environmentId, () =>
     fullWorkspacePath(project, item.path),
   );
-  const Icon = artifactCategoryIcon(item.category);
   const canDrag = drag.draggable === true;
 
   return (
     <li
       {...(canDrag ? { draggable: true, onDragStart: drag.onDragStart } : {})}
-      className="group rounded-md border border-border/60 bg-background/70 p-1.5 transition-colors hover:border-amber-500/40"
+      className="group rounded-md border border-border/60 bg-background/70 p-1.5 transition-colors hover:border-warning/40"
     >
       <div className="flex items-center gap-1.5">
         {canDrag ? (
@@ -482,14 +499,14 @@ function TrayArtifactRow({
               className="size-full object-cover"
             />
           ) : (
-            <Icon className="size-3.5 text-muted-foreground" />
+            <CategoryIcon category={item.category} className="size-3.5 text-muted-foreground" />
           )}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[11px] font-medium text-foreground" title={item.path}>
-            {item.name}
+          <div className="truncate text-2xs font-medium text-foreground">{item.name}</div>
+          <div className="truncate text-3xs text-muted-foreground">
+            {item.folder || gt("Project folder")}
           </div>
-          <div className="truncate text-[10px] text-muted-foreground">{item.folder || "Root"}</div>
         </div>
       </div>
 
@@ -499,7 +516,7 @@ function TrayArtifactRow({
             type="button"
             disabled={busy}
             onClick={onDrop}
-            className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 hover:bg-amber-500/20 disabled:opacity-50 dark:text-amber-300"
+            className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-warning/40 bg-warning/10 px-1.5 py-0.5 text-3xs font-medium text-warning-foreground hover:bg-warning/20 disabled:opacity-50"
           >
             {busy ? (
               <Loader2Icon className="size-2.5 animate-spin" />
@@ -509,24 +526,24 @@ function TrayArtifactRow({
             <span>{dropLabel}</span>
           </button>
         ) : null}
-        {onAddToNotes ? (
+        {onAddToBrief ? (
           <button
             type="button"
-            onClick={onAddToNotes}
-            className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-border/70 bg-background px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:bg-accent"
+            onClick={onAddToBrief}
+            className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-border/70 bg-background px-1.5 py-0.5 text-3xs font-medium text-foreground hover:bg-accent"
           >
             <FileTextIcon className="size-2.5" />
-            <span>To notes</span>
+            <span>{gt("To brief")}</span>
           </button>
         ) : null}
         {onIdeate ? (
           <button
             type="button"
             onClick={onIdeate}
-            className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-border/70 bg-background px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:bg-accent"
+            className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-border/70 bg-background px-1.5 py-0.5 text-3xs font-medium text-foreground hover:bg-accent"
           >
-            <SparklesIcon className="size-2.5" />
-            <span>Ideate</span>
+            <ZapIcon className="size-2.5" />
+            <span>{gt("Ask about it")}</span>
           </button>
         ) : null}
       </div>
@@ -541,7 +558,7 @@ function TrayClipRow({
   dropLabel,
   dropEnabled,
   onToChat,
-  onAddToNotes,
+  onAddToBrief,
 }: {
   readonly clip: DesktopOmnitrixClip;
   readonly busy: boolean;
@@ -549,15 +566,16 @@ function TrayClipRow({
   readonly dropLabel: string;
   readonly dropEnabled: boolean;
   readonly onToChat?: (() => void) | undefined;
-  readonly onAddToNotes?: (() => void) | undefined;
+  readonly onAddToBrief?: (() => void) | undefined;
 }) {
+  const gt = useGT();
   const isImageClip =
     clip.kind === "image" ||
     Boolean(clip.thumb) ||
     Boolean(clip.name && /\.(?:png|jpe?g|webp|gif|svg)$/i.test(clip.name));
 
   return (
-    <li className="rounded-md border border-border/60 bg-background/70 p-1.5 transition-colors hover:border-amber-500/40">
+    <li className="rounded-md border border-border/60 bg-background/70 p-1.5 transition-colors hover:border-warning/40">
       <div className="flex items-center gap-1.5">
         <div className="flex size-7 shrink-0 items-center justify-center overflow-hidden rounded border border-border/60 bg-muted/40">
           {clip.thumb ? (
@@ -573,12 +591,12 @@ function TrayClipRow({
           )}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[11px] font-medium text-foreground">
+          <div className="truncate text-2xs font-medium text-foreground">
             {clip.name || clip.preview}
           </div>
-          <div className="truncate text-[10px] text-muted-foreground">
+          <div className="truncate text-3xs text-muted-foreground">
             {clip.source ?? clip.kind}
-            {clip.pinned ? " · Pinned" : ""}
+            {clip.pinned ? ` · ${gt("Pinned")}` : ""}
           </div>
         </div>
       </div>
@@ -589,7 +607,7 @@ function TrayClipRow({
             type="button"
             disabled={busy}
             onClick={onDrop}
-            className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 hover:bg-amber-500/20 disabled:opacity-50 dark:text-amber-300"
+            className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-warning/40 bg-warning/10 px-1.5 py-0.5 text-3xs font-medium text-warning-foreground hover:bg-warning/20 disabled:opacity-50"
           >
             {busy ? (
               <Loader2Icon className="size-2.5 animate-spin" />
@@ -599,24 +617,24 @@ function TrayClipRow({
             <span>{dropLabel}</span>
           </button>
         ) : null}
-        {onAddToNotes ? (
+        {onAddToBrief ? (
           <button
             type="button"
-            onClick={onAddToNotes}
-            className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-border/70 bg-background px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:bg-accent"
+            onClick={onAddToBrief}
+            className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-border/70 bg-background px-1.5 py-0.5 text-3xs font-medium text-foreground hover:bg-accent"
           >
             <FileTextIcon className="size-2.5" />
-            <span>To notes</span>
+            <span>{gt("To brief")}</span>
           </button>
         ) : null}
         {onToChat ? (
           <button
             type="button"
             onClick={onToChat}
-            className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-border/70 bg-background px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:bg-accent"
+            className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-border/70 bg-background px-1.5 py-0.5 text-3xs font-medium text-foreground hover:bg-accent"
           >
             <SendIcon className="size-2.5" />
-            <span>To Chat</span>
+            <span>{gt("To chat")}</span>
           </button>
         ) : null}
       </div>

@@ -177,7 +177,13 @@ async function startMockMagicPathServer() {
           "mcp-session-id": "mp-sess-42",
           "set-cookie": "heroku-session-affinity=dyno-web-2; Path=/; HttpOnly; Secure",
         });
-        res.end(JSON.stringify({ jsonrpc: "2.0", id: payload.id, result: { protocolVersion: "2025-03-26" } }));
+        res.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: payload.id,
+            result: { protocolVersion: "2025-03-26" },
+          }),
+        );
         return;
       }
 
@@ -253,7 +259,8 @@ describe("ExternalMcpHttp live end-to-end integration", () => {
 
     // Redirect discovery/MCP calls targeting https://api.magicpath.ai to our local mock server.
     const routedFetch: typeof fetch = (input, init) => {
-      const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const rawUrl =
+        typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       const rewritten = rawUrl.replace("https://api.magicpath.ai", upstream.origin);
       return globalThis.fetch(rewritten, init);
     };
@@ -263,12 +270,9 @@ describe("ExternalMcpHttp live end-to-end integration", () => {
       const configLayer = Layer.succeed(ServerConfig.ServerConfig, {
         stateDir: tmpDir,
       } as ServerConfig.ServerConfig["Service"]);
-      const envLayer = Layer.succeed(
-        ServerEnvironment.ServerEnvironment,
-        {
-          getEnvironmentId: Effect.succeed(EnvironmentId.make("env-live-test")),
-        } as ServerEnvironment.ServerEnvironment["Service"],
-      );
+      const envLayer = Layer.succeed(ServerEnvironment.ServerEnvironment, {
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("env-live-test")),
+      } as ServerEnvironment.ServerEnvironment["Service"]);
       const httpServerLayer = NodeHttpServer.layer(NodeHttp.createServer, {
         host: "127.0.0.1",
         port: 0,

@@ -3,7 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   appendBrainstormPrompt,
   base64ToUint8Array,
-  BRAINSTORM_QUICK_PROMPTS,
   buildArtifactIdeationPrompt,
   brainstormSnapshotFolder,
   buildBrainstormSnapshotFilename,
@@ -11,14 +10,6 @@ import {
 } from "./brainstormPrompts";
 
 describe("brainstormPrompts", () => {
-  it("exposes starter quick prompts", () => {
-    expect(BRAINSTORM_QUICK_PROMPTS.length).toBeGreaterThanOrEqual(4);
-    for (const item of BRAINSTORM_QUICK_PROMPTS) {
-      expect(item.label.length).toBeGreaterThan(0);
-      expect(item.prompt.length).toBeGreaterThan(10);
-    }
-  });
-
   it("appends prompt text cleanly without clobbering existing draft", () => {
     expect(appendBrainstormPrompt("", "Explore 3 directions")).toBe("Explore 3 directions");
     expect(appendBrainstormPrompt("Existing thought  ", "Explore 3 directions")).toBe(
@@ -51,7 +42,11 @@ describe("brainstormPrompts", () => {
     expect(brainstormSnapshotFolder("project")).toBe("artifacts/brainstorm/project");
     expect(brainstormSnapshotFolder("Chat 1A2B/../x")).toBe("artifacts/brainstorm/chat-1a2b-x");
     expect(
-      buildBrainstormSnapshotFilename("https://www.magicpath.ai/projects/checkout_v2", fixedDate, "chat-1a2b3c4d"),
+      buildBrainstormSnapshotFilename(
+        "https://www.magicpath.ai/projects/checkout_v2",
+        fixedDate,
+        "chat-1a2b3c4d",
+      ),
     ).toBe("artifacts/brainstorm/chat-1a2b3c4d/checkout-v2-20261220-090503.png");
   });
 

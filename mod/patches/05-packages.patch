@@ -229,10 +229,10 @@ index b2930759d5cb8c78f42515d89050d6cca77c6a06..0a8b52ade915f07b24f1b0a2afc7f173
        label: "environment-data:projects:list-ignored-files",
        tag: WS_METHODS.projectsListIgnoredFiles,
 diff --git a/packages/client-runtime/src/state/server.ts b/packages/client-runtime/src/state/server.ts
-index 8cf0be6f31705ecf14b11f4d1f87fc46b5f23297..a91d75f6b532edc853076b5bfe2cbfbf9b2951a1 100644
+index 8cf0be6f31705ecf14b11f4d1f87fc46b5f23297..64aca95cdc855c2261c1cdc71c4a10b6a2b51931 100644
 --- a/packages/client-runtime/src/state/server.ts
 +++ b/packages/client-runtime/src/state/server.ts
-@@ -1900,6 +1900,87 @@ export function createServerEnvironmentAtoms<R, E>(
+@@ -1900,6 +1900,123 @@ export function createServerEnvironmentAtoms<R, E>(
        label: "environment-data:server:check-secret-source",
        tag: WS_METHODS.serverCheckSecretSource,
      }),
@@ -285,17 +285,53 @@ index 8cf0be6f31705ecf14b11f4d1f87fc46b5f23297..a91d75f6b532edc853076b5bfe2cbfbf
 +      label: "environment-data:server:brainstorm:set-project-thread",
 +      tag: WS_METHODS.brainstormSetProjectThread,
 +    }),
-+    brainstormEditDoc: createEnvironmentRpcCommand(runtime, {
-+      label: "environment-data:server:brainstorm:edit-doc",
-+      tag: WS_METHODS.brainstormEditDoc,
-+    }),
 +    brainstormSaveAsset: createEnvironmentRpcCommand(runtime, {
 +      label: "environment-data:server:brainstorm:save-asset",
 +      tag: WS_METHODS.brainstormSaveAsset,
 +    }),
-+    brainstormReadAsset: createEnvironmentRpcCommand(runtime, {
-+      label: "environment-data:server:brainstorm:read-asset",
-+      tag: WS_METHODS.brainstormReadAsset,
++    brainstormSaveBrief: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:brainstorm:save-brief",
++      tag: WS_METHODS.brainstormSaveBrief,
++    }),
++    brainstormConnect: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:brainstorm:connect",
++      tag: WS_METHODS.brainstormConnect,
++    }),
++    brainstormDisconnect: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:brainstorm:disconnect",
++      tag: WS_METHODS.brainstormDisconnect,
++    }),
++    brainstormCheckPlan: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:brainstorm:check-plan",
++      tag: WS_METHODS.brainstormCheckPlan,
++    }),
++    brainstormSaveConnection: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:brainstorm:save-connection",
++      tag: WS_METHODS.brainstormSaveConnection,
++    }),
++    brainstormCheckBuild: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:brainstorm:check-build",
++      tag: WS_METHODS.brainstormCheckBuild,
++    }),
++    brainstormListScreens: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:brainstorm:list-screens",
++      tag: WS_METHODS.brainstormListScreens,
++    }),
++    brainstormSaveBuild: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:brainstorm:save-build",
++      tag: WS_METHODS.brainstormSaveBuild,
++    }),
++    brainstormSetBuildColours: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:brainstorm:set-build-colours",
++      tag: WS_METHODS.brainstormSetBuildColours,
++    }),
++    brainstormUpdateMap: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:brainstorm:update-map",
++      tag: WS_METHODS.brainstormUpdateMap,
++    }),
++    brainstormSetMapAuto: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:brainstorm:set-map-auto",
++      tag: WS_METHODS.brainstormSetMapAuto,
 +    }),
 +    externalMcpList: createEnvironmentRpcCommand(runtime, {
 +      label: "environment-data:server:external-mcp-list",
@@ -370,7 +406,7 @@ index f7f0f65e00e137699110d506112e08de9f0ee808..f41042bab0ae012acab4f79204df07b6
  
  export const BrowserImportResult = Schema.Struct({
 diff --git a/packages/contracts/src/clientRpcPermissions.ts b/packages/contracts/src/clientRpcPermissions.ts
-index 0b6164871a0ad22f652cb7524d031e913782e2ec..398922f774350e92b467e5591da0701e91a528c4 100644
+index 0b6164871a0ad22f652cb7524d031e913782e2ec..09a79556c31f323de8fb51d81269296a1494ccb3 100644
 --- a/packages/contracts/src/clientRpcPermissions.ts
 +++ b/packages/contracts/src/clientRpcPermissions.ts
 @@ -1,5 +1,6 @@
@@ -404,7 +440,7 @@ index 0b6164871a0ad22f652cb7524d031e913782e2ec..398922f774350e92b467e5591da0701e
    [WS_METHODS.vcsPull]: AuthSourceControlWriteScope,
    [WS_METHODS.gitRunStackedAction]: AuthSourceControlWriteScope,
    [WS_METHODS.gitPreparePullRequestThread]: AuthSourceControlWriteScope,
-@@ -71,6 +82,27 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
+@@ -71,6 +82,37 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
    [WS_METHODS.vcsInit]: AuthSourceControlWriteScope,
  
    // Starts an agent session on this environment that can read its logs and database.
@@ -424,15 +460,25 @@ index 0b6164871a0ad22f652cb7524d031e913782e2ec..398922f774350e92b467e5591da0701e
 +  [WS_METHODS.brainstormSubscribe]: AuthOrchestrationReadScope,
 +  [WS_METHODS.brainstormSaveCanvas]: AuthOrchestrationOperateScope,
 +  [WS_METHODS.brainstormSetProjectThread]: AuthOrchestrationOperateScope,
-+  [WS_METHODS.brainstormEditDoc]: AuthOrchestrationOperateScope,
 +  [WS_METHODS.brainstormSaveAsset]: AuthOrchestrationOperateScope,
-+  [WS_METHODS.brainstormReadAsset]: AuthOrchestrationOperateScope,
++  [WS_METHODS.brainstormSaveBrief]: AuthOrchestrationOperateScope,
++  [WS_METHODS.brainstormConnect]: AuthOrchestrationOperateScope,
++  [WS_METHODS.brainstormDisconnect]: AuthOrchestrationOperateScope,
++  [WS_METHODS.brainstormCheckPlan]: AuthOrchestrationOperateScope,
++  [WS_METHODS.brainstormSaveConnection]: AuthOrchestrationOperateScope,
++  [WS_METHODS.brainstormCheckBuild]: AuthOrchestrationReadScope,
++  // Listing and saving screens spend the account's MagicPath calls.
++  [WS_METHODS.brainstormListScreens]: AuthOrchestrationOperateScope,
++  [WS_METHODS.brainstormSaveBuild]: AuthOrchestrationOperateScope,
++  [WS_METHODS.brainstormSetBuildColours]: AuthOrchestrationOperateScope,
++  [WS_METHODS.brainstormUpdateMap]: AuthOrchestrationOperateScope,
++  [WS_METHODS.brainstormSetMapAuto]: AuthOrchestrationOperateScope,
 +  [WS_METHODS.stayAwakeSubscribe]: AuthOrchestrationReadScope,
 +  [WS_METHODS.stayAwakeAct]: AuthOrchestrationOperateScope,
    [WS_METHODS.serverPrepareTriage]: AuthOrchestrationOperateScope,
    [WS_METHODS.scheduledTasksUpsert]: AuthOrchestrationOperateScope,
    [WS_METHODS.scheduledTasksSetEnabled]: AuthOrchestrationOperateScope,
-@@ -91,11 +123,62 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
+@@ -91,11 +133,62 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
  
  const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
  const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
@@ -549,7 +595,7 @@ index c005fdd03900df4ef6ee9537ef7f4419209d5b12..fb7a84764f069bc81b3398ead551972f
  export * from "./previewCapture.ts";
  export * from "./usage.ts";
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index 77a523c03608f6de2b0b87afbcb5230e53eec38e..ee7806784f4fe0af80e2cf97bcf61dad942f5b82 100644
+index 77a523c03608f6de2b0b87afbcb5230e53eec38e..c5868a567c826cb06f6b7a2c1f0addefce09bfdd 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
 @@ -1,5 +1,6 @@
@@ -572,7 +618,7 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..ee7806784f4fe0af80e2cf97bcf61dad
  export const DesktopPreviewRecordingSaveInputSchema = Schema.Struct({
    tabId: DesktopPreviewTabIdSchema,
    mimeType: Schema.String.check(Schema.isTrimmed()).check(Schema.isNonEmpty()),
-@@ -1222,6 +1229,572 @@ export interface DesktopBridge {
+@@ -1222,6 +1229,569 @@ export interface DesktopBridge {
      onRequest: (listener: (request: DesktopAppActivationRequest) => void) => () => void;
    };
    preview: DesktopPreviewBridge;
@@ -1137,15 +1183,12 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..ee7806784f4fe0af80e2cf97bcf61dad
 +    action: Extract<DesktopOmnitrixAction, { type: "attach-clips" }>,
 +  ) => Promise<boolean>;
 +  completeClipAttachment?: (requestId: string, ok: boolean) => void;
-+  completePromptEnhance?: (
-+    requestId: string,
-+    result: DesktopOmnitrixEnhancePromptResult,
-+  ) => void;
++  completePromptEnhance?: (requestId: string, result: DesktopOmnitrixEnhancePromptResult) => void;
 +  onAction: (listener: (action: DesktopOmnitrixAction) => void) => () => void;
  }
  
  /** Renderer callback invoked by Electron with a fresh user gesture before display-media capture. */
-@@ -1353,6 +1926,7 @@ export interface DesktopPreviewBridge {
+@@ -1353,6 +1923,7 @@ export interface DesktopPreviewBridge {
      readonly sourceId: BrowserImportSourceId;
      readonly sourceProfileDirectory: string;
      readonly targetProfileId: string;
@@ -1153,7 +1196,7 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..ee7806784f4fe0af80e2cf97bcf61dad
    }) => Promise<BrowserImportResult>;
    setAnnotationTheme: (theme: DesktopPreviewAnnotationTheme) => Promise<void>;
    setAnnotationSendEnabled: (tabId: string, enabled: boolean) => Promise<void>;
-@@ -1373,6 +1947,8 @@ export interface DesktopPreviewBridge {
+@@ -1373,6 +1944,8 @@ export interface DesktopPreviewBridge {
    ) => Promise<DesktopPreviewScreenshotArtifact | PreviewCaptureFailureEncoded>;
    revealArtifact: (path: string) => Promise<void>;
    copyArtifactToClipboard: (path: string) => Promise<void>;
@@ -1333,7 +1376,7 @@ index 446d4f1f318496b5ec0747b1eac33875d557122e..df9669bdcca448de48f451d25620ccad
  export const ServerProviderResetCreditOption = Schema.Struct({
    creditId: TrimmedNonEmptyString,
 diff --git a/packages/contracts/src/rpc.ts b/packages/contracts/src/rpc.ts
-index 41733dae5641731176842e06382d42ebc9b2644b..8b59f585f210dab701171cc8eb9916a38b4460fc 100644
+index 41733dae5641731176842e06382d42ebc9b2644b..ae55849fdb6e36e63486152683c0151ed5ff1ff4 100644
 --- a/packages/contracts/src/rpc.ts
 +++ b/packages/contracts/src/rpc.ts
 @@ -1,3 +1,4 @@
@@ -1341,7 +1384,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..8b59f585f210dab701171cc8eb9916a3
  import {
    OrchestrationV2SearchThreadError,
    OrchestrationV2SearchThreadInput,
-@@ -6,6 +7,27 @@ import {
+@@ -6,6 +7,36 @@ import {
    OrchestrationV2SearchThreadsResult,
  } from "./orchestrationV2.ts";
  import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
@@ -1355,9 +1398,18 @@ index 41733dae5641731176842e06382d42ebc9b2644b..8b59f585f210dab701171cc8eb9916a3
 +  ExternalMcpTestResult,
 +} from "./externalMcp.ts";
 +import {
-+  BrainstormAssetData,
-+  BrainstormEditDocInput,
-+  BrainstormReadAssetInput,
++  BrainstormConnectInput,
++  BrainstormSaveBriefInput,
++  BrainstormSaveConnectionInput,
++  BrainstormCheckBuildInput,
++  BrainstormDesignCheck,
++  BrainstormSaveBuildInput,
++  BrainstormSavedBuild,
++  BrainstormScreens,
++  BrainstormScreensInput,
++  BrainstormSetBuildColoursInput,
++  BrainstormSetMapAutoInput,
++  BrainstormUpdateMapResult,
 +  BrainstormSaveAssetInput,
 +  BrainstormSavedAsset,
 +  BrainstormError,
@@ -1369,7 +1421,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..8b59f585f210dab701171cc8eb9916a3
  import {
    McpAppCallToolInput,
    McpAppCallToolResult,
-@@ -33,11 +55,36 @@ import {
+@@ -33,11 +64,36 @@ import {
    ChatGptHandoffInput,
    ChatGptHandoffState,
  } from "./providerSetup.ts";
@@ -1407,7 +1459,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..8b59f585f210dab701171cc8eb9916a3
  import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
  import { SecretReference } from "./secretReference.ts";
  import {
-@@ -101,6 +148,21 @@ import {
+@@ -101,6 +157,21 @@ import {
    AgentSessionScanResult,
    AgentSessionScanError,
  } from "./agentSessions.ts";
@@ -1429,7 +1481,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..8b59f585f210dab701171cc8eb9916a3
  import {
    AssetAccessError,
    AssetCreateUrlInput,
-@@ -271,6 +333,8 @@ import {
+@@ -271,6 +342,8 @@ import {
    ProjectListEntriesError,
    ProjectListEntriesInput,
    ProjectListEntriesResult,
@@ -1438,7 +1490,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..8b59f585f210dab701171cc8eb9916a3
    ProjectListIgnoredFilesInput,
    ProjectListIgnoredFilesResult,
    ProjectReadFileError,
-@@ -443,6 +507,7 @@ import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
+@@ -443,6 +516,7 @@ import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
  export const WS_METHODS = {
    projectsListEntries: "projects.listEntries",
    projectsListIgnoredFiles: "projects.listIgnoredFiles",
@@ -1446,7 +1498,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..8b59f585f210dab701171cc8eb9916a3
    projectsReadFile: "projects.readFile",
    projectsSearchContents: "projects.searchContents",
    projectsSearchEntries: "projects.searchEntries",
-@@ -458,6 +523,12 @@ export const WS_METHODS = {
+@@ -458,6 +532,12 @@ export const WS_METHODS = {
    filesystemGetMetadata: "filesystem.getMetadata",
    agentSessionsScan: "agentSessions.scan",
    agentSessionsImport: "agentSessions.import",
@@ -1459,7 +1511,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..8b59f585f210dab701171cc8eb9916a3
    assetsCreateUrl: "assets.createUrl",
    assetsPersistChatAttachments: "assets.persistChatAttachments",
    attachmentsCreateUploadUrl: "attachments.createUploadUrl",
-@@ -518,6 +589,13 @@ export const WS_METHODS = {
+@@ -518,6 +598,13 @@ export const WS_METHODS = {
    previewClearProfile: "preview.clearProfile",
    previewReportProfiles: "preview.reportProfiles",
    previewReportStatus: "preview.reportStatus",
@@ -1473,7 +1525,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..8b59f585f210dab701171cc8eb9916a3
    previewStopLocalServer: "preview.stopLocalServer",
  
    deviceConfigure: "device.configure",
-@@ -572,6 +650,18 @@ export const WS_METHODS = {
+@@ -572,6 +659,18 @@ export const WS_METHODS = {
    serverRetryResourceTelemetry: "server.retryResourceTelemetry",
    serverCheckOtlpEndpoint: "server.checkOtlpEndpoint",
    serverListTextGeneratorModels: "server.listTextGeneratorModels",
@@ -1492,7 +1544,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..8b59f585f210dab701171cc8eb9916a3
    serverPrepareTriage: "server.prepareTriage",
    serverSignalProcess: "server.signalProcess",
    serverReportClientActivity: "server.reportClientActivity",
-@@ -579,6 +669,17 @@ export const WS_METHODS = {
+@@ -579,6 +678,26 @@ export const WS_METHODS = {
    serverRefreshUsageRates: "server.refreshUsageRates",
  
    scheduledTasksSubscribe: "scheduledTasks.subscribe",
@@ -1504,13 +1556,22 @@ index 41733dae5641731176842e06382d42ebc9b2644b..8b59f585f210dab701171cc8eb9916a3
 +  stayAwakeSubscribe: "stayAwake.subscribe",
 +  stayAwakeAct: "stayAwake.act",
 +  brainstormSetProjectThread: "brainstorm.setProjectThread",
-+  brainstormEditDoc: "brainstorm.editDoc",
 +  brainstormSaveAsset: "brainstorm.saveAsset",
-+  brainstormReadAsset: "brainstorm.readAsset",
++  brainstormSaveBrief: "brainstorm.saveBrief",
++  brainstormConnect: "brainstorm.connect",
++  brainstormDisconnect: "brainstorm.disconnect",
++  brainstormCheckPlan: "brainstorm.checkPlan",
++  brainstormSaveConnection: "brainstorm.saveConnection",
++  brainstormCheckBuild: "brainstorm.checkBuild",
++  brainstormListScreens: "brainstorm.listScreens",
++  brainstormSaveBuild: "brainstorm.saveBuild",
++  brainstormSetBuildColours: "brainstorm.setBuildColours",
++  brainstormUpdateMap: "brainstorm.updateMap",
++  brainstormSetMapAuto: "brainstorm.setMapAuto",
    scheduledTasksUpsert: "scheduledTasks.upsert",
    scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
    scheduledTasksDelete: "scheduledTasks.delete",
-@@ -1058,6 +1159,674 @@ const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGen
+@@ -1058,6 +1177,674 @@ const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGen
    error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
  });
  
@@ -2185,7 +2246,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..8b59f585f210dab701171cc8eb9916a3
  const WsServerPrepareTriageRpc = Rpc.make(WS_METHODS.serverPrepareTriage, {
    payload: ServerPrepareTriageInput,
    success: ServerPrepareTriageResult,
-@@ -1540,6 +2309,12 @@ const WsProjectsListIgnoredFilesRpc = Rpc.make(WS_METHODS.projectsListIgnoredFil
+@@ -1540,6 +2327,12 @@ const WsProjectsListIgnoredFilesRpc = Rpc.make(WS_METHODS.projectsListIgnoredFil
    error: Schema.Union([ProjectListEntriesError, EnvironmentAuthorizationError]),
  });
  
@@ -2198,7 +2259,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..8b59f585f210dab701171cc8eb9916a3
  const WsProjectsReadFileRpc = Rpc.make(WS_METHODS.projectsReadFile, {
    payload: ProjectReadFileInput,
    success: ProjectReadFileResult,
-@@ -1610,6 +2385,43 @@ const WsAgentSessionsImportRpc = Rpc.make(WS_METHODS.agentSessionsImport, {
+@@ -1610,6 +2403,43 @@ const WsAgentSessionsImportRpc = Rpc.make(WS_METHODS.agentSessionsImport, {
    ]),
  });
  
@@ -2242,7 +2303,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..8b59f585f210dab701171cc8eb9916a3
  const WsAssetsCreateUrlRpc = Rpc.make(WS_METHODS.assetsCreateUrl, {
    payload: AssetCreateUrlInput,
    success: AssetCreateUrlResult,
-@@ -2173,6 +2985,53 @@ const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe
+@@ -2173,6 +3003,101 @@ const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe
    stream: true,
  });
  
@@ -2276,27 +2337,75 @@ index 41733dae5641731176842e06382d42ebc9b2644b..8b59f585f210dab701171cc8eb9916a3
 +  error: Schema.Union([BrainstormError, EnvironmentAuthorizationError]),
 +});
 +
-+const WsBrainstormEditDocRpc = Rpc.make(WS_METHODS.brainstormEditDoc, {
-+  payload: BrainstormEditDocInput,
-+  error: Schema.Union([BrainstormError, EnvironmentAuthorizationError]),
-+});
-+
 +const WsBrainstormSaveAssetRpc = Rpc.make(WS_METHODS.brainstormSaveAsset, {
 +  payload: BrainstormSaveAssetInput,
 +  success: BrainstormSavedAsset,
 +  error: Schema.Union([BrainstormError, EnvironmentAuthorizationError]),
 +});
 +
-+const WsBrainstormReadAssetRpc = Rpc.make(WS_METHODS.brainstormReadAsset, {
-+  payload: BrainstormReadAssetInput,
-+  success: BrainstormAssetData,
++const WsBrainstormSaveBriefRpc = Rpc.make(WS_METHODS.brainstormSaveBrief, {
++  payload: BrainstormSaveBriefInput,
++  error: Schema.Union([BrainstormError, EnvironmentAuthorizationError]),
++});
++
++const WsBrainstormConnectRpc = Rpc.make(WS_METHODS.brainstormConnect, {
++  payload: BrainstormConnectInput,
++  error: Schema.Union([BrainstormError, EnvironmentAuthorizationError]),
++});
++
++const WsBrainstormDisconnectRpc = Rpc.make(WS_METHODS.brainstormDisconnect, {
++  payload: BrainstormProjectInput,
++  error: Schema.Union([BrainstormError, EnvironmentAuthorizationError]),
++});
++
++const WsBrainstormCheckPlanRpc = Rpc.make(WS_METHODS.brainstormCheckPlan, {
++  payload: BrainstormProjectInput,
++  error: Schema.Union([BrainstormError, EnvironmentAuthorizationError]),
++});
++
++const WsBrainstormSaveConnectionRpc = Rpc.make(WS_METHODS.brainstormSaveConnection, {
++  payload: BrainstormSaveConnectionInput,
++  error: Schema.Union([BrainstormError, EnvironmentAuthorizationError]),
++});
++
++const WsBrainstormCheckBuildRpc = Rpc.make(WS_METHODS.brainstormCheckBuild, {
++  payload: BrainstormCheckBuildInput,
++  success: BrainstormDesignCheck,
++  error: Schema.Union([BrainstormError, EnvironmentAuthorizationError]),
++});
++
++const WsBrainstormListScreensRpc = Rpc.make(WS_METHODS.brainstormListScreens, {
++  payload: BrainstormScreensInput,
++  success: BrainstormScreens,
++  error: Schema.Union([BrainstormError, EnvironmentAuthorizationError]),
++});
++
++const WsBrainstormSaveBuildRpc = Rpc.make(WS_METHODS.brainstormSaveBuild, {
++  payload: BrainstormSaveBuildInput,
++  success: BrainstormSavedBuild,
++  error: Schema.Union([BrainstormError, EnvironmentAuthorizationError]),
++});
++
++const WsBrainstormSetBuildColoursRpc = Rpc.make(WS_METHODS.brainstormSetBuildColours, {
++  payload: BrainstormSetBuildColoursInput,
++  error: Schema.Union([BrainstormError, EnvironmentAuthorizationError]),
++});
++
++const WsBrainstormUpdateMapRpc = Rpc.make(WS_METHODS.brainstormUpdateMap, {
++  payload: BrainstormProjectInput,
++  success: BrainstormUpdateMapResult,
++  error: Schema.Union([BrainstormError, EnvironmentAuthorizationError]),
++});
++
++const WsBrainstormSetMapAutoRpc = Rpc.make(WS_METHODS.brainstormSetMapAuto, {
++  payload: BrainstormSetMapAutoInput,
 +  error: Schema.Union([BrainstormError, EnvironmentAuthorizationError]),
 +});
 +
  const WsScheduledTasksUpsertRpc = Rpc.make(WS_METHODS.scheduledTasksUpsert, {
    payload: ScheduledTaskUpsertInput,
    success: ScheduledTaskMutationResult,
-@@ -2326,11 +3185,31 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2326,11 +3251,40 @@ export const WsRpcGroup = RpcGroup.make(
    WsServerRetryResourceTelemetryRpc,
    WsServerCheckOtlpEndpointRpc,
    WsServerListTextGeneratorModelsRpc,
@@ -2322,13 +2431,22 @@ index 41733dae5641731176842e06382d42ebc9b2644b..8b59f585f210dab701171cc8eb9916a3
 +  WsStayAwakeSubscribeRpc,
 +  WsStayAwakeActRpc,
 +  WsBrainstormSetProjectThreadRpc,
-+  WsBrainstormEditDocRpc,
 +  WsBrainstormSaveAssetRpc,
-+  WsBrainstormReadAssetRpc,
++  WsBrainstormSaveBriefRpc,
++  WsBrainstormConnectRpc,
++  WsBrainstormDisconnectRpc,
++  WsBrainstormCheckPlanRpc,
++  WsBrainstormSaveConnectionRpc,
++  WsBrainstormCheckBuildRpc,
++  WsBrainstormListScreensRpc,
++  WsBrainstormSaveBuildRpc,
++  WsBrainstormSetBuildColoursRpc,
++  WsBrainstormUpdateMapRpc,
++  WsBrainstormSetMapAutoRpc,
    WsScheduledTasksUpsertRpc,
    WsScheduledTasksSetEnabledRpc,
    WsScheduledTasksDeleteRpc,
-@@ -2392,6 +3271,7 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2392,6 +3346,7 @@ export const WsRpcGroup = RpcGroup.make(
    WsSubscribeProjectClonesRpc,
    WsProjectsListEntriesRpc,
    WsProjectsListIgnoredFilesRpc,
@@ -2336,7 +2454,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..8b59f585f210dab701171cc8eb9916a3
    WsProjectsReadFileRpc,
    WsProjectsSearchContentsRpc,
    WsProjectsSearchEntriesRpc,
-@@ -2405,6 +3285,12 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2405,6 +3360,12 @@ export const WsRpcGroup = RpcGroup.make(
    WsFilesystemGetMetadataRpc,
    WsAgentSessionsScanRpc,
    WsAgentSessionsImportRpc,
@@ -2349,7 +2467,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..8b59f585f210dab701171cc8eb9916a3
    WsAssetsCreateUrlRpc,
    WsAssetsPersistChatAttachmentsRpc,
    WsAttachmentsCreateUploadUrlRpc,
-@@ -2450,6 +3336,43 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2450,6 +3411,43 @@ export const WsRpcGroup = RpcGroup.make(
    WsPreviewReportProfilesRpc,
    WsPreviewReportStatusRpc,
    WsSubscribePreviewEventsRpc,
@@ -3361,16 +3479,20 @@ index 6a9e07bc60fc2b22a8f7070aac3dca7364e1c955..70fcafc3d0bb20e1578d6fd419bd352e
    defaultConfig: (): PiSettings => decodePiSettings({}),
    create: Effect.fn("PiDriver.create")(function* ({
 diff --git a/packages/shared/package.json b/packages/shared/package.json
-index 1a32540b920c8b22181ea4b9617fc8c224b567bb..22a618933ec455788c9146bd84f493deabe82d90 100644
+index 1a32540b920c8b22181ea4b9617fc8c224b567bb..7d66bf942c0ab8d2ee9e04fc3eb5a799427ad9ec 100644
 --- a/packages/shared/package.json
 +++ b/packages/shared/package.json
-@@ -3,6 +3,26 @@
+@@ -3,6 +3,30 @@
    "private": true,
    "type": "module",
    "exports": {
 +    "./openDesignAgents": {
 +      "types": "./src/openDesignAgents.ts",
 +      "import": "./src/openDesignAgents.ts"
++    },
++    "./brainstormPages": {
++      "types": "./src/brainstormPages.ts",
++      "import": "./src/brainstormPages.ts"
 +    },
 +    "./brainstormBoard": {
 +      "types": "./src/brainstormBoard.ts",
@@ -3391,7 +3513,7 @@ index 1a32540b920c8b22181ea4b9617fc8c224b567bb..22a618933ec455788c9146bd84f493de
      "./png": {
        "types": "./src/png.ts",
        "import": "./src/png.ts"
-@@ -339,6 +359,10 @@
+@@ -339,6 +363,10 @@
        "types": "./src/mediaPreview.ts",
        "import": "./src/mediaPreview.ts"
      },
@@ -3891,7 +4013,7 @@ index 693d82b956971d751bb640eda5c821bf53e5ea67..903e3be0e63ebd7daec33e6819e8cc27
        });
      }
 diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
-index 08a6a213597b0b7b996c2c76277ce05504fdf1ef..a310cd644dbc29f622c5ac4243fab12a0526f5a2 100644
+index 08a6a213597b0b7b996c2c76277ce05504fdf1ef..5fb01fab41613765a3b855365175221faeb6fd48 100644
 --- a/pnpm-lock.yaml
 +++ b/pnpm-lock.yaml
 @@ -904,6 +904,9 @@ importers:
@@ -3904,17 +4026,7 @@ index 08a6a213597b0b7b996c2c76277ce05504fdf1ef..a310cd644dbc29f622c5ac4243fab12a
        '@t3tools/provider-opencode':
          specifier: workspace:*
          version: link:../../packages/provider-opencode
-@@ -1178,6 +1181,9 @@ importers:
-       '@tiptap/starter-kit':
-         specifier: ^3.31.3
-         version: 3.31.3
-+      '@xyflow/react':
-+        specifier: ^12.12.1
-+        version: 12.12.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
-       canvas-confetti:
-         specifier: 1.9.4
-         version: 1.9.4
-@@ -1549,6 +1555,9 @@ importers:
+@@ -1549,6 +1552,9 @@ importers:
        '@t3tools/provider-muse':
          specifier: workspace:*
          version: link:../provider-muse
@@ -3924,7 +4036,7 @@ index 08a6a213597b0b7b996c2c76277ce05504fdf1ef..a310cd644dbc29f622c5ac4243fab12a
        '@t3tools/provider-opencode':
          specifier: workspace:*
          version: link:../provider-opencode
-@@ -1971,6 +1980,28 @@ importers:
+@@ -1971,6 +1977,28 @@ importers:
          specifier: 1.4.0
          version: 1.4.0(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(@volar/typescript@2.4.28(typescript@6.0.3))(bufferutil@4.1.0)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(utf-8-validate@6.0.6)(yaml@2.9.0)
  
@@ -3953,254 +4065,3 @@ index 08a6a213597b0b7b996c2c76277ce05504fdf1ef..a310cd644dbc29f622c5ac4243fab12a
    packages/provider-opencode:
      dependencies:
        '@opencode-ai/sdk':
-@@ -7357,6 +7388,24 @@ packages:
-   '@types/culori@4.0.1':
-     resolution: {integrity: sha512-43M51r/22CjhbOXyGT361GZ9vncSVQ39u62x5eJdBQFviI8zWp2X5jzqg7k4M6PVgDQAClpy2bUe2dtwEgEDVQ==}
- 
-+  '@types/d3-color@3.1.3':
-+    resolution: {integrity: sha512-iO90scth9WAbmgv7ogoq57O9YpKmFBbmoEoCHDB2xMBY0+/KVrqAaCDyCE16dUspeOvIxFFRI+0sEtqDqy2b4A==}
-+
-+  '@types/d3-drag@3.0.7':
-+    resolution: {integrity: sha512-HE3jVKlzU9AaMazNufooRJ5ZpWmLIoc90A37WU2JMmeq28w1FQqCZswHZ3xR+SuxYftzHq6WU6KJHvqxKzTxxQ==}
-+
-+  '@types/d3-interpolate@3.0.4':
-+    resolution: {integrity: sha512-mgLPETlrpVV1YRJIglr4Ez47g7Yxjl1lj7YKsiMCb27VJH9W8NVM6Bb9d8kkpG/uAQS5AmbA48q2IAolKKo1MA==}
-+
-+  '@types/d3-selection@3.0.14':
-+    resolution: {integrity: sha512-MNPlh+N6rSlRKvFXYpjof2vI5jplJcKrupkztVPbILLXHGTuP1UruCpAwEFZcfDuV4WBy86dENp6tEhQcfwSEg==}
-+
-+  '@types/d3-transition@3.0.9':
-+    resolution: {integrity: sha512-uZS5shfxzO3rGlu0cC3bjmMFKsXv+SmZZcgp0KD22ts4uGXp5EVYGzu/0YdwZeKmddhcAccYtREJKkPfXkZuCg==}
-+
-+  '@types/d3-zoom@3.0.9':
-+    resolution: {integrity: sha512-0sE1406XBYJGiqD3AusTl9ZqC//2mIXix51tbom25gDCA8ri4xnSZg28CaSE8Srl6FClqABUKfsn0qghgdepMA==}
-+
-   '@types/debug@4.1.13':
-     resolution: {integrity: sha512-KSVgmQmzMwPlmtljOomayoR89W4FynCAi3E8PPs7vmDVPe84hT+vGPKkJfThkmXs0x0jAaa9U8uW8bbfyS2fWw==}
- 
-@@ -7749,6 +7798,22 @@ packages:
-     resolution: {integrity: sha512-5AXjrcMClTryPe9LgZrygpB1lj7s0S9E0+W+AHaVKAVyHanafK86iPSvG5xHVSp/jC+VH1UXu0TAEmY279xH7A==}
-     engines: {node: '>=14.6'}
- 
-+  '@xyflow/react@12.12.1':
-+    resolution: {integrity: sha512-g41OHmP+GL5wDBQKpgYt8AF6RlB4CrABtiStXhCMqdItK6gPdSpsuDk8V0YtdyvIvMPTjDJvkuLkz0JbSYu5Cw==}
-+    peerDependencies:
-+      '@types/react': '>=17'
-+      '@types/react-dom': '>=17'
-+      react: '>=17'
-+      react-dom: '>=17'
-+    peerDependenciesMeta:
-+      '@types/react':
-+        optional: true
-+      '@types/react-dom':
-+        optional: true
-+
-+  '@xyflow/system@0.0.84':
-+    resolution: {integrity: sha512-96zfGFjH3oZ3T0MRdH4gJ0SlXuCIxbBuHVevZ4xry5UTxqjzjt010+LRdholgepq7jhrcaz1JNtzrETscwnkEA==}
-+
-   '@yuku-core/binding-android-arm64@0.19.0':
-     resolution: {integrity: sha512-wdL2XmTiZixAOaHk9Z0JJZ8u9Qm8d333Zjpc6gaxXFX+UR5BlsfxZ7a2+2Rm71pamppsPYGUGFq2oVLbh6DISw==}
-     cpu: [arm64]
-@@ -8388,6 +8453,9 @@ packages:
-   class-variance-authority@0.7.1:
-     resolution: {integrity: sha512-Ka+9Trutv7G8M6WT6SeiRWz792K5qEqIGEGzXKhAE6xOWAY6pPH8U+9IY3oCMv6kqTmLsv7Xh/2w2RigkePMsg==}
- 
-+  classcat@5.0.5:
-+    resolution: {integrity: sha512-JhZUT7JFcQy/EzW605k/ktHtncoo9vnyW/2GspNYwFlN1C/WmjuV/xtS04e9SOkL2sTdw0VAZ2UGCcQ9lR6p6w==}
-+
-   cli-cursor@2.1.0:
-     resolution: {integrity: sha512-8lgKz8LmCRYZZQDpRyT2m5rKJ08TnU4tR9FFFW2rxpxR1FzWi4PQ/NfyODchAatHaUgnSPVcx/R5w6NuTBzFiw==}
-     engines: {node: '>=4'}
-@@ -8637,6 +8705,44 @@ packages:
-     resolution: {integrity: sha512-1+BhOB8ahCn4O0cep0Sh2l9KCOfOdY+BXJnKMHFFzDEouSr/el18QwXEMRlOj9UY5nCeA8UN3a/82rUWRBeyBw==}
-     engines: {node: ^12.20.0 || ^14.13.1 || >=16.0.0}
- 
-+  d3-color@3.1.1:
-+    resolution: {integrity: sha512-lfab8x0Bj0UO7SNsY8dZSbNIA6ipbkE3X0NG9nqjCu6CfCHZseuDnOSJY7hidKrjpP++i1M2qT+FlAdPKYRilA==}
-+    engines: {node: '>=12'}
-+
-+  d3-dispatch@3.0.2:
-+    resolution: {integrity: sha512-sAzH4Y4nsLo8eSqw5jKiZt+LU2wZmL/qS+OkxQGjhwazB/D7TY34R/QK1eshfGr7cZEKymKZ/Haem7m+lu98Sg==}
-+    engines: {node: '>=12'}
-+
-+  d3-drag@3.0.1:
-+    resolution: {integrity: sha512-OWeoayCq8J69hUIjvL+Mb6Q6Oaj/fyHV5XaXByEUAG+JUjIfTGDnk3qGpcXrD3VmQ3BSV96fcbM6fqq7C0tbPA==}
-+    engines: {node: '>=12'}
-+
-+  d3-ease@3.0.2:
-+    resolution: {integrity: sha512-B5znKqRmKROAN4oHWQ50W/qisVjA9GXh2WMsVKdFVp4DxWmcrOsweqgUOUVsv5th96kwaZlokU6SlV4J3gak1w==}
-+    engines: {node: '>=12'}
-+
-+  d3-interpolate@3.0.2:
-+    resolution: {integrity: sha512-IRzGU62DtxhvsnSTWMQIdnoZ6gA+BCWwBon1EJI6SjoN595799b6z/QRBzXfFhE8iupUPp3042yBNo0STPqnzQ==}
-+    engines: {node: '>=12'}
-+
-+  d3-selection@3.0.1:
-+    resolution: {integrity: sha512-ODSf35vqCrlCfp7hrm0eZjvOosSXSYLjqvIlhMBV9q9VOx7EBJG6pc+uXBswEZNJgCGJ+qnKYcWutbZDIxe/Xg==}
-+    engines: {node: '>=12'}
-+
-+  d3-timer@3.0.2:
-+    resolution: {integrity: sha512-1Il1aliroVSErrv5aulRBxAY+7+DnaoLIWGd1C6SsBTWDeobWiP/V69vwb8vT6abR1kKwaNe1196pmaQ1fK90A==}
-+    engines: {node: '>=12'}
-+
-+  d3-transition@3.0.2:
-+    resolution: {integrity: sha512-RcjCsdFgyFoDB+QXLC5m60ZkTN0k9zH+ovoLlTdJnDS1AbfbcuowiM4pCKSTOclNibS4f4J4cbv2m7O7y8NTOQ==}
-+    engines: {node: '>=12'}
-+    peerDependencies:
-+      d3-selection: 2 - 3
-+
-+  d3-zoom@3.0.1:
-+    resolution: {integrity: sha512-kfjD3BDQu/FOatpZ6JdMSyIoDwTxIpI29ySTI2J5ZlDaH1WbuJGQJ2Q9oJkWTEZEW98j6idezoomSD3Cn2zwiw==}
-+    engines: {node: '>=12'}
-+
-   data-urls@7.0.0:
-     resolution: {integrity: sha512-23XHcCF+coGYevirZceTVD7NdJOqVn+49IHyxgszm+JIiHLoB2TkmPtsYkNWT1pvRSGkc35L6NHs0yHkN2SumA==}
-     engines: {node: ^20.19.0 || ^22.12.0 || >=24.0.0}
-@@ -13115,6 +13221,21 @@ packages:
-   zod@4.6.7:
-     resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
- 
-+  zustand@4.5.7:
-+    resolution: {integrity: sha512-CHOUy7mu3lbD6o6LJLfllpjkzhHXSBlX8B9+qPddUsIfeF5S/UZ5q0kmCsnRqT1UHFQZchNFDDzMbQsuesHWlw==}
-+    engines: {node: '>=12.7.0'}
-+    peerDependencies:
-+      '@types/react': '>=16.8'
-+      immer: '>=9.0.6'
-+      react: '>=16.8'
-+    peerDependenciesMeta:
-+      '@types/react':
-+        optional: true
-+      immer:
-+        optional: true
-+      react:
-+        optional: true
-+
-   zustand@5.0.14:
-     resolution: {integrity: sha512-/8tAspM5LMPr28b3fwLYrtdj77ECpfZviaP75CMTnwO8ISyaE4GDIG/9rDDYq/cH9D2Xw2A2RXglLInmVBQB/g==}
-     engines: {node: '>=12.20.0'}
-@@ -17406,6 +17527,27 @@ snapshots:
- 
-   '@types/culori@4.0.1': {}
- 
-+  '@types/d3-color@3.1.3': {}
-+
-+  '@types/d3-drag@3.0.7':
-+    dependencies:
-+      '@types/d3-selection': 3.0.14
-+
-+  '@types/d3-interpolate@3.0.4':
-+    dependencies:
-+      '@types/d3-color': 3.1.3
-+
-+  '@types/d3-selection@3.0.14': {}
-+
-+  '@types/d3-transition@3.0.9':
-+    dependencies:
-+      '@types/d3-selection': 3.0.14
-+
-+  '@types/d3-zoom@3.0.9':
-+    dependencies:
-+      '@types/d3-interpolate': 3.0.4
-+      '@types/d3-selection': 3.0.14
-+
-   '@types/debug@4.1.13':
-     dependencies:
-       '@types/ms': 2.1.0
-@@ -17883,6 +18025,31 @@ snapshots:
- 
-   '@xmldom/xmldom@0.9.12': {}
- 
-+  '@xyflow/react@12.12.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
-+    dependencies:
-+      '@xyflow/system': 0.0.84
-+      classcat: 5.0.5
-+      react: 19.3.0
-+      react-dom: 19.3.0(react@19.3.0)
-+      zustand: 4.5.7(@types/react@19.3.0)(react@19.3.0)
-+    optionalDependencies:
-+      '@types/react': 19.3.0
-+      '@types/react-dom': 19.3.0(@types/react@19.3.0)
-+    transitivePeerDependencies:
-+      - immer
-+
-+  '@xyflow/system@0.0.84':
-+    dependencies:
-+      '@types/d3-drag': 3.0.7
-+      '@types/d3-interpolate': 3.0.4
-+      '@types/d3-selection': 3.0.14
-+      '@types/d3-transition': 3.0.9
-+      '@types/d3-zoom': 3.0.9
-+      d3-drag: 3.0.1
-+      d3-interpolate: 3.0.2
-+      d3-selection: 3.0.1
-+      d3-zoom: 3.0.1
-+
-   '@yuku-core/binding-android-arm64@0.19.0':
-     optional: true
- 
-@@ -18604,6 +18771,8 @@ snapshots:
-     dependencies:
-       clsx: 2.1.1
- 
-+  classcat@5.0.5: {}
-+
-   cli-cursor@2.1.0:
-     dependencies:
-       restore-cursor: 2.0.0
-@@ -18834,6 +19003,42 @@ snapshots:
- 
-   culori@4.0.2: {}
- 
-+  d3-color@3.1.1: {}
-+
-+  d3-dispatch@3.0.2: {}
-+
-+  d3-drag@3.0.1:
-+    dependencies:
-+      d3-dispatch: 3.0.2
-+      d3-selection: 3.0.1
-+
-+  d3-ease@3.0.2: {}
-+
-+  d3-interpolate@3.0.2:
-+    dependencies:
-+      d3-color: 3.1.1
-+
-+  d3-selection@3.0.1: {}
-+
-+  d3-timer@3.0.2: {}
-+
-+  d3-transition@3.0.2(d3-selection@3.0.1):
-+    dependencies:
-+      d3-color: 3.1.1
-+      d3-dispatch: 3.0.2
-+      d3-ease: 3.0.2
-+      d3-interpolate: 3.0.2
-+      d3-selection: 3.0.1
-+      d3-timer: 3.0.2
-+
-+  d3-zoom@3.0.1:
-+    dependencies:
-+      d3-dispatch: 3.0.2
-+      d3-drag: 3.0.1
-+      d3-interpolate: 3.0.2
-+      d3-selection: 3.0.1
-+      d3-transition: 3.0.2(d3-selection@3.0.1)
-+
-   data-urls@7.0.0(@noble/hashes@1.8.0):
-     dependencies:
-       whatwg-mimetype: 5.0.0
-@@ -24246,6 +24451,13 @@ snapshots:
- 
-   zod@4.6.7: {}
- 
-+  zustand@4.5.7(@types/react@19.3.0)(react@19.3.0):
-+    dependencies:
-+      use-sync-external-store: 1.6.0(react@19.3.0)
-+    optionalDependencies:
-+      '@types/react': 19.3.0
-+      react: 19.3.0
-+
-   zustand@5.0.14(@types/react@19.3.0)(react@19.3.0)(use-sync-external-store@1.6.0(react@19.3.0)):
-     optionalDependencies:
-       '@types/react': 19.3.0

@@ -155,7 +155,7 @@ describe("brainstormStore", () => {
     store.setTrayTab("artifacts");
   });
 
-  it("ticks tips once, in any order, and remembers the surface", () => {
+  it("ticks tips once, in any order", () => {
     const store = useBrainstormStore.getState();
     const before = store.stepsDone.length;
     store.markStep("note");
@@ -165,9 +165,5 @@ describe("brainstormStore", () => {
     expect(done.filter((id) => id === "note")).toHaveLength(1);
     expect(done).toContain("signin");
     expect(done.length).toBeLessThanOrEqual(before + 2);
-    expect(useBrainstormStore.getState().surface).toBe("board");
-    useBrainstormStore.getState().setSurface("notes");
-    expect(useBrainstormStore.getState().surface).toBe("notes");
-    useBrainstormStore.getState().setSurface("board");
   });
 });

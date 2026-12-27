@@ -1,16 +1,11 @@
-import {
-  type BrainstormBoard,
-  type BrainstormDoc,
-  type BrainstormOp,
-  OrchestratorMcpFailure,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { type BrainstormBoard, OrchestratorMcpFailure, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import { boardText } from "@t3tools/shared/brainstormBoard";
+import { briefText, magicPathProjectUrl } from "@t3tools/shared/brainstormBoard";
 
 import * as BrainstormStore from "../../../brainstorm/BrainstormStore.ts";
+import { checkDesigns } from "../../../brainstorm/checkBuild.ts";
 import * as ServerConfig from "../../../config.ts";
 import { readOmnitrixServerConfig } from "../../../omnitrixConfig.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -19,7 +14,6 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { unavailable } from "../../threadAccess.ts";
 import { BrainstormToolkit } from "./tools.ts";
-import { ideaOpsFor } from "./ideaOps.ts";
 
 const refused = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
@@ -50,7 +44,13 @@ const callerCanvas = Effect.gen(function* () {
   }
   const project = yield* projects.getById(shell.projectId).pipe(Effect.mapError(unavailable));
   if (Option.isNone(project)) return yield* refused("This chat's project no longer exists.");
-  return { threadId: shell.id, title: shell.title, root: project.value.workspaceRoot };
+  return {
+    threadId: shell.id,
+    title: shell.title,
+    root: project.value.workspaceRoot,
+    /** Where the chat edits files. */
+    workRoot: shell.worktreePath ?? project.value.workspaceRoot,
+  };
 });
 
 const kindOf = (url: URL): BrainstormBoard["kind"] => {
@@ -63,9 +63,6 @@ const kindOf = (url: URL): BrainstormBoard["kind"] => {
 const summaries = (boards: ReadonlyArray<{ readonly title: string; readonly url: string }>) =>
   boards.map(({ title, url }) => ({ title, url }));
 
-const docText = (doc: BrainstormDoc | undefined) =>
-  doc === undefined ? null : boardText(doc) || null;
-
 export const layer = McpToolAccess.toLayer(BrainstormToolkit, {
   brainstorm_context: McpToolAccess.readsAsCaller(() =>
     Effect.gen(function* () {
@@ -75,7 +72,26 @@ export const layer = McpToolAccess.toLayer(BrainstormToolkit, {
       );
       const own = snapshot.chats.find((chat) => chat.threadId === caller.threadId)?.canvas;
       const shown = own !== undefined && own.boards.length > 0 ? own : snapshot.project;
+      const design = snapshot.design;
+      const work = design?.canvases.find((entry) => entry.chats.includes(caller.threadId));
+      const projectId = design?.magicpath?.projectId;
+      const connection = BrainstormStore.connectionOf(design, caller.threadId);
       return {
+        connection: {
+          connected: connection.connected,
+          how: connection.how,
+          openComments: BrainstormStore.openCommentLines(connection),
+        },
+        otherComments:
+          snapshot.projectThreadId !== caller.threadId
+            ? []
+            : (design?.connections ?? [])
+                .filter((entry) => entry.threadId !== caller.threadId)
+                .map((entry) => ({
+                  threadId: entry.threadId,
+                  comments: BrainstormStore.openCommentLines(entry),
+                }))
+                .filter((entry) => entry.comments.length > 0),
         onScreen: shown?.boards.find((board) => board.id === shown.activeBoardId)?.url ?? null,
         chat: summaries(own?.boards ?? []),
         project: summaries(snapshot.project?.boards ?? []),
@@ -86,9 +102,11 @@ export const layer = McpToolAccess.toLayer(BrainstormToolkit, {
             title: chat.canvas.title || "Chat",
             boards: summaries(chat.canvas.boards),
           })),
-        board: {
-          chat: docText(snapshot.docs?.find((entry) => entry.threadId === caller.threadId)?.doc),
-          project: docText(snapshot.docs?.find((entry) => entry.threadId === null)?.doc),
+        magicpath:
+          projectId === undefined ? null : { projectId, url: magicPathProjectUrl(projectId) },
+        brief: {
+          chat: work === undefined ? null : briefText(work.brief) || null,
+          project: design === undefined ? null : briefText(design.brief) || null,
         },
       };
     }),
@@ -132,31 +150,70 @@ export const layer = McpToolAccess.toLayer(BrainstormToolkit, {
       return { level: target, title: name };
     }),
   ),
-  brainstorm_ideas: McpToolAccess.actsAsCaller(({ name, add, change, connect, level }) =>
+  brainstorm_brief: McpToolAccess.actsAsCaller(({ level, ...patch }) =>
     Effect.gen(function* () {
+      if (Object.values(patch).every((value) => value === undefined)) {
+        return yield* refused("Give at least one part of the brief.");
+      }
       const caller = yield* callerCanvas;
       const snapshot = yield* BrainstormStore.read(caller.root).pipe(
         Effect.mapError((error) => refused(error.message)),
       );
       const target = level ?? (snapshot.projectThreadId === caller.threadId ? "project" : "chat");
-      const threadId = target === "chat" ? caller.threadId : null;
-      const current = snapshot.docs?.find((entry) => entry.threadId === threadId)?.doc ?? null;
-      const ops: BrainstormOp[] = ideaOpsFor(
-        current,
-        { name, add, change, connect },
-        (kind) => `${kind}-${SecureRandom.uuidV4Unsafe()}`,
-      );
-      if (ops.length === 0) return yield* refused("Nothing to change on the board.");
-      const doc = yield* BrainstormStore.editDoc(caller.root, threadId, ops).pipe(
+      yield* BrainstormStore.saveBrief(
+        caller.root,
+        target === "chat" ? caller.threadId : null,
+        caller.title,
+        patch,
+      ).pipe(Effect.mapError((error) => refused(error.message)));
+      return { level: target };
+    }),
+  ),
+  brainstorm_comment: McpToolAccess.actsAsCaller(({ text, commentId, threadId }) =>
+    Effect.gen(function* () {
+      const caller = yield* callerCanvas;
+      const snapshot = yield* BrainstormStore.read(caller.root).pipe(
         Effect.mapError((error) => refused(error.message)),
       );
-      const notes = (board: BrainstormDoc | null) =>
-        board?.items.filter((item) => item.type === "note").length ?? 0;
-      return {
-        level: target,
-        added: Math.max(0, notes(doc) - notes(current)),
-        total: notes(doc),
-      };
+      if (
+        threadId !== undefined &&
+        threadId !== caller.threadId &&
+        snapshot.projectThreadId !== caller.threadId
+      ) {
+        return yield* refused("Only the project's Brainstorm chat can answer for another chat.");
+      }
+      // The project chat may name a comment without saying whose board it is on.
+      const owner =
+        threadId ??
+        snapshot.design?.connections?.find((entry) =>
+          entry.comments.some((comment) => comment.id === commentId),
+        )?.threadId ??
+        caller.threadId;
+      if (owner !== caller.threadId && snapshot.projectThreadId !== caller.threadId) {
+        return yield* refused("That comment is on another chat's board.");
+      }
+      const saved = yield* BrainstormStore.saveConnection(
+        caller.root,
+        ThreadId.make(owner),
+        { type: "say", commentId: commentId ?? null, text },
+        "ai",
+      ).pipe(Effect.mapError((error) => refused(error.message)));
+      return { commentId: saved ?? "" };
+    }),
+  ),
+  brainstorm_check_build: McpToolAccess.readsAsCaller(({ handoff }) =>
+    Effect.gen(function* () {
+      const caller = yield* callerCanvas;
+      return yield* Effect.tryPromise({
+        try: () =>
+          checkDesigns({
+            workspaceRoot: caller.root,
+            workRoot: caller.workRoot,
+            threadId: caller.threadId,
+            folder: handoff ?? null,
+          }),
+        catch: () => refused("Could not check the design files."),
+      });
     }),
   ),
 });

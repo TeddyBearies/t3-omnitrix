@@ -1,5 +1,4 @@
 import type {
-  BrainstormItem,
   EnvironmentId,
   ModelSelection,
   ProjectId,
@@ -8,9 +7,10 @@ import type {
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { ArrowUpIcon, HammerIcon, PackageIcon, ZapIcon } from "lucide-react";
-import { useState, type Ref } from "react";
+import { useImperativeHandle, useRef, useState, type Ref } from "react";
 
 import { ProviderModelPicker } from "~/components/chat/ProviderModelPicker";
+import { keepClearOfWatch } from "~/components/omnitrix/omnitrixKeepClear";
 import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
@@ -20,19 +20,15 @@ import { getCustomModelOptionsByInstance } from "~/modelSelection";
 import { providerInstanceEntriesFor } from "~/providerInstances";
 import { useEnvironmentProviders } from "~/state/environments";
 
-import {
-  BOARD_MOVES,
-  DESIGN_MOVES,
-  SELECTION_MOVES,
-  type BoardMove,
-  withNote,
-} from "./boardPrompts";
+import { DESIGN_MOVES, type BoardMove, withNote } from "./boardPrompts";
 import { useBrainstormChat } from "./useBrainstormChat";
 
-/**
- * The way to talk to the AI from the board: type anything, or use a shortcut. What is selected
- * on the board goes along, so "these" means those.
- */
+export interface BoardPromptHandle {
+  /** Puts words in the box for the person to change and send. */
+  readonly fill: (text: string) => void;
+}
+
+/** The way to talk to the AI from the board: type anything, or use a shortcut. */
 export function BoardPromptBar({
   environmentId,
   projectId,
@@ -40,9 +36,9 @@ export function BoardPromptBar({
   needsModel,
   canBuild,
   hideInput,
-  selected,
-  inputRef,
-  surface,
+  handleRef,
+  designable,
+  picksScreens,
   onSend,
   onMove,
   onBuild,
@@ -58,10 +54,11 @@ export function BoardPromptBar({
   readonly canBuild: boolean;
   /** The chat beside the board already has a message box. */
   readonly hideInput: boolean;
-  readonly selected: ReadonlyArray<BrainstormItem>;
-  readonly inputRef: Ref<HTMLTextAreaElement>;
-  /** Which surface is on screen: MagicPath ("board") or the notes board. */
-  readonly surface: "board" | "notes";
+  readonly handleRef: Ref<BoardPromptHandle>;
+  /** The page on screen is MagicPath, which the AI can read and draw on. */
+  readonly designable: boolean;
+  /** There are designs, so Build it asks which and saves them first. */
+  readonly picksScreens: boolean;
   readonly onSend: (text: string, model: ModelSelection | null) => Promise<boolean>;
   readonly onMove: (move: BoardMove, model: ModelSelection | null) => Promise<boolean>;
   /** Hands the design off and builds it, with whatever was typed as a note. */
@@ -74,6 +71,13 @@ export function BoardPromptBar({
   const navigate = useNavigate();
   const [text, setText] = useState("");
   const [picked, setPicked] = useState<ModelSelection | null>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  useImperativeHandle(handleRef, () => ({
+    fill: (next) => {
+      setText(next);
+      input.current?.focus();
+    },
+  }));
   const chat = useBrainstormChat(environmentId, projectId);
   const settings = useEnvironmentSettings(environmentId);
   const providers = useEnvironmentProviders().get(environmentId) ?? [];
@@ -113,66 +117,82 @@ export function BoardPromptBar({
     if (sent && !hideInput) setText("");
   };
 
-  const moves =
-    surface === "board" ? DESIGN_MOVES : selected.length > 0 ? SELECTION_MOVES : BOARD_MOVES;
+  // Drawing shortcuts would ask for something the AI cannot do on any other page.
+  const moves = designable ? DESIGN_MOVES : [];
+  const unavailable = busy || (needsModel && selection === null);
 
   return (
     <div className="relative z-10 flex shrink-0 justify-center border-t border-border bg-background px-3 py-2">
-      <div className="w-full max-w-2xl rounded-2xl border border-border bg-card p-2 shadow-sm">
+      <div
+        ref={keepClearOfWatch}
+        className="w-full max-w-2xl rounded-2xl border border-border bg-card p-2 shadow-sm"
+      >
         <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
-          {surface === "notes" && selected.length > 0 ? (
-            <span className="rounded-full bg-warning/15 px-2 py-0.5 text-2xs font-medium text-warning-foreground">
-              {gt("{count} selected", { count: selected.length })}
-            </span>
-          ) : null}
           {moves.map((move) => (
             <Button
               key={move.id}
               size="xs"
               variant="outline"
-              disabled={busy || (needsModel && selection === null)}
+              disabled={unavailable}
               onClick={() => void runMove(move)}
             >
               {m(move.label)}
             </Button>
           ))}
-          <Tooltip disabled={canBuild}>
-            <TooltipTrigger render={<span className="flex items-center gap-1.5" />}>
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={!canBuild || busy || (needsModel && selection === null)}
-                onClick={() => void handOff()}
-              >
-                <PackageIcon />
-                <T>Hand off</T>
-              </Button>
-              <Button
-                size="xs"
-                disabled={!canBuild || busy || (needsModel && selection === null)}
-                onClick={() => void build()}
-              >
-                <HammerIcon />
-                <T>Build it</T>
-              </Button>
-            </TooltipTrigger>
-            <TooltipPopup>
-              <T>Nothing to build yet. Design something or add a note.</T>
-            </TooltipPopup>
-          </Tooltip>
+          {!designable ? (
+            <span className="text-2xs text-muted-foreground">
+              <T>The AI cannot see this page. Snapshot it to add a picture to the brief.</T>
+            </span>
+          ) : null}
           {busy ? (
             <span
               role="status"
-              className="ml-auto flex items-center gap-1.5 text-2xs text-muted-foreground"
+              className="flex items-center gap-1.5 text-2xs text-muted-foreground"
             >
               <Spinner className="size-3" />
-              {surface === "board" ? (
-                <T>Working. Designs appear on the board.</T>
-              ) : (
-                <T>Working. New notes land on the board.</T>
-              )}
+              <T>Working. Designs appear on the board.</T>
             </span>
           ) : null}
+          {/* The two that hand the design over stay together when the row wraps. */}
+          <span className="ml-auto flex items-center gap-1.5">
+            <Tooltip>
+              <TooltipTrigger render={<span className="flex" />}>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={!canBuild || unavailable}
+                  onClick={() => void handOff()}
+                >
+                  <PackageIcon />
+                  <T>Hand off</T>
+                </Button>
+              </TooltipTrigger>
+              <TooltipPopup>
+                {canBuild ? (
+                  <T>Packs the design and brief into a folder, without building yet.</T>
+                ) : (
+                  <T>Nothing to build yet. Design something or write the brief.</T>
+                )}
+              </TooltipPopup>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger render={<span className="flex" />}>
+                <Button size="xs" disabled={!canBuild || unavailable} onClick={() => void build()}>
+                  <HammerIcon />
+                  <T>Build it</T>
+                </Button>
+              </TooltipTrigger>
+              <TooltipPopup>
+                {canBuild && picksScreens ? (
+                  <T>Pick the screens, then it builds them. Reading them uses MagicPath calls.</T>
+                ) : canBuild ? (
+                  <T>Hands it off and builds it. You are asked before any file changes.</T>
+                ) : (
+                  <T>Nothing to build yet. Design something or write the brief.</T>
+                )}
+              </TooltipPopup>
+            </Tooltip>
+          </span>
         </div>
         <div className={cn("items-end gap-2", hideInput ? "hidden" : "flex")}>
           <ZapIcon
@@ -180,7 +200,7 @@ export function BoardPromptBar({
             className={cn("mb-2 size-4 shrink-0 text-warning", busy && "animate-brainstorm-spark")}
           />
           <textarea
-            ref={inputRef}
+            ref={input}
             rows={1}
             value={text}
             onChange={(event) => setText(event.target.value)}
@@ -191,13 +211,7 @@ export function BoardPromptBar({
                 void send();
               }
             }}
-            placeholder={
-              surface === "board"
-                ? gt("Ask the AI to draw, explore or plan…")
-                : selected.length > 0
-                  ? gt("Ask about the selected items…")
-                  : gt("Ask the AI to add ideas, sort the board or plan…")
-            }
+            placeholder={gt("Ask the AI to draw, explore or plan…")}
             className="max-h-28 min-h-8 flex-1 resize-none bg-transparent py-1.5 text-sm outline-none placeholder:text-muted-foreground"
           />
           {needsModel ? (

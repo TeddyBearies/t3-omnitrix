@@ -1,5 +1,7 @@
 # Brainstorm: one pop-up board where everything lives
 
+> **Superseded 2026-12-23** by [brainstorm-final-plan.md](brainstorm-final-plan.md) for what comes next.
+
 Plan, 2026-12-21. Replaces the full-screen "guided app" built earlier the same day.
 
 ## What was wrong

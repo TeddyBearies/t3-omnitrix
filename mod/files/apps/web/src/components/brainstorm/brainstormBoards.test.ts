@@ -7,6 +7,8 @@ import {
   DEFAULT_BRAINSTORM_URL,
   DEFAULT_MAGICPATH_BOARD_ID,
   deriveBoardTitleFromUrl,
+  hasDesign,
+  isMagicPathUrl,
   normalizeBrainstormUrlForKind,
   resolveActiveBoard,
   resolveProjectBoards,
@@ -71,12 +73,14 @@ describe("brainstormBoards", () => {
     );
     expect(deriveBoardTitleFromUrl("https://excalidraw.com/#room=1", "web")).toBe("Excalidraw");
     expect(deriveBoardTitleFromUrl("https://www.figma.com/board/abc", "web")).toBe("FigJam");
-    expect(BRAINSTORM_BOARD_PRESETS.map((p) => p.id)).toEqual([
-      "magicpath",
-      "local",
-      "excalidraw",
-      "figjam",
-      "tldraw",
-    ]);
+    expect(BRAINSTORM_BOARD_PRESETS.map((p) => p.id)).toEqual(["magicpath"]);
+  });
+
+  it("counts a MagicPath page past the front one as a design", () => {
+    expect(hasDesign({ kind: "magicpath", url: "https://www.magicpath.ai/files/1" })).toBe(true);
+    expect(hasDesign({ kind: "magicpath", url: "https://www.magicpath.ai/" })).toBe(false);
+    expect(hasDesign({ kind: "magicpath", url: "https://excalidraw.com/#room=1" })).toBe(false);
+    expect(hasDesign({ kind: "web", url: "https://www.magicpath.ai/files/1" })).toBe(false);
+    expect(isMagicPathUrl("https://notmagicpath.ai/")).toBe(false);
   });
 });
