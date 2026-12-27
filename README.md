@@ -14,7 +14,7 @@
 <br />
 <br />
 
-<b><a href="#new-in-v035">New</a> · <a href="#stay-in-the-loop">Surfaces</a> · <a href="#install">Install</a> · <a href="#pick-a-setup">Setups</a> · <a href="#everything-inside">Features</a> · <a href="#jetray-for-raycast">Raycast</a> · <a href="#chromastone-for-chrome">Chromastone</a> · <a href="#build-from-source">Build from source</a></b>
+<b><a href="#new-in-v036">New</a> · <a href="#stay-in-the-loop">Surfaces</a> · <a href="#install">Install</a> · <a href="#pick-a-setup">Setups</a> · <a href="#everything-inside">Features</a> · <a href="#jetray-for-raycast">Raycast</a> · <a href="#chromastone-for-chrome">Chromastone</a> · <a href="#build-from-source">Build from source</a></b>
 
 <br />
 
@@ -22,18 +22,19 @@
 
 </div>
 
-## New in v0.3.5
+## New in v0.3.6
 
 <p align="center">
-  <img src="./assets/readme/whats-new.svg" width="900" alt="New in v0.3.5. Stay Awake keeps your computer awake while agents work, then lets it sleep. Desktop control lets agents see and use desktop apps, and is off until you turn it on. Juryrigg, still early, now tests desktop and phone apps with live pictures." />
+  <img src="./assets/readme/whats-new.svg" width="900" alt="New in v0.3.6. Brainstorm, still early, puts a brief, your chat and the MagicPath board together, and opens from the top right of a chat. Build it saves the code of the screens you tick, then checks it. Juryrigg no longer reports a false bug when on-screen text changes by itself." />
 </p>
 
-<sub>Not tried for real yet: Stay Awake and Desktop control on Windows, closing a Mac's lid, the microphone trigger in a call, and much of Juryrigg's new testing. <a href="https://github.com/TeddyBearies/t3-omnitrix/releases/latest">Full release notes</a></sub>
+<sub>Brainstorm has not been tried against the real MagicPath service yet. Its Notes board is gone: what was on it moves into the brief. <a href="https://github.com/TeddyBearies/t3-omnitrix/releases/latest">Full release notes</a></sub>
 
-### Also recent, from v0.3.4
+### Also recent, from v0.3.5
 
-- **Updates work again.** The Update button can rebuild the app without Node or npm, retries network hiccups, and checks the new build before swapping it in.
-- **A clearer Updates screen.** One status, one next step, live progress, and **Try again** with the log if something fails.
+- **Stay Awake.** Keeps your computer awake while agents work, then lets it sleep.
+- **Desktop control.** Agents can see and use desktop apps. It is off until you turn it on.
+- **Juryrigg, still early.** Tests desktop and phone apps, with live pictures.
 
 ## Stay in the loop
 
