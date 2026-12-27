@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { inflateSync } from "node:zlib";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { chromium } from "playwright-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createDefaultTesterSetup,
@@ -190,7 +191,11 @@ async function runVision(input: {
   /** Runs in place of a click, and may fail like a real one. */
   readonly click?: () => void;
   /** Makes it a screen read without a page, the way a phone is. */
-  readonly screenText?: string;
+  readonly screenText?: string | (() => string);
+  /** The picture on screen, when a test needs it to change. */
+  readonly frame?: () => string;
+  /** Runs the real web surface in this browser instead of the made-up screen. */
+  readonly openServerBrowser?: TesterHostBridge["openServerBrowser"];
 }) {
   const registry = createDefaultTesterRegistry(dir);
   const actions: string[] = [];
@@ -198,7 +203,7 @@ async function runVision(input: {
     observationId: "obs",
     targetId: "web",
     generation: 1,
-    screenshotBase64: FRAME,
+    screenshotBase64: input.frame?.() ?? FRAME,
     mime: "image/jpeg",
     shotSize: { width: 1280, height: 800 },
     logicalSize: { width: 1280, height: 800 },
@@ -212,7 +217,9 @@ async function runVision(input: {
     capturedAt: Date.now(),
   });
   const web = registry.getSurface("web")!;
-  registry.registerSurface({
+  const { screenText } = input;
+  const screen = () => (typeof screenText === "function" ? screenText() : screenText!);
+  const madeUp = {
     ...web,
     open: async (): Promise<TargetSurface> => ({
       id: "web",
@@ -235,13 +242,14 @@ async function runVision(input: {
         : {
             readScreen: async () => ({
               headings: [],
-              visibleText: input.screenText!,
+              visibleText: screen(),
               controls: [],
             }),
-            hasText: async (text: string) => input.screenText!.includes(text),
+            hasText: async (text: string) => screen().includes(text),
           }),
     }),
-  });
+  };
+  if (!input.openServerBrowser) registry.registerSurface(madeUp);
 
   const requests: VlmMessageRequest[] = [];
   const probe: AdapterProbeContext = {
@@ -269,6 +277,7 @@ async function runVision(input: {
     },
     probeContext: async () => probe,
     getKnownSecrets: () => [],
+    openServerBrowser: input.openServerBrowser,
   } as unknown as TesterHostBridge;
 
   const service = new TesterService(dir, () => true, registry);
@@ -516,6 +525,96 @@ describe("an AI run", () => {
       expect(run.tickets).toEqual([]);
       expect(run.steps.at(-1)!.actionSummary).toMatch(/model that can see pictures/);
       expect(requests).toEqual([]);
+    });
+  });
+
+  describe("text that changes while the model is thinking", () => {
+    const verify = (expectedText: string) =>
+      JSON.stringify({ type: "verify", assertion: "Trick counter", expectedText, rationale: "" });
+    const summary = (run: Awaited<ReturnType<typeof runVision>>["run"]) =>
+      run.tickets.map((bug) => `${bug.category} ${bug.confidence}`);
+
+    it.each([
+      ["was there when the model looked", "Trick 1 of 13", []],
+      ["appeared after the model looked", "Trick 2 of 13", []],
+      ["never showed", "Trick 3 of 13", ["app_defect confirmed"]],
+    ])("judges text on a phone or desktop that %s", async (_, expectedText, bugs) => {
+      let text = "Trick 1 of 13";
+      const { run } = await runVision({
+        setup: { checks: ["Watch the trick count"] },
+        screenText: () => text,
+        replies: () => {
+          text = "Trick 2 of 13";
+          return verify(expectedText);
+        },
+      });
+      expect(summary(run)).toEqual(bugs);
+    });
+
+    it.each([
+      ["was there when the model looked", "first", []],
+      ["appeared after the model looked", "second", []],
+      ["never showed", "third", ["visual_ux suspected"]],
+    ])("judges drawn text that %s", async (_, shownIn, bugs) => {
+      const picture = (name: string) => Buffer.from(name).toString("base64");
+      let frame = picture("first");
+      const { run } = await runVision({
+        setup: { checks: ["Watch the trick count"] },
+        screenText: "Game view",
+        frame: () => frame,
+        replies: (request) => {
+          if (request.userPrompt.startsWith("Is the text")) {
+            return JSON.stringify({ visible: request.imageBase64 === picture(shownIn) });
+          }
+          frame = picture("second");
+          return verify("Trick 1 of 13");
+        },
+      });
+      expect(summary(run)).toEqual(bugs);
+    });
+
+    it.each([
+      ["was there when the model looked", "Trick 1 of 13", []],
+      ["appeared after the model looked", "Trick 2 of 13", []],
+      ["was only ever hidden", "Trick 3 of 13", ["app_defect confirmed"]],
+    ])("judges text on a real page that %s", async (_, expectedText, bugs) => {
+      const browser = await chromium.launch({ headless: true }).catch(() => null);
+      // Skips only where no headless browser is installed.
+      if (!browser) return;
+      const app = createServer((_request, response) =>
+        response
+          .writeHead(200, { "content-type": "text/html" })
+          .end('<h1>Cards</h1><p id="turn">Trick <b>1</b> of 13</p><p hidden>Trick 3 of 13</p>'),
+      );
+      await new Promise<void>((resolve) => app.listen(0, "127.0.0.1", resolve));
+      const page = await browser.newPage();
+      try {
+        const { run } = await runVision({
+          setup: {
+            url: `http://127.0.0.1:${(app.address() as AddressInfo).port}/`,
+            checks: ["Watch the trick count"],
+          },
+          openServerBrowser: async () => ({
+            tabId: "tab",
+            page,
+            act: (work) => work(page),
+            observe: (work) => work(page),
+            releaseAgentOwnership: () => undefined,
+            invalidateRefs: async () => undefined,
+            close: async () => {},
+          }),
+          replies: async () => {
+            await page.evaluate(() => {
+              (globalThis as any).document.getElementById("turn").textContent = "Trick 2 of 13";
+            });
+            return verify(expectedText);
+          },
+        });
+        expect(summary(run)).toEqual(bugs);
+      } finally {
+        await browser.close();
+        app.close();
+      }
     });
   });
 

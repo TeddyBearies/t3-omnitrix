@@ -19,6 +19,7 @@ import type {
   TesterRunContext,
 } from "../types.ts";
 import { drawsItsOwnScreen, seesInPicture } from "./pictureCheck.ts";
+import { readScreenText, showsText } from "./screenText.ts";
 import { computeFrameSampleSignature, computeVisualDelta, rectCenter } from "./imagePreprocess.ts";
 import { ModelReplyError, resolveElementWaterfall } from "./locateProtocol.ts";
 import {
@@ -582,6 +583,8 @@ export class OmnitrixVisionAgent {
       }
 
       const page = surface.getPage?.();
+      // Kept for the checks below: the screen may change by itself while the model is thinking.
+      const judgedText = await readScreenText(surface);
       const a11ySnapshot = await surface.captureA11ySnapshot?.().catch(() => null);
       if (page) {
         await oracle.auditPage(page);
@@ -828,35 +831,48 @@ export class OmnitrixVisionAgent {
         const expected = expectedText || action.expectedText || "";
         ctx.setActivity("checking", shortTitle(`Checking: ${action.assertion}`, 80));
         let verified = true;
-        if (expected && !page && surface.hasText) {
-          verified = await surface.hasText(expected);
-        } else if (expected && page) {
-          verified = await page
-            .getByText(expected, { exact: false })
-            .first()
-            .waitFor({ state: "visible", timeout: 3_500 })
-            .then(
-              () => true,
-              () => false,
-            );
+        // Seen if it was there when the model looked. Otherwise it gets a moment to appear.
+        if (expected && !showsText(judgedText, expected)) {
+          if (page) {
+            verified = await page
+              .getByText(expected, { exact: false })
+              .first()
+              .waitFor({ state: "visible", timeout: 3_500 })
+              .then(
+                () => true,
+                () => false,
+              );
+          } else if (surface.hasText) {
+            verified = await surface.hasText(expected);
+          }
         }
         // A game or canvas paints its own text, so a miss is looked for in the picture too.
         const fromPicture = !verified && (await drawsItsOwnScreen(page, surface));
         let shown = beforeObs;
         if (fromPicture) {
-          shown = await runWithTakeoverGuard(() => surface.observe({ includeFrame: true }));
-          if (ctx.setup.textOnly || !shown.screenshotBase64) {
-            throw new Error(
-              `Couldn't check for "${expected}": this screen draws its own text, and there's no picture to read it from.`,
-            );
+          const look = async (observation: AtomicObservation) => {
+            if (ctx.setup.textOnly || !observation.screenshotBase64) {
+              throw new Error(
+                `Couldn't check for "${expected}": this screen draws its own text, and there's no picture to read it from.`,
+              );
+            }
+            const looked = await seesInPicture({
+              text: expected,
+              observation,
+              askModel: (req) => ctx.askModel(req),
+            });
+            actionCost += looked.costUsd;
+            return looked.visible;
+          };
+          // The picture the model judged first, then a new one for text that came late.
+          verified = await look(beforeObs);
+          if (!verified) {
+            const later = await runWithTakeoverGuard(() => surface.observe({ includeFrame: true }));
+            if (later.screenshotBase64 !== beforeObs.screenshotBase64) {
+              shown = later;
+              verified = await look(later);
+            }
           }
-          const looked = await seesInPicture({
-            text: expected,
-            observation: shown,
-            askModel: (req) => ctx.askModel(req),
-          });
-          verified = looked.visible;
-          actionCost += looked.costUsd;
         }
         const newSignals = oracle.getSignalsSince(signalStartIdx);
         const step = ctx.recordStep({
