@@ -1,3 +1,4 @@
+import type { DesktopRequest, DesktopResult } from "../desktop/DesktopControl.ts";
 import type { Page } from "playwright-core";
 import type {
   BugTicket,
@@ -49,6 +50,38 @@ export interface CachedLocatorFeature {
   readonly xpaths?: ReadonlyArray<string>;
 }
 
+/** What can be read and used on screen, however the app is being driven. */
+export interface ScreenReading {
+  readonly headings: ReadonlyArray<string>;
+  readonly visibleText: string;
+  readonly controls: ReadonlyArray<{
+    readonly index: number;
+    readonly role: string;
+    readonly label: string;
+    readonly value?: string;
+    readonly testId?: string;
+    readonly href?: string | null;
+    readonly rect: LogicalRect;
+  }>;
+}
+
+/** The desktop tool, held for one run under the thread's name. */
+export interface DesktopDriver {
+  request(request: DesktopRequest): Promise<DesktopResult>;
+}
+
+/** One phone, held for one run. */
+export interface PhoneDriver {
+  readonly deviceId: string;
+  readonly name: string;
+  /** An agent-device command already pointed at this phone. */
+  run(args: ReadonlyArray<string>): Promise<{ ok: boolean; stdout: string; stderr: string }>;
+  screenshot(): Promise<Uint8Array>;
+  /** Runs the user's build-and-install command in the project, and throws if it fails. */
+  build(command: string): Promise<void>;
+  close(): Promise<void>;
+}
+
 export interface SurfaceCapabilities {
   readonly supportsLiveStream: boolean;
   readonly supportsTakeover: boolean;
@@ -74,6 +107,9 @@ export interface TargetSurface {
   actOnPage?<T>(work: (page: Page) => Promise<T>): Promise<T>;
   /** Inspect the underlying Playwright page for passive oracle attachment. */
   getPage?(): Page | null;
+  /** For apps with no web page to read. */
+  readScreen?(): Promise<ScreenReading>;
+  hasText?(text: string): Promise<boolean>;
   /** Current monotonic navigation/tab/resize generation for stale-action guards. */
   getGeneration(): number;
 
@@ -139,6 +175,8 @@ export interface AdapterProbeContext {
   readonly threadId: string;
   readonly platform: NodeJS.Platform;
   readonly desktopLiveAvailable: boolean;
+  /** Whether the person has Desktop control on. */
+  readonly desktopControl?: boolean;
   readonly discoveredPorts: ReadonlyArray<{
     readonly url: string;
     readonly port: number;
@@ -204,6 +242,8 @@ export interface RecordedStepInput {
 
 export interface RecordedFindingInput {
   readonly causalKey: string;
+  /** Set on a re-test, so the bug it confirms is the same one and not a new one. */
+  readonly fingerprint?: string | undefined;
   readonly title: string;
   readonly summary: string;
   readonly category: BugTicket["category"];
@@ -256,6 +296,8 @@ export interface TesterRunContext {
   setChecks(checks: ReadonlyArray<{ readonly id: string; readonly title: string }>): void;
   setCheckResult(id: string, result: NonNullable<TesterRun["checks"]>[number]["result"]): void;
   setPhaseDetail(detail: string): void;
+  /** Shows the app as it is now, for runs with no browser tab. */
+  showPicture?(base64: string): void;
   /** Moves the pointer people follow. Without a point it stays where it was. */
   setActivity(
     kind: TesterActivity["kind"],
@@ -333,6 +375,12 @@ export interface ServerBrowserTesterHandle {
 }
 
 export interface TesterHostBridge {
+  openDesktop?(): DesktopDriver;
+  openPhone?(input: {
+    readonly platform: "ios" | "android";
+    readonly deviceId: string;
+    readonly hostId?: string | undefined;
+  }): Promise<PhoneDriver>;
   readonly cwd: string;
   readonly projectId: string;
   readonly threadId: string;
@@ -354,6 +402,8 @@ export interface TesterHostBridge {
     readonly destination: TesterSetup["fixDestination"];
     /** The separate thread an earlier round of this run already uses. */
     readonly fixThreadId?: string | null;
+    /** The model picked for the fix. Missing means the thread's own. */
+    readonly modelSelection?: ModelSelection | undefined;
   }): Promise<{ readonly targetThreadId: string; readonly alreadyDispatched: boolean }>;
   isThreadBusy(): Promise<boolean>;
   hasPendingApprovalRequest(): Promise<boolean>;
@@ -375,4 +425,9 @@ export interface TesterHostBridge {
   probeContext(onApps?: (partial: AdapterProbeContext) => void): Promise<AdapterProbeContext>;
   getKnownSecrets(): ReadonlyArray<string>;
   toDescriptorList?(): ReadonlyArray<TesterAdapterDescriptor>;
+}
+
+/** The app can't be used at all right now, so trying again in the same run won't help. */
+export class SurfaceBlockedError extends Error {
+  override readonly name = "SurfaceBlockedError";
 }

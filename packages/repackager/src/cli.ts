@@ -13,6 +13,8 @@ import {
   type OmnitrixBuildMetadata,
   repackMacAppFromDists,
   repackWinAppFromDists,
+  tarCommand,
+  windowsBaseApp,
   resolveModpackBaseAppDecision,
   runBundledAsar,
   runExec,
@@ -25,6 +27,7 @@ import {
   type OmnitrixManifest,
   restoreOmnitrix,
   updateEverything,
+  windowsAppPids,
 } from "./updater.js";
 
 const DEFAULT_RELEASE_REPO = process.env.OMNITRIX_REPO ?? "TeddyBearies/t3-omnitrix";
@@ -165,7 +168,7 @@ async function installFromModPack(params: {
   fs.mkdirSync(extractDir, { recursive: true });
 
   log("-> Extracting Omnitrix Mod-Pack...");
-  runExec("tar", ["-xzf", modpackArchive, "-C", extractDir]);
+  runExec(tarCommand(), ["-xzf", modpackArchive, "-C", extractDir]);
 
   const webDistDir = path.join(extractDir, "web-dist");
   const serverDistDir = path.join(extractDir, "server-dist");
@@ -193,7 +196,8 @@ async function installFromModPack(params: {
     allowMismatch: params.allowVersionMismatch,
   });
 
-  if (versionDecision.action === "mismatch-error") {
+  // Windows decides below: an Omnitrix already on the right version can still be rebuilt.
+  if (versionDecision.action === "mismatch-error" && installs.platform !== "win32") {
     fs.rmSync(extractDir, { recursive: true, force: true });
     throw new Error(versionDecision.reason);
   }
@@ -201,7 +205,10 @@ async function installFromModPack(params: {
     log(`! ${versionDecision.warning}`);
   }
 
-  let baseAppPath = installs.officialAppPath;
+  let baseAppPath =
+    installs.platform === "win32"
+      ? windowsBaseApp(installs, manifest?.t3Version ?? null, params.allowVersionMismatch)
+      : installs.officialAppPath;
   if (versionDecision.action === "fetch-matching-mac") {
     log(
       `-> Installed T3 Code is v${versionDecision.installedVersion ?? "unknown"}, while this Omnitrix mod-pack targets v${versionDecision.targetVersion}.`,
@@ -227,6 +234,11 @@ async function installFromModPack(params: {
     commit: manifest?.commit ?? null,
     builtAt: manifest?.builtAt ?? null,
   };
+
+  // Its files can't be replaced while it runs.
+  if (installs.platform === "win32" && windowsAppPids(targetAppPath).length > 0) {
+    throw new Error("Close T3 Omnitrix, then run this again.");
+  }
 
   log(`-> Repacking side-by-side from ${baseAppPath} ...`);
   log("   (Your official T3 Code install is NEVER modified.)");

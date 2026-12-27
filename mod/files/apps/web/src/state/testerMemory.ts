@@ -1,4 +1,5 @@
 import type {
+  ModelSelection,
   TesterEvidenceResult,
   TesterFixDestination,
   TesterState,
@@ -18,6 +19,8 @@ export interface TesterTriage {
   readonly sending: boolean;
   /** Null until they choose one other than the setup's. */
   readonly destination: TesterFixDestination | null;
+  /** Who fixes them: undefined until they choose, null for the thread's own model. */
+  readonly fixModel: ModelSelection | null | undefined;
   readonly note: string;
 }
 
@@ -26,6 +29,7 @@ export const NO_TRIAGE: TesterTriage = {
   opened: null,
   sending: false,
   destination: null,
+  fixModel: undefined,
   note: "",
 };
 
@@ -48,6 +52,8 @@ export interface TesterMemory {
   readonly suggestions: TesterSuggestionsResult | null;
   readonly evidence: Readonly<Record<string, TesterEvidenceResult>>;
   readonly preflight: { readonly key: string; readonly result: TesterPreflight } | null;
+  /** The app as last pictured, for runs with no browser tab. */
+  readonly picture: { readonly runId: string; readonly data: string } | null;
   /** The newest event applied, so an older one can't undo it. */
   readonly lastSeq: number;
   readonly screen: TesterScreen;
@@ -58,6 +64,7 @@ const NOTHING: TesterMemory = {
   suggestions: null,
   evidence: {},
   preflight: null,
+  picture: null,
   lastSeq: -1,
   screen: {
     picked: null,

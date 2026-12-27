@@ -175,12 +175,28 @@ export function useTesterSession(threadRef: ScopedThreadRef) {
     if (summary) useTesterStatusBadgeStore.getState().setSummary(threadKey, summary);
   });
 
+  const appliedState = useRef<TesterState | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Merges the server's push stream with command replies, dropping whichever is older.
   useEffect(() => {
-    if (AsyncResult.isSuccess(eventResult)) {
-      applyIncomingState(eventResult.value.state, eventResult.value.seq);
+    if (!AsyncResult.isSuccess(eventResult)) return;
+    const { state: pushed, seq, live, picture } = eventResult.value;
+    if (picture) updateTesterMemory(threadKey, () => ({ picture }));
+    // A live update repeats the last full state, which a command reply may since have replaced.
+    if (pushed !== appliedState.current) {
+      appliedState.current = pushed;
+      applyIncomingState(pushed, seq);
     }
-  }, [eventResult, applyIncomingState]);
+    if (!live) return;
+    updateTesterMemory(threadKey, (memory) => {
+      if (!memory.state || seq < memory.lastSeq) return {};
+      const runs = memory.state.runs.map((candidate) =>
+        candidate.id === live.runId
+          ? { ...candidate, phaseDetail: live.phaseDetail, activity: live.activity }
+          : candidate,
+      );
+      return { state: { ...memory.state, runs } };
+    });
+  }, [eventResult, applyIncomingState, threadKey]);
 
   /** `fresh` waits for a new look at what's running; otherwise the server says what it knows. */
   const read = useStableCallback(async (fresh: boolean) => {
@@ -255,7 +271,12 @@ export function useTesterSession(threadRef: ScopedThreadRef) {
  * Asks the server whether a setup can run, shortly after it stops changing. A failed question is
  * reported as such: the panel must not offer to start something nobody could check.
  */
-export function useTesterPreflight(threadRef: ScopedThreadRef, setup: TesterSetup) {
+export function useTesterPreflight(
+  threadRef: ScopedThreadRef,
+  setup: TesterSetup,
+  /** Changes when the server would answer differently for the same setup. */
+  revision = "",
+) {
   const { environmentId, threadId } = threadRef;
   const ask = useAtomCommand(previewEnvironment.testerPreflight);
   const threadKey = scopedThreadKey(threadRef);
@@ -273,6 +294,7 @@ export function useTesterPreflight(threadRef: ScopedThreadRef, setup: TesterSetu
     setup.allowedOrigins,
     setup.providerOptions,
     setup.specFilter,
+    revision,
   ]);
   /** False once the setup has moved on, so a slow answer can't cover a newer one. */
   const isCurrent = useStableCallback((asked: string) => asked === key);

@@ -20,7 +20,7 @@ import {
 } from "./index.js";
 
 describe("repackager", () => {
-  it("verifies all 16 Omnitrix features & modules are registered in the integrity manifest", () => {
+  it("verifies all 18 Omnitrix features & modules are registered in the integrity manifest", () => {
     const ids = OMNITRIX_FEATURE_SPECS.map((f) => f.id);
     expect(ids).toEqual([
       "flyingWatch",
@@ -40,6 +40,7 @@ describe("repackager", () => {
       "appTester",
       "usageReserves",
       "brainstorm",
+      "agentDesktop",
     ]);
   });
 

@@ -31,4 +31,26 @@ describe("the agent's pointer", () => {
     expect(pointer.top - stage.top).toBeCloseTo(y, 0);
     await expect.element(screen.getByText("Clicking Pay")).toBeVisible();
   });
+
+  it.each([
+    { kind: "thinking", tone: "working" },
+    { kind: "passed", tone: "passed" },
+    { kind: "bug", tone: "bug" },
+    { kind: "unsure", tone: "attention" },
+    { kind: "help", tone: "attention" },
+  ] as const)("shows $kind in the $tone colour", async ({ kind, tone }) => {
+    await using screen = await render(<AgentPointer activity={{ ...activity, kind }} />);
+    await expect.element(screen.getByTestId("agent-pointer")).toHaveAttribute("data-tone", tone);
+  });
+
+  it("keeps a result up while it thinks, and drops it as soon as it acts", async () => {
+    const bug = { ...activity, kind: "bug", label: "Bug found: No message", at: 2 } as const;
+    await using screen = await render(<AgentPointer activity={bug} />);
+    await screen.rerender(
+      <AgentPointer activity={{ ...activity, kind: "thinking", label: "Deciding", at: 3 }} />,
+    );
+    await expect.element(screen.getByText("Bug found: No message")).toBeVisible();
+    await screen.rerender(<AgentPointer activity={{ ...activity, at: 4 }} />);
+    await expect.element(screen.getByText("Clicking Pay")).toBeVisible();
+  });
 });

@@ -94,6 +94,8 @@ import {
   omnitrixConnectionLabel,
   summarizeOmnitrixActivity,
 } from "./notchThreadSummary";
+import { useTesterNotices } from "../../state/testerNotices";
+import { withTesterNotices } from "./notchTesterNotices";
 import {
   notchPrefsToOverlayConfig,
   patchOmnitrixNotchPrefs,
@@ -152,6 +154,7 @@ export function OmnitrixDesktopBridge() {
     Array.from(presentationById.values(), (entry) => entry.connection.phase),
   );
   const activity = useMemo(() => summarizeOmnitrixActivity(threads), [threads]);
+  const testerNotices = useTesterNotices(localEnvironmentId);
   const projects = useProjects();
   const [faviconVersion, setFaviconVersion] = useState(0);
 
@@ -813,11 +816,13 @@ export function OmnitrixDesktopBridge() {
       hasArtifactsProject,
       dropTarget: dropTargetSnapshot,
       selectedThread: selectedThreadPayload,
-      notchThreads: notch.threads,
+      notchThreads: withTesterNotices(notch.threads, testerNotices, localEnvironmentId, Date.now()),
       notchHiddenCount: notch.hiddenCount,
     };
   }, [
     threads,
+    testerNotices,
+    localEnvironmentId,
     activeThreads,
     projects,
     projectInfoMap,
@@ -964,9 +969,7 @@ export function OmnitrixDesktopBridge() {
                     : {}),
                   ...(prefs.preferredModel ? { preferredModel: prefs.preferredModel } : {}),
                   ...(action.projectId ? { projectId: ProjectId.make(action.projectId) } : {}),
-                  ...(action.threadTitle
-                    ? { context: { threadTitle: action.threadTitle } }
-                    : {}),
+                  ...(action.threadTitle ? { context: { threadTitle: action.threadTitle } } : {}),
                 },
               },
               { reportFailure: false },

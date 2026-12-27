@@ -226,6 +226,9 @@ export const TesterTargetDescriptor = Schema.Struct({
   /** A coding agent's own server. It can be tested when asked for, but is never the guess. */
   isCodingAgent: Schema.optional(Schema.Boolean),
   setupHint: Schema.optional(Schema.String),
+  /** Read from the project's own files, for phones. */
+  suggestedAppId: Schema.optional(Schema.String),
+  suggestedBuildCommand: Schema.optional(Schema.String),
   deviceHostId: Schema.optional(Schema.String),
   deviceId: Schema.optional(Schema.String),
 });
@@ -241,6 +244,10 @@ export const TesterSetup = Schema.Struct({
   targetId: Schema.optional(Schema.String),
   deviceHostId: Schema.optional(Schema.String),
   deviceId: Schema.optional(Schema.String),
+  /** The app on the phone: a bundle or package id. */
+  appId: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+  /** Builds and installs it, before every test and re-test. */
+  buildCommand: Schema.optional(Schema.String.check(Schema.isMaxLength(1000))),
   goal: Schema.String.check(Schema.isMaxLength(1500)),
   hint: Schema.String.check(Schema.isMaxLength(800)),
   successCriteria: Schema.String.check(Schema.isMaxLength(800)),
@@ -272,6 +279,10 @@ export const TesterSetup = Schema.Struct({
   testerModel: Schema.optional(ModelSelection),
   /** A second model that only finds things on screen. Missing means `testerModel`. */
   locatorModel: Schema.optional(ModelSelection),
+  /** The coding agent that fixes the bugs. Missing means the thread's own. */
+  fixModel: Schema.optional(ModelSelection),
+  /** Set on runs the thread's agent started, which get stricter rules. */
+  startedBy: Schema.optional(Schema.Literal("agent")),
   /** Work from page text and controls only; no screenshot is sent to a model. */
   textOnly: Schema.optional(Schema.Boolean),
   /** What the user pays per million tokens. `maxCostUsd` applies only when this is set. */
@@ -487,6 +498,8 @@ export const BugTicket = Schema.Struct({
   userNote: Schema.NullOr(Schema.String),
   queuedForNextLoop: Schema.Boolean,
   sentInLoop: Schema.NullOr(Schema.Int),
+  /** Set when the last round saw the bug on both screen sizes, so it is listed once. */
+  viewports: Schema.optionalKey(Schema.Array(Schema.Literals(["desktop", "mobile-web"]))),
 });
 export type BugTicket = typeof BugTicket.Type;
 
@@ -528,6 +541,8 @@ export const LoopRecord = Schema.Struct({
   undo: LoopUndoState,
   /** Where the coding agent is with this round's fixes. Missing means none were sent. */
   fixState: Schema.optional(Schema.Literals(["working", "done", "stopped"])),
+  /** The model picked for this round's fixes. Missing means the thread's own. */
+  fixModel: Schema.optional(ModelSelection),
 });
 export type LoopRecord = typeof LoopRecord.Type;
 
@@ -566,6 +581,11 @@ export const TesterActivity = Schema.Struct({
     "pressing",
     "scrolling",
     "checking",
+    // How the last thing it did turned out, or that it is waiting for the person.
+    "passed",
+    "bug",
+    "unsure",
+    "help",
   ]),
   label: Schema.String,
   /** Where the pointer is on the app's own screen, whose size is `size`. */
@@ -626,6 +646,17 @@ export const TesterRun = Schema.Struct({
 });
 export type TesterRun = typeof TesterRun.Type;
 
+/** A tester a project declares in `.omnitrix/testers`. */
+export const TesterCustomTester = Schema.Struct({
+  id: ShortId,
+  name: LabelText,
+  command: Schema.String,
+  results: Schema.optional(Schema.String),
+  /** The person has allowed this exact command. */
+  allowed: Schema.Boolean,
+});
+export type TesterCustomTester = typeof TesterCustomTester.Type;
+
 export const TesterState = Schema.Struct({
   enabled: Schema.Boolean,
   desktopLiveAvailable: Schema.Boolean,
@@ -637,6 +668,7 @@ export const TesterState = Schema.Struct({
   targets: Schema.Array(TesterTargetDescriptor),
   adapters: Schema.Array(TesterAdapterDescriptor),
   modelChecks: Schema.optional(Schema.Array(TesterModelCheck)),
+  customTesters: Schema.optional(Schema.Array(TesterCustomTester)),
   /** Set while the first look for running apps is under way, so none listed isn't none there. */
   looking: Schema.optional(Schema.Boolean),
 });
@@ -645,6 +677,16 @@ export type TesterState = typeof TesterState.Type;
 // ---------------------------------------------------------------------------
 // Stream events, evidence payloads & RPC request schemas
 // ---------------------------------------------------------------------------
+
+/** What a run is doing this moment, sent without the rest of the state because it changes often. */
+export const TesterLiveUpdate = Schema.Struct({
+  runId: ShortId,
+  phaseDetail: Schema.String,
+  activity: Schema.NullOr(TesterActivity),
+  /** The app right now, as base64, for runs with no browser tab to show. Never saved. */
+  picture: Schema.optionalKey(Schema.String),
+});
+export type TesterLiveUpdate = typeof TesterLiveUpdate.Type;
 
 export const TesterEvent = Schema.Struct({
   threadId: ThreadId,
@@ -661,8 +703,11 @@ export const TesterEvent = Schema.Struct({
     "takeover_updated",
     "countdown_updated",
     "state_changed",
+    "activity",
   ]),
-  state: TesterState,
+  /** Left out of `activity` events, which carry `live` instead. */
+  state: Schema.optionalKey(TesterState),
+  live: Schema.optionalKey(TesterLiveUpdate),
 });
 export type TesterEvent = typeof TesterEvent.Type;
 
@@ -730,6 +775,26 @@ export const TesterExportResult = Schema.Struct({
 });
 export type TesterExportResult = typeof TesterExportResult.Type;
 
+/** What the notch and the thread show about a test without opening the panel. */
+export const TesterNotice = Schema.Struct({
+  threadId: ThreadId,
+  kind: Schema.Literals(["ask", "running", "needs-you", "done"]),
+  startedByAgent: Schema.Boolean,
+  detail: Schema.String,
+  /** Set with `ask`: what `answerAgent` answers. */
+  requestId: Schema.NullOr(ShortId),
+  /** Whether it uses a plan's limits or bills an API account. Null when no model runs. */
+  billing: Schema.NullOr(Schema.Literals(["plan", "paid", "unknown"])),
+  checksDone: Schema.Int,
+  checksTotal: Schema.Int,
+  bugs: Schema.Int,
+  at: Schema.Number,
+});
+export type TesterNotice = typeof TesterNotice.Type;
+
+export const TesterNotices = Schema.Struct({ notices: Schema.Array(TesterNotice) });
+export type TesterNotices = typeof TesterNotices.Type;
+
 export const TesterCommand = Schema.Struct({
   threadId: ThreadId,
   action: Schema.Union([
@@ -756,6 +821,8 @@ export const TesterCommand = Schema.Struct({
       mode: Schema.Literals(["dismiss", "reopen", "handoff", "handoff-and-retest", "note"]),
       note: Schema.optional(LongText),
       destination: Schema.optional(TesterFixDestination),
+      /** Who fixes the bugs. Null means the thread's own model; missing means the setup's choice. */
+      fixModel: Schema.optional(Schema.NullOr(ModelSelection)),
       commandId: Schema.optional(ShortId),
     }),
     Schema.TaggedStruct("undoFix", {
@@ -788,8 +855,20 @@ export const TesterCommand = Schema.Struct({
       profileId: Schema.optional(ShortId),
       runId: Schema.optional(ShortId),
     }),
+    /** Writes a tester into the project and allows the command the person just typed. */
+    Schema.TaggedStruct("saveTester", {
+      name: LabelText,
+      command: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1000)),
+      results: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
+    }),
+    /** Allows the command a project's tester runs, as the person was shown it. */
+    Schema.TaggedStruct("allowTester", {
+      command: Schema.String.check(Schema.isMaxLength(1000)),
+    }),
     /** Shows the model a small picture and saves whether it can read it. */
     Schema.TaggedStruct("checkModel", { modelSelection: ModelSelection }),
+    /** The person's answer to an agent that wants to run a test costing money. */
+    Schema.TaggedStruct("answerAgent", { requestId: ShortId, allow: Schema.Boolean }),
     /** Asks the model for checks that suit the current changes. */
     Schema.TaggedStruct("suggestChecks", {
       modelSelection: ModelSelection,

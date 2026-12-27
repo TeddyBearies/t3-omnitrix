@@ -17,8 +17,7 @@ export function createVisionProvider(cacheDir?: string): TesterProviderAdapter {
     displayName: "AI tester",
     description:
       "Hybrid Vision + Semantic AI tester with 4-tier locator caching, live overlays, multi-signal oracle, and human takeover.",
-    // Phones and native desktop apps join once their screens reach the model.
-    supportedSurfaces: ["web", "mobile-web", "electron", "tauri"],
+    supportedSurfaces: ["web", "mobile-web", "electron", "tauri", "ios", "android", "desktop"],
     supportsAI: true,
     supportsDeterministic: false,
     supportsLiveView: true,
@@ -85,6 +84,25 @@ export function createVisionProvider(cacheDir?: string): TesterProviderAdapter {
             supportsKnownStepTotal: false,
           };
         }
+      }
+
+      const phone = setup.surfaceKind === "ios" || setup.surfaceKind === "android";
+      if (phone && !setup.appId?.trim()) {
+        return {
+          ready: false,
+          targetLabel: setup.deviceId || setup.surfaceKind,
+          providerLabel: "AI tester",
+          executionMode: setup.runMode,
+          setupReason: "Say which app on the phone to test.",
+          setupAction: null,
+          blockedBy: "app",
+          mediaMode: "live",
+          controls: ["pause", "takeover"],
+          evidenceKinds: ["frames", "a11y"],
+          exportFormats: [],
+          supportsVisionOverlay: true,
+          supportsKnownStepTotal: false,
+        };
       }
 
       return {

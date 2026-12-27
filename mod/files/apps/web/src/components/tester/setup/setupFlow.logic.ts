@@ -2,6 +2,7 @@ import type {
   ModelSelection,
   ResolvedRunCapabilities,
   TesterAdapterDescriptor,
+  TesterCustomTester,
   TesterModelCheck,
   TesterRunMode,
   TesterSetup,
@@ -30,6 +31,7 @@ export type ModelReason = "last" | "default" | "thread" | "first";
 export interface SetupFacts {
   readonly targets: ReadonlyArray<TesterTargetDescriptor>;
   readonly testers: ReadonlyArray<TesterAdapterDescriptor>;
+  readonly customTesters?: ReadonlyArray<TesterCustomTester>;
   readonly suggestions: TesterSuggestionsResult | null;
   readonly modelChecks: ReadonlyArray<TesterModelCheck>;
   readonly recommendedModel: {
@@ -39,6 +41,9 @@ export interface SetupFacts {
   /** Why a model can't be used right now, or null. */
   readonly modelProblem: (selection: ModelSelection) => string | null;
   readonly modelName: (selection: ModelSelection) => string;
+  /** The same for the coding agents, which are the ones that can fix bugs. */
+  readonly fixerProblem: (selection: ModelSelection) => string | null;
+  readonly fixerName: (selection: ModelSelection) => string;
 }
 
 export interface StepIssue {
@@ -89,6 +94,8 @@ export function targetPatch(target: TesterTargetDescriptor): TesterSetupPatch {
     targetId: target.id,
     deviceHostId: target.deviceHostId,
     deviceId: target.deviceId,
+    // Only the app's id is filled in. A command from the project is offered, never taken.
+    ...(target.suggestedAppId ? { appId: target.suggestedAppId } : {}),
   };
 }
 
@@ -110,8 +117,21 @@ function supports(tester: TesterAdapterDescriptor, runMode: TesterRunMode): bool
   return tester.goals === undefined || tester.goals.includes(runMode);
 }
 
+/** The AI tester runs saved tests only when they are Android Journeys, which it can read. */
+function followsJourney(tester: TesterAdapterDescriptor, setup: TesterSetup): boolean {
+  return (
+    tester.id === "omnitrix-vision" &&
+    setup.runMode === "regression-suite" &&
+    setup.surfaceKind === "android" &&
+    (setup.specFilter === "" || /\.xml$/im.test(setup.specFilter))
+  );
+}
+
 function fits(tester: TesterAdapterDescriptor, setup: TesterSetup): boolean {
-  return tester.supportedSurfaces.includes(setup.surfaceKind) && supports(tester, setup.runMode);
+  return (
+    tester.supportedSurfaces.includes(setup.surfaceKind) &&
+    (supports(tester, setup.runMode) || followsJourney(tester, setup))
+  );
 }
 
 export interface TesterGroups {
@@ -148,8 +168,11 @@ export function savedTestsFor(
   surface: TesterSurfaceKind,
   suggestions: TesterSuggestionsResult | null,
 ) {
-  return (suggestions?.savedTests ?? []).filter(
-    (test) => (test.provider === "maestro-ad") === isDevice(surface),
+  return (suggestions?.savedTests ?? []).filter((test) =>
+    // Journeys are Android's own, and the only saved tests the AI tester runs.
+    test.provider === "omnitrix-vision"
+      ? surface === "android"
+      : (test.provider === "maestro-ad") === isDevice(surface),
   );
 }
 
@@ -170,6 +193,15 @@ export function currentTester(
   return testers.find((tester) => tester.id === setup.provider) ?? null;
 }
 
+/** A project's own tester goes by the name its file gives it. */
+function testerName(setup: TesterSetup, facts: SetupFacts): string {
+  const custom =
+    setup.provider === "mcp-tester"
+      ? facts.customTesters?.find((tester) => tester.id === setup.providerOptions.customTester)
+      : undefined;
+  return custom?.name ?? currentTester(setup, facts.testers)?.displayName ?? setup.provider;
+}
+
 /** The person's answers, with Tester's own findings where they haven't given one. */
 export function resolveSetup(
   preferences: Pick<TesterProjectPreferences, "setup" | "chosen">,
@@ -184,6 +216,13 @@ export function resolveSetup(
     const target = recommendTarget(facts.targets, setup.targetId);
     if (target) Object.assign(next, targetPatch(target));
     else if (!setup.targetId) next.url = "";
+  }
+  // "Phone app" was chosen before a phone was running: take the first one that comes up.
+  if (isDevice(setup.surfaceKind) && !setup.deviceId) {
+    const phone = facts.targets.find((target) => isDevice(target.kind) && target.available);
+    if (phone) {
+      Object.assign(next, targetPatch(phone), setup.appId ? { appId: setup.appId } : {});
+    }
   }
   if (!hasAddress(setup.surfaceKind)) next.viewport = "desktop";
   else if (!chosen.has("screen"))
@@ -269,13 +308,34 @@ export function stepIssue(
 
   switch (step) {
     case "app": {
+      if (setup.surfaceKind === "desktop") {
+        const own = facts.targets.find((target) => target.kind === "desktop");
+        if (own?.available) return blocked("app");
+        return answer(
+          resolve(
+            own
+              ? msg("Turn on Desktop control first.")
+              : msg("Choose an app or enter its address."),
+          ),
+        );
+      }
       if (!hasAddress(setup.surfaceKind)) {
         const running = facts.targets.some(
           (target) => target.kind === setup.surfaceKind && target.available,
         );
-        return running
-          ? blocked("app")
-          : answer(resolve(msg("That device isn't running anymore.")));
+        if (!running) {
+          return answer(
+            resolve(
+              setup.deviceId
+                ? msg("That device isn't running anymore.")
+                : msg("Get a phone ready first."),
+            ),
+          );
+        }
+        if (isDevice(setup.surfaceKind) && !setup.appId?.trim()) {
+          return answer(resolve(msg("Say which app on the phone to test.")));
+        }
+        return blocked("app");
       }
       if (!setup.url.trim()) return answer(resolve(msg("Choose an app or enter its address.")));
       if (!parseAddress(setup.url)) {
@@ -309,7 +369,7 @@ export function stepIssue(
           resolve(msg("{name} can't test this kind of app.", { name: tester.displayName })),
         );
       }
-      if (!supports(tester, setup.runMode)) {
+      if (!supports(tester, setup.runMode) && !followsJourney(tester, setup)) {
         return answer(
           resolve(msg("{name} can't work toward that goal.", { name: tester.displayName })),
         );
@@ -328,7 +388,7 @@ export function stepIssue(
       if (setup.textOnly) {
         return hasAddress(setup.surfaceKind)
           ? null
-          : answer(resolve(msg("Devices need a model that can see screenshots.")));
+          : answer(resolve(msg("This kind of app needs a model that can see screenshots.")));
       }
       const blind = [setup.testerModel, setup.locatorModel].find(
         (selection) => selection && modelSight(selection, facts.modelChecks) === "text-only",
@@ -337,8 +397,12 @@ export function stepIssue(
         ? answer(resolve(msg("{model} can't see screenshots.", { model: facts.modelName(blind) })))
         : null;
     }
-    case "rules":
-      return null;
+    case "rules": {
+      // Someone who goes through the bugs first picks who fixes them then.
+      if (setup.handoffMode === "review" || !setup.fixModel) return null;
+      const problem = facts.fixerProblem(setup.fixModel);
+      return problem ? answer(`${facts.fixerName(setup.fixModel)}: ${problem}`) : null;
+    }
   }
 }
 
@@ -347,10 +411,12 @@ export type NextField =
   | "app"
   | "address"
   | "site"
+  | "phoneApp"
   | "goal"
   | "checks"
   | "tester"
   | "model"
+  | "fixer"
   | { readonly setupField: string };
 
 export function nextField(
@@ -362,7 +428,10 @@ export function nextField(
   if (stepIssue(step, setup, facts, preflight)?.kind !== "answer") return null;
   switch (step) {
     case "app": {
-      if (!hasAddress(setup.surfaceKind)) return "app";
+      if (!hasAddress(setup.surfaceKind)) {
+        const running = facts.targets.some((t) => t.kind === setup.surfaceKind && t.available);
+        return isDevice(setup.surfaceKind) && running ? "phoneApp" : "app";
+      }
       if (parseAddress(setup.url)) return "site";
       const canPick = facts.targets.some((target) => target.available && !target.isCodingAgent);
       return !setup.url.trim() && canPick ? "app" : "address";
@@ -378,7 +447,7 @@ export function nextField(
     case "ai":
       return "model";
     case "rules":
-      return null;
+      return "fixer";
   }
 }
 
@@ -499,7 +568,7 @@ export function stepSummary(
         : label;
     }
     case "tester":
-      return currentTester(setup, facts.testers)?.displayName ?? setup.provider;
+      return testerName(setup, facts);
     case "ai": {
       const tester = currentTester(setup, facts.testers);
       if (!tester?.needsModel) {
@@ -585,11 +654,18 @@ export function readySentence(
   const after =
     setup.handoffMode === "review"
       ? resolve(msg("You decide what gets fixed."))
-      : resolve(
-          msg(
-            "Bugs are fixed and re-tested for you, up to {rounds, plural, one {# round} other {# rounds}}.",
-            { rounds: setup.maxLoops },
-          ),
-        );
+      : setup.fixModel
+        ? resolve(
+            msg(
+              "{model} fixes the bugs and they're re-tested for you, up to {rounds, plural, one {# round} other {# rounds}}.",
+              { model: facts.fixerName(setup.fixModel), rounds: setup.maxLoops },
+            ),
+          )
+        : resolve(
+            msg(
+              "Bugs are fixed and re-tested for you, up to {rounds, plural, one {# round} other {# rounds}}.",
+              { rounds: setup.maxLoops },
+            ),
+          );
   return [what, model, stop, after].filter(Boolean).join(" ");
 }

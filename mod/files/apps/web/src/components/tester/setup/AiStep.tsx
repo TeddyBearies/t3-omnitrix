@@ -18,7 +18,7 @@ import { selectsPlanAgent } from "~/modelSelection";
 import type { TesterAnswer, TesterSetupPatch } from "~/testerPreferencesStore";
 import { Field, MoreOptions, NextUp, SwitchRow } from "../parts";
 import { hasAddress, type ModelReason, modelSight } from "./setupFlow.logic";
-import type { TesterModels } from "./useTesterModels";
+import type { ModelList, TesterModels } from "./useTesterModels";
 
 export function AiStep(props: {
   readonly environmentId: EnvironmentId;
@@ -138,7 +138,9 @@ export function AiStep(props: {
           </div>
         ) : null}
         <p className="text-muted-foreground text-sm">
-          {gt("Bugs are fixed by your coding agent, not by these models.")}
+          {gt(
+            "These models only test. You pick who fixes the bugs under Rules, or when you send them.",
+          )}
         </p>
         {props.supportsPrice ? (
           <Field
@@ -229,10 +231,10 @@ function SightLine(props: {
 /** T3's own model picker, plus the effort levels the chosen model offers. */
 export function ModelChoice(props: {
   readonly environmentId: EnvironmentId;
-  readonly models: TesterModels;
+  readonly models: ModelList;
   readonly selection: ModelSelection;
-  readonly needsSight: boolean;
-  readonly modelChecks: ReadonlyArray<TesterModelCheck>;
+  readonly needsSight?: boolean;
+  readonly modelChecks?: ReadonlyArray<TesterModelCheck>;
   readonly label: string;
   readonly onChange: (selection: ModelSelection) => void;
 }) {
@@ -252,7 +254,8 @@ export function ModelChoice(props: {
         triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
         triggerAriaLabel={props.label}
         getModelDisabledReason={(instanceId, model) =>
-          props.needsSight && modelSight({ instanceId, model }, props.modelChecks) === "text-only"
+          props.needsSight &&
+          modelSight({ instanceId, model }, props.modelChecks ?? []) === "text-only"
             ? gt("Can't see screenshots")
             : null
         }

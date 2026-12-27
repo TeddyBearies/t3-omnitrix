@@ -1,4 +1,9 @@
-import type { TesterCommand, TesterCommandResult, TesterRun } from "@t3tools/contracts";
+import type {
+  ModelSelection,
+  TesterCommand,
+  TesterCommandResult,
+  TesterRun,
+} from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { CheckIcon, CircleIcon, HandIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
@@ -16,6 +21,7 @@ export function FixProgress(props: {
   readonly run: TesterRun;
   readonly busy: boolean;
   readonly notice: ReactNode;
+  readonly fixerName: (selection: ModelSelection) => string;
   readonly onCommand: (action: TesterCommand["action"]) => Promise<TesterCommandResult | null>;
   readonly onOpenThread: (threadId: string) => void;
 }) {
@@ -26,6 +32,8 @@ export function FixProgress(props: {
   const threadId = loop?.handoffThreadId ?? null;
   const ids = new Set(run.autoCountdown?.ticketIds ?? loop?.handoffTicketIds ?? []);
   const bugs = run.tickets.filter((bug) => ids.has(bug.id));
+  const fixModel = run.autoCountdown ? run.setup.fixModel : loop?.fixModel;
+  const fixer = fixModel ? props.fixerName(fixModel) : gt("your coding agent");
   const list = (
     <ul className="divide-y divide-border rounded-lg border border-border">
       {bugs.map((bug) => (
@@ -67,8 +75,8 @@ export function FixProgress(props: {
           {list}
           <p className="text-muted-foreground text-sm">
             {run.autoCountdown.destination === "active-thread"
-              ? gt("They go to your coding agent in this thread.")
-              : gt("They go to your coding agent in a separate thread.")}{" "}
+              ? gt("They go to {agent} in this thread.", { agent: fixer })
+              : gt("They go to {agent} in a separate thread.", { agent: fixer })}{" "}
             {queued > 0
               ? gt("{count, plural, one {# more waits} other {# more wait}} for the next round.", {
                   count: queued,
@@ -81,13 +89,14 @@ export function FixProgress(props: {
   }
 
   const rebuilding = run.phase === "waiting_rebuild";
+  const fixing = fixModel ? gt("Fixing with {model}", { model: fixer }) : gt("Fixing");
   const stages = active
     ? [
-        { label: gt("Fixing"), state: rebuilding ? "done" : "now" },
+        { label: fixing, state: rebuilding ? "done" : "now" },
         { label: gt("Restarting the app"), state: rebuilding ? "now" : "next" },
         { label: gt("Re-testing"), state: "next" },
       ]
-    : [{ label: gt("Fixing"), state: "now" }];
+    : [{ label: fixing, state: "now" }];
   const needsPermission = run.takeover?.reason === "agent_approval";
 
   return (

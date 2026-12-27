@@ -140,6 +140,39 @@ describe("the model route", () => {
     });
   });
 
+  it("sends the bugs to the model that was picked to fix them", async () => {
+    const dispatchMessage = vi.fn(async (_message: unknown) => {});
+    const launchFixThread = vi.fn(async (_launch: unknown) => ThreadId.make("fix-thread"));
+    const bridge = makeBridge({ dispatchMessage, launchFixThread });
+    const fix = { commandId: "fix-1", text: "Fix it" };
+
+    await bridge.dispatchFixTurn({
+      ...fix,
+      destination: "active-thread",
+      modelSelection: codex,
+    });
+    expect(dispatchMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ threadId, modelSelection: codex }),
+    );
+    // Without a pick, this thread keeps whatever model it's on.
+    await bridge.dispatchFixTurn({ ...fix, destination: "active-thread" });
+    expect(dispatchMessage.mock.lastCall![0]).not.toHaveProperty("modelSelection");
+
+    await bridge.dispatchFixTurn({ ...fix, destination: "fix-subthread", modelSelection: codex });
+    expect(launchFixThread).toHaveBeenLastCalledWith(
+      expect.objectContaining({ modelSelection: codex }),
+    );
+    // A later round goes to the same thread, and back to this thread's model once that's chosen.
+    await bridge.dispatchFixTurn({
+      ...fix,
+      destination: "fix-subthread",
+      fixThreadId: "fix-thread",
+    });
+    expect(dispatchMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ threadId: "fix-thread", modelSelection: claude }),
+    );
+  });
+
   it("reports a missing model instead of using another one", async () => {
     await expect(makeBridge({}).askModel(request, signal)).rejects.toMatchObject({
       name: "TesterModelError",
@@ -156,6 +189,8 @@ async function runVision(input: {
   readonly route?: () => string;
   /** Runs in place of a click, and may fail like a real one. */
   readonly click?: () => void;
+  /** Makes it a screen read without a page, the way a phone is. */
+  readonly screenText?: string;
 }) {
   const registry = createDefaultTesterRegistry(dir);
   const actions: string[] = [];
@@ -195,6 +230,16 @@ async function runVision(input: {
       scroll: async () => void actions.push("scroll"),
       resetSessionState: async () => {},
       close: async () => {},
+      ...(input.screenText === undefined
+        ? {}
+        : {
+            readScreen: async () => ({
+              headings: [],
+              visibleText: input.screenText!,
+              controls: [],
+            }),
+            hasText: async (text: string) => input.screenText!.includes(text),
+          }),
     }),
   });
 
@@ -266,6 +311,25 @@ describe("an AI run", () => {
     ]);
     // Not keeping screenshots only affects replay.
     expect(run.steps.some((s) => s.hasAfterFrame)).toBe(false);
+  });
+
+  // While looking around nobody said what should happen, so the model can't settle it alone.
+  it.each([
+    ["the person's own check fails", true, "goal", "app_defect confirmed"],
+    ["it noticed something else", false, "goal", "visual_ux suspected"],
+    ["it was only looking around", true, "exploratory", "visual_ux suspected"],
+  ] as const)("when %s, knows how sure to be", async (_when, failsGoal, runMode, expected) => {
+    const { run } = await runVision({
+      setup: {
+        checks: ["A wrong coupon shows a message"],
+        continueOnError: false,
+        viewport: "desktop",
+        runMode,
+      },
+      replies: () =>
+        JSON.stringify({ type: "report_defect", title: "No message", severity: "high", failsGoal }),
+    });
+    expect(run.tickets.map((bug) => `${bug.category} ${bug.confidence}`)).toEqual([expected]);
   });
 
   it("sends no picture when the user chose text only", async () => {
@@ -369,8 +433,8 @@ describe("an AI run", () => {
       setup: { checks: ["Pay for the cart"] },
       replies: answering(() => replies.shift()!),
       during: async (service) => {
-        service.subscribe(threadId, ({ state }) => {
-          const activity = state.runs[0]?.activity;
+        service.subscribe(threadId, ({ state, live }) => {
+          const activity = live?.activity ?? state?.runs[0]?.activity;
           if (!activity) return;
           const at = activity.point ? ` @${activity.point.x},${activity.point.y}` : "";
           const line = `${activity.kind}: ${activity.label}${at}`;
@@ -380,7 +444,79 @@ describe("an AI run", () => {
     });
     expect(seen).toContain("clicking: Clicking Pay @640,400");
     // It stays where it clicked while it thinks about the next step.
-    expect(seen.at(-1)).toBe("thinking: Deciding what to do next @640,400");
+    expect(seen).toContain("thinking: Deciding what to do next @640,400");
+    expect(seen.at(-1)).toBe("passed: Check passed @640,400");
+  });
+
+  it.each([
+    { failsGoal: true, expected: "bug: Bug found: No message @640,400" },
+    { failsGoal: false, expected: "unsure: Worth a look: No message @640,400" },
+  ])("colours its pointer by how sure it is ($expected)", async ({ failsGoal, expected }) => {
+    const seen: string[] = [];
+    const replies = [
+      CLICK,
+      JSON.stringify({ type: "report_defect", title: "No message", severity: "high", failsGoal }),
+    ];
+    await runVision({
+      setup: { checks: ["Pay for the cart"] },
+      replies: answering(() => replies.shift() ?? DONE),
+      during: async (service) => {
+        service.subscribe(threadId, ({ state, live }) => {
+          const activity = live?.activity ?? state?.runs[0]?.activity;
+          if (!activity?.point) return;
+          seen.push(`${activity.kind}: ${activity.label} @${activity.point.x},${activity.point.y}`);
+        });
+      },
+    });
+    expect(seen).toContain(expected);
+  });
+
+  it("lists a goal missed on both screen sizes once, however it is worded", async () => {
+    const missed = (title: string) =>
+      JSON.stringify({ type: "report_defect", title, severity: "high", failsGoal: true });
+    // Each screen size is its own check: it reports, then finishes.
+    const replies = [missed("No message"), DONE, missed("Nothing happens"), DONE];
+    const { run } = await runVision({
+      setup: { checks: ["Pay for the cart"], viewport: "both", continueOnError: true },
+      replies: answering(() => replies.shift() ?? DONE),
+    });
+    expect(run.tickets.map((bug) => bug.viewports)).toEqual([["desktop", "mobile-web"]]);
+  });
+
+  describe("a screen that draws its own text, like a game", () => {
+    const VERIFY = '{"type":"verify","assertion":"Order placed","rationale":""}';
+    const game = (visible: boolean, setup: Partial<TesterSetup> = {}) => {
+      const replies = [CLICK, VERIFY];
+      return runVision({
+        setup: { checks: ["Place the order"], expectedText: "Order placed", ...setup },
+        screenText: "Game view",
+        replies: (request) =>
+          request.userPrompt.startsWith("Is the text")
+            ? JSON.stringify({ visible })
+            : answering(() => replies.shift() ?? DONE)(request),
+      });
+    };
+
+    it("is checked from the picture, not failed for having no text", async () => {
+      const { run } = await game(true);
+      expect(run.outcome).toBe("passed");
+      expect(run.tickets).toEqual([]);
+    });
+
+    it("marks a miss as worth a look, not as a proven bug", async () => {
+      const { run } = await game(false);
+      expect(run.tickets.map((bug) => `${bug.category} ${bug.confidence}`)).toEqual([
+        "visual_ux suspected",
+      ]);
+    });
+
+    it("says so when the model can't see pictures", async () => {
+      const { run, requests } = await game(true, { textOnly: true });
+      expect(run.outcome).toBe("incomplete");
+      expect(run.tickets).toEqual([]);
+      expect(run.steps.at(-1)!.actionSummary).toMatch(/model that can see pictures/);
+      expect(requests).toEqual([]);
+    });
   });
 
   it("stops at the testing time limit and says so", async () => {
@@ -450,6 +586,126 @@ describe("an AI run", () => {
     expect(new TesterService(dir, () => true).store.readModelChecks()).toMatchObject([
       { instanceId: "claude", model: "opus", result: "text-only" },
     ]);
+  });
+});
+
+describe("who fixes the bugs", () => {
+  /** A tester that finds the same bug every time, and a coding agent that never fixes it. */
+  async function startRun(patch: Partial<TesterSetup>) {
+    const app = createServer((_request, response) => response.end("<h1>Shop</h1>"));
+    await new Promise<void>((resolve) => app.listen(0, "127.0.0.1", resolve));
+    const url = `http://127.0.0.1:${(app.address() as AddressInfo).port}/`;
+    const registry = createDefaultTesterRegistry(dir);
+    const vision = registry.getProvider("omnitrix-vision")!;
+    registry.registerProvider({
+      ...vision,
+      run: async (ctx) => {
+        ctx.recordFinding({
+          causalKey: "coupon",
+          title: "The coupon does nothing",
+          summary: "",
+          category: "app_defect",
+          severity: "high",
+          confidence: "confirmed",
+          expected: "A lower total",
+          actual: "The same total",
+          routeOrScreen: "/",
+          reproSteps: ["Apply SAVE20"],
+        });
+        return {
+          completedChecks: 1,
+          passedChecks: 0,
+          failedChecks: 1,
+          blockedChecks: 0,
+          skippedChecks: 0,
+          summary: "1 failed",
+        };
+      },
+    });
+    const fixes: Array<ModelSelection | undefined> = [];
+    const host = {
+      cwd: dir,
+      projectId: "project-1",
+      threadId,
+      worktreePath: null,
+      isIsolatedWorktree: false,
+      desktopLiveAvailable: true,
+      dispatchFixTurn: async ({ modelSelection }) => {
+        fixes.push(modelSelection);
+        return { targetThreadId: threadId, alreadyDispatched: false };
+      },
+      isThreadBusy: async () => false,
+      waitForFixTurnCompletion: async () => ({ completed: true, summary: "Done" }),
+      captureCheckpoint: async () => false,
+      listAuthoredPaths: async () => [],
+      getGitDiff: async () => ({ diffText: "", touchedFiles: [] }),
+      probeContext: async () => ({
+        cwd: dir,
+        projectId: "project-1",
+        threadId,
+        platform: process.platform,
+        desktopLiveAvailable: true,
+        discoveredPorts: [],
+        bootedDevices: [],
+      }),
+      getKnownSecrets: () => [],
+    } as Partial<TesterHostBridge> as TesterHostBridge;
+    const service = new TesterService(dir, () => true, registry);
+    const setup = { ...createDefaultTesterSetup(url), ...patch };
+    await service.command({ threadId, action: { _tag: "start", id: "run-1", setup } }, host);
+    const read = async () => (await service.readState(threadId, "project-1")).runs[0]!;
+    await vi.waitFor(async () => expect((await read()).finishedAt).not.toBeNull(), {
+      timeout: 15_000,
+      interval: 50,
+    });
+    return {
+      fixes,
+      read,
+      send: async (fixModel?: ModelSelection | null) => {
+        const { tickets } = await read();
+        await service.command(
+          {
+            threadId,
+            action: {
+              _tag: "review",
+              runId: "run-1",
+              ticketIds: tickets.map((bug) => bug.id),
+              mode: "handoff",
+              ...(fixModel === undefined ? {} : { fixModel }),
+            },
+          },
+          host,
+        );
+        await vi.waitFor(async () => expect((await read()).loops[0]?.fixState).toBe("done"));
+      },
+      [Symbol.asyncDispose]: async () => {
+        await service.shutdown();
+        app.close();
+      },
+    };
+  }
+
+  it("keeps the chosen model for every round of the loop", async () => {
+    await using run = await startRun({
+      handoffMode: "auto-confirmed",
+      maxLoops: 2,
+      fixModel: codex,
+    });
+    expect(run.fixes).toEqual([codex]);
+    expect((await run.read()).loops.map((round) => round.fixModel)).toEqual([codex, undefined]);
+  }, 20_000);
+
+  it("lets the person pick at the end, and try again with another model", async () => {
+    await using run = await startRun({ fixModel: codex });
+    await run.send();
+    await run.send(claude);
+    expect((await run.read()).loops[0]?.fixModel).toEqual(claude);
+    await run.send(null);
+    expect(run.fixes).toEqual([codex, claude, undefined]);
+    expect((await run.read()).loops[0]?.fixModel).toBeUndefined();
+    // The same model again is another try too, once the first one is over.
+    await run.send(null);
+    expect(run.fixes).toHaveLength(4);
   });
 });
 
@@ -628,7 +884,9 @@ describe("looking for the app", () => {
     } as unknown as TesterHostBridge;
     const service = new TesterService(dir, () => true);
     const found: TesterState[] = [];
-    service.subscribe(threadId, ({ state }) => found.push(state));
+    service.subscribe(threadId, ({ state }) => {
+      if (state) found.push(state);
+    });
 
     const first = await service.open(threadId, host);
     expect(first).toMatchObject({ looking: true, targets: [] });

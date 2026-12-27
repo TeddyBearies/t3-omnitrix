@@ -201,6 +201,15 @@ describe("presets", () => {
     expect(next.config.modules.flyingWatch.enabled).toBe(true);
   });
 
+  it("leaves desktop control to the user, except that Plain T3 turns it off", () => {
+    const off = createDefaultOmnitrixFeatureState();
+    const everything = applyFeaturePatchToState(off, presetPatch("everything", DESKTOP_NOTCH));
+    expect(everything.config.modules.desktopControl.enabled).toBe(false);
+    const on = apply(off, { server: { modules: { desktopControl: { enabled: true } } } });
+    const plain = applyFeaturePatchToState(on, presetPatch("vanilla"));
+    expect(plain.config.modules.desktopControl.enabled).toBe(false);
+  });
+
   it("saves the server preset label", () => {
     expect(presetPatch("everything").server?.preset).toBe("full");
     expect(presetPatch("vanilla").server?.preset).toBe("vanilla");

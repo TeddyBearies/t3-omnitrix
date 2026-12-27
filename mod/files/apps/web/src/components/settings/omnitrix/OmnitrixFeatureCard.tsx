@@ -4,6 +4,7 @@ import {
   BrainCircuitIcon,
   CheckIcon,
   ClipboardIcon,
+  CoffeeIcon,
   Disc3Icon,
   FolderTreeIcon,
   GaugeIcon,
@@ -62,6 +63,7 @@ const ICONS: Readonly<Record<Exclude<OmnitrixFeatureIcon, "chromastone">, Lucide
   palette: PaletteIcon,
   brain: BrainCircuitIcon,
   zap: ZapIcon,
+  coffee: CoffeeIcon,
 };
 
 export function OmnitrixFeatureIconTile({

@@ -92,10 +92,7 @@ export const pageTitle = (title: string) => cleanLine(title, 80);
  * Chat pages whose frame still has an older title. Only a title that is actually known counts, so
  * a chat that is not loaded never looks renamed.
  */
-const renamedPages = (
-  design: BrainstormDesign,
-  titleOf: (threadId: ThreadId) => string | null,
-) =>
+const renamedPages = (design: BrainstormDesign, titleOf: (threadId: ThreadId) => string | null) =>
   (design.map?.pages ?? []).filter((page) => {
     if (page.threadId === null || page.frameShapeId === null) return false;
     const title = pageTitle(titleOf(page.threadId) ?? "");

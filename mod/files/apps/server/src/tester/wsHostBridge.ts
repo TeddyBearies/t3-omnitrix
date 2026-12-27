@@ -17,6 +17,7 @@ import {
 } from "@t3tools/contracts";
 import { createAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
 import type * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+import type * as DesktopControl from "../desktop/DesktopControl.ts";
 import type * as DeviceService from "../device/DeviceService.ts";
 import type * as PortScanner from "../preview/PortScanner.ts";
 import type * as ServerBrowser from "../preview/ServerBrowser.ts";
@@ -24,6 +25,7 @@ import type * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegi
 import type * as ServerSettings from "../serverSettings.ts";
 import type * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import { TesterModelError } from "./modelRoute.ts";
+import { openPhoneDriver } from "./phoneDriver.ts";
 import { isCodingAgent, isInside, processFolders } from "./processFolders.ts";
 import type {
   AdapterProbeContext,
@@ -48,6 +50,8 @@ export interface WsTesterBridgeDeps {
   readonly serverBrowser: ServerBrowser.ServerBrowser["Service"];
   readonly portDiscovery: PortScanner.PortDiscovery["Service"];
   readonly deviceService: DeviceService.DeviceService["Service"];
+  readonly desktop?: DesktopControl.DesktopControl["Service"] | undefined;
+  readonly desktopControlEnabled?: boolean | undefined;
   readonly checkpointStore: Option.Option<CheckpointStore.CheckpointStore["Service"]>;
   readonly serverSettings: ServerSettings.ServerSettingsService["Service"];
   readonly providerInstances: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"];
@@ -61,6 +65,8 @@ export interface WsTesterBridgeDeps {
     readonly commandId: CommandId;
     readonly messageId: MessageId;
     readonly text: string;
+    /** Missing keeps the model the thread is on. */
+    readonly modelSelection?: ModelSelection;
     readonly managesProviders: boolean;
   }) => Promise<void>;
   /** Starts a new thread on the same checkout and returns its id. */
@@ -68,6 +74,7 @@ export interface WsTesterBridgeDeps {
     readonly commandId: CommandId;
     readonly messageId: MessageId;
     readonly text: string;
+    readonly modelSelection: ModelSelection;
   }) => Promise<ThreadId>;
 }
 
@@ -147,15 +154,18 @@ export function createWsTesterHostBridge(deps: WsTesterBridgeDeps): TesterHostBr
     const listed = await deps
       .runEffect(deps.deviceService.list.pipe(Effect.orElseSucceed(() => null)))
       .catch(() => null);
-    return (listed?.devices ?? [])
-      .filter((device) => device.booted)
-      .map((device) => ({
-        hostId: device.hostId,
-        deviceId: device.id,
-        name: device.name,
-        platform: device.platform === "android" ? "android" : "ios",
-        state: "booted",
-      }));
+    return (
+      (listed?.devices ?? [])
+        // Simulators only: a real phone's screen can hold private messages a model would see.
+        .filter((device) => device.booted && !device.physical)
+        .map((device) => ({
+          hostId: device.hostId,
+          deviceId: device.id,
+          name: device.name,
+          platform: device.platform === "android" ? "android" : "ios",
+          state: "booted",
+        }))
+    );
   };
 
   const storeScreenshot = async (image: {
@@ -289,6 +299,7 @@ export function createWsTesterHostBridge(deps: WsTesterBridgeDeps): TesterHostBr
           commandId,
           messageId,
           text: input.text,
+          modelSelection: input.modelSelection ?? deps.modelSelection,
         });
         return { targetThreadId, alreadyDispatched: false };
       }
@@ -296,11 +307,16 @@ export function createWsTesterHostBridge(deps: WsTesterBridgeDeps): TesterHostBr
         input.destination === "fix-subthread" && input.fixThreadId
           ? ThreadId.make(input.fixThreadId)
           : deps.threadId;
+      // An earlier round may have left the separate thread on another model.
+      const modelSelection =
+        input.modelSelection ??
+        (targetThreadId === deps.threadId ? undefined : deps.modelSelection);
       await deps.dispatchMessage({
         threadId: targetThreadId,
         commandId,
         messageId,
         text: input.text,
+        ...(modelSelection ? { modelSelection } : {}),
         managesProviders: deps.managesProviders,
       });
       return { targetThreadId, alreadyDispatched: false };
@@ -477,6 +493,7 @@ export function createWsTesterHostBridge(deps: WsTesterBridgeDeps): TesterHostBr
         threadId: deps.threadId,
         platform: process.platform,
         desktopLiveAvailable: deps.desktopLiveAvailable,
+        desktopControl: deps.desktop !== undefined && deps.desktopControlEnabled === true,
         discoveredPorts,
         bootedDevices,
       });
@@ -487,6 +504,26 @@ export function createWsTesterHostBridge(deps: WsTesterBridgeDeps): TesterHostBr
       if (devices === null) onApps?.(context(apps, []));
       return context(apps, await devicesFound);
     },
+
+    ...(deps.desktop
+      ? {
+          openDesktop: () => ({
+            request: (request) =>
+              deps.runEffect(
+                deps.desktop!.perform({ threadId: deps.threadId, title: "Juryrigg test" }, request),
+              ),
+          }),
+        }
+      : {}),
+
+    openPhone: (input) =>
+      openPhoneDriver({
+        ...input,
+        deviceService: deps.deviceService,
+        runEffect: deps.runEffect,
+        threadId: deps.threadId,
+        cwd: deps.cwd,
+      }),
 
     getKnownSecrets: collectKnownSecrets,
   };

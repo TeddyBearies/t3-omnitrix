@@ -11,12 +11,14 @@ import { sleepAbortable } from "../LoopController.ts";
 import { OracleSidecar } from "../OracleSidecar.ts";
 import { extractAllowedOrigin, redactText } from "../secretMask.ts";
 import { StaleScreenError } from "../surfaces/WebSurface.ts";
+import { SurfaceBlockedError } from "../types.ts";
 import type {
   AtomicObservation,
   ProviderRunOutcome,
   TargetSurface,
   TesterRunContext,
 } from "../types.ts";
+import { drawsItsOwnScreen, seesInPicture } from "./pictureCheck.ts";
 import { computeFrameSampleSignature, computeVisualDelta, rectCenter } from "./imagePreprocess.ts";
 import { ModelReplyError, resolveElementWaterfall } from "./locateProtocol.ts";
 import {
@@ -49,6 +51,8 @@ const MAX_MISSES = 3;
 /** Long enough to see where the pointer is going before it clicks. */
 const POINTER_TRAVEL_MS = 350;
 const RETRY_NAVIGATION_MS = 1_000;
+/** How long a check's result stays on screen before the next one starts. */
+const RESULT_HOLD_MS = 700;
 
 /** Lost connections that a dev server causes while it restarts. */
 const CONNECTION_HICCUP =
@@ -369,6 +373,7 @@ export class OmnitrixVisionAgent {
             );
           }
           ctx.setCheckResult(flow.id, outcome);
+          if (outcome !== "blocked") await sleepAbortable(RESULT_HOLD_MS, ctx.signal);
 
           if (outcome === "failed" && !ctx.setup.continueOnError) {
             skippedChecks += flows.length - completedChecks;
@@ -433,8 +438,12 @@ export class OmnitrixVisionAgent {
       const expectedText =
         (ctx.setup.checks?.length ?? 0) <= 1 ? ctx.setup.expectedText.trim() : "";
       for (const ticket of ctx.priorOpenTickets.slice(0, 6)) {
-        flows.push({
-          id: `verify:${ticket.fingerprint}`,
+        const viewports = ticket.viewports ?? [
+          ticket.verificationRecipe?.viewportPreset ??
+            (ctx.setup.viewport === "mobile-web" ? "mobile-web" : "desktop"),
+        ];
+        const flow = {
+          retests: ticket.fingerprint,
           title: `Is it fixed? ${shortTitle(ticket.title)}`,
           goal: ticket.verificationRecipe
             ? `Re-test fixed bug "${ticket.title}" on ${ticket.verificationRecipe.routeOrScreen}. Steps: ${ticket.verificationRecipe.steps.map((s) => s.intent).join(" -> ")}. Confirm: ${ticket.verificationRecipe.expectedAssertion}`
@@ -442,15 +451,24 @@ export class OmnitrixVisionAgent {
           expectedAssertion: ticket.verificationRecipe?.expectedAssertion ?? ticket.expected,
           requiresAction: true,
           expectedText,
-          viewport:
-            ticket.verificationRecipe?.viewportPreset ??
-            (ctx.setup.viewport === "mobile-web" ? "mobile-web" : "desktop"),
-        });
+        };
+        for (const viewport of viewports) {
+          const both = viewports.length > 1;
+          flows.push({
+            ...flow,
+            id: `verify:${ticket.fingerprint}${both ? `:${viewport}` : ""}`,
+            title: both
+              ? `${flow.title} (${viewport === "desktop" ? "desktop" : "phone"})`
+              : flow.title,
+            viewport,
+          });
+        }
       }
       // Regression guard on previously fixed tickets
       for (const fixed of ctx.priorFixedTickets.slice(0, 4)) {
         flows.push({
           id: `regress:${fixed.fingerprint}`,
+          retests: fixed.fingerprint,
           title: `Still fixed? ${shortTitle(fixed.title)}`,
           goal: `Confirm previously fixed issue "${fixed.title}" remains fixed on ${fixed.routeOrScreen}.`,
           expectedAssertion: fixed.verificationRecipe?.expectedAssertion ?? fixed.expected,
@@ -495,13 +513,17 @@ export class OmnitrixVisionAgent {
     let prevSig: Uint8Array | null = null;
     let stuckCount = 0;
     let flowFailed = false;
+    // Set when the app broke under this flow's own action: a missed goal after that is that bug.
+    let crash: { readonly causalKey: string; readonly route: string } | null = null;
     let misses = 0;
     const maxSteps = Math.max(1, ctx.setup.stepLimit);
     /** Notes a miss for the model and looks again, until it has missed too often in a row. */
     const lookAgain = (error: unknown, note: string) => {
       ctx.signal.throwIfAborted();
       misses += 1;
-      if (misses > MAX_MISSES || isBrowserGone(error)) throw error;
+      if (misses > MAX_MISSES || isBrowserGone(error) || error instanceof SurfaceBlockedError) {
+        throw error;
+      }
       history.push(note);
     };
 
@@ -517,6 +539,11 @@ export class OmnitrixVisionAgent {
       const beforeObs: AtomicObservation = await runWithTakeoverGuard(() =>
         surface.observe({ includeFrame: true }),
       );
+      // A browser tab and a phone are watched live. Anything else is watched in pictures.
+      const onPhone = ctx.setup.surfaceKind === "ios" || ctx.setup.surfaceKind === "android";
+      if (!surface.tabId && !onPhone && beforeObs.screenshotBase64) {
+        ctx.showPicture?.(beforeObs.screenshotBase64);
+      }
 
       // Guard allowed origin
       const currentOrigin = extractAllowedOrigin(beforeObs.urlOrScreen);
@@ -562,12 +589,13 @@ export class OmnitrixVisionAgent {
 
       // The text may already be on the page at the start, so with a goal it only counts after an action.
       const expectedText = flow.expectedText ?? "";
-      if (expectedText && page && (recipeSteps.length > 0 || !flow.requiresAction)) {
-        const seen = await page
-          .getByText(expectedText, { exact: false })
-          .first()
-          .isVisible({ timeout: 400 })
-          .catch(() => false);
+      const canRead = page !== null && page !== undefined ? true : surface.hasText !== undefined;
+      if (expectedText && canRead && (recipeSteps.length > 0 || !flow.requiresAction)) {
+        const seen = await (
+          page
+            ? page.getByText(expectedText, { exact: false }).first().isVisible({ timeout: 400 })
+            : surface.hasText!(expectedText)
+        ).catch(() => false);
         if (seen) {
           const newSignals = oracle.getSignalsSince(signalStartIdx);
           const step = ctx.recordStep({
@@ -618,7 +646,7 @@ export class OmnitrixVisionAgent {
       // Read visible interactive controls for hybrid Semantic + Vision grounding
       const domState = page
         ? await readVisibleControls(page, allowedOrigins)
-        : { headings: [], visibleText: "", controls: [] };
+        : ((await surface.readScreen?.()) ?? { headings: [], visibleText: "", controls: [] });
 
       // If no goal & smoke check only (step 0 with no configured model needed for basic audit)
       const isInitialSmokeOnly =
@@ -649,6 +677,12 @@ export class OmnitrixVisionAgent {
         return newSignals.some((s) => s.severity === "blocker" || s.severity === "high")
           ? "failed"
           : "passed";
+      }
+
+      if (stepIdx === 0 && ctx.setup.textOnly && (await drawsItsOwnScreen(page, surface))) {
+        throw new Error(
+          "This screen draws its own picture, with no text to read. Choose a model that can see pictures.",
+        );
       }
 
       const userHint = ctx.consumeTakeoverHint();
@@ -697,6 +731,7 @@ export class OmnitrixVisionAgent {
           oracleSignalIds: newSignals.map((s) => s.id),
         });
         onStepSeq(step.seq);
+        if (!flowFailed) ctx.setActivity("passed", "Check passed");
         return flowFailed ? "failed" : "passed";
       }
 
@@ -729,6 +764,12 @@ export class OmnitrixVisionAgent {
       if (action.type === "report_defect") {
         flowFailed = true;
         const newSignals = oracle.getSignalsSince(signalStartIdx);
+        // Judged from a picture alone, a missed goal is worth a look, not proven.
+        const proven =
+          newSignals.length > 0 ||
+          (flow.statedByUser === true &&
+            action.failsGoal &&
+            !(await drawsItsOwnScreen(page, surface)));
         const step = ctx.recordStep({
           loopIndex: ctx.loopIndex,
           attemptId: ctx.attemptId,
@@ -748,16 +789,23 @@ export class OmnitrixVisionAgent {
           oracleSignalIds: newSignals.map((s) => s.id),
         });
         onStepSeq(step.seq);
+        const missedGoal = action.failsGoal && flow.statedByUser === true;
+        const cause = missedGoal && !flow.retests ? crash : null;
         ctx.recordFinding({
-          causalKey: `defect:${safeRoute(beforeObs.urlOrScreen)}:${action.title}`,
+          causalKey:
+            cause?.causalKey ??
+            (missedGoal
+              ? `goal:${flow.goal}`
+              : `defect:${safeRoute(beforeObs.urlOrScreen)}:${action.title}`),
+          fingerprint: action.failsGoal ? flow.retests : undefined,
           title: action.title,
           summary: action.actual,
-          category: newSignals.length > 0 ? "app_defect" : "visual_ux",
+          category: proven ? "app_defect" : "visual_ux",
           severity: action.severity,
-          confidence: newSignals.length > 0 ? "confirmed" : "suspected",
+          confidence: proven ? "confirmed" : "suspected",
           expected: action.expected,
           actual: action.actual,
-          routeOrScreen: safeRoute(beforeObs.urlOrScreen),
+          routeOrScreen: cause?.route ?? safeRoute(beforeObs.urlOrScreen),
           reproSteps: [...history.slice(-6), `Observed: ${action.actual}`],
           stepSeq: step.seq,
           stepId: step.stepId,
@@ -780,7 +828,9 @@ export class OmnitrixVisionAgent {
         const expected = expectedText || action.expectedText || "";
         ctx.setActivity("checking", shortTitle(`Checking: ${action.assertion}`, 80));
         let verified = true;
-        if (expected && page) {
+        if (expected && !page && surface.hasText) {
+          verified = await surface.hasText(expected);
+        } else if (expected && page) {
           verified = await page
             .getByText(expected, { exact: false })
             .first()
@@ -789,6 +839,24 @@ export class OmnitrixVisionAgent {
               () => true,
               () => false,
             );
+        }
+        // A game or canvas paints its own text, so a miss is looked for in the picture too.
+        const fromPicture = !verified && (await drawsItsOwnScreen(page, surface));
+        let shown = beforeObs;
+        if (fromPicture) {
+          shown = await runWithTakeoverGuard(() => surface.observe({ includeFrame: true }));
+          if (ctx.setup.textOnly || !shown.screenshotBase64) {
+            throw new Error(
+              `Couldn't check for "${expected}": this screen draws its own text, and there's no picture to read it from.`,
+            );
+          }
+          const looked = await seesInPicture({
+            text: expected,
+            observation: shown,
+            askModel: (req) => ctx.askModel(req),
+          });
+          verified = looked.visible;
+          actionCost += looked.costUsd;
         }
         const newSignals = oracle.getSignalsSince(signalStartIdx);
         const step = ctx.recordStep({
@@ -803,14 +871,16 @@ export class OmnitrixVisionAgent {
             : `Assertion failed: ${action.assertion}`,
           actionSummary: expected
             ? verified
-              ? `Confirmed visible text "${expected}"`
+              ? fromPicture
+                ? `Saw "${expected}" in the picture; this screen draws its own text`
+                : `Confirmed visible text "${expected}"`
               : `Expected text "${expected}" not visible`
             : action.assertion,
           rationale: action.rationale,
           routeOrScreen: safeRoute(beforeObs.urlOrScreen),
           durationMs: Date.now() - obsStart,
           logicalSize: beforeObs.logicalSize,
-          afterFrame: bufferFromBase64(beforeObs.screenshotBase64),
+          afterFrame: bufferFromBase64(shown.screenshotBase64),
           a11ySnapshot,
           tokenCostUsd: actionCost,
           oracleSignalIds: newSignals.map((s) => s.id),
@@ -818,22 +888,28 @@ export class OmnitrixVisionAgent {
         onStepSeq(step.seq);
         if (!verified) {
           flowFailed = true;
+          const cause = flow.statedByUser && !flow.retests ? crash : null;
           ctx.recordFinding({
-            causalKey: `assert:${safeRoute(beforeObs.urlOrScreen)}:${action.assertion}`,
+            causalKey:
+              cause?.causalKey ??
+              `assert:${safeRoute(beforeObs.urlOrScreen)}:${
+                flow.statedByUser ? expected || flow.goal : action.assertion
+              }`,
+            fingerprint: flow.retests,
             title: `Assertion failed: ${action.assertion}`,
             summary: expected
               ? `Expected "${expected}" to be visible on ${safeRoute(beforeObs.urlOrScreen)}.`
               : action.assertion,
-            category: "app_defect",
+            category: fromPicture ? "visual_ux" : "app_defect",
             severity: "high",
-            confidence: "confirmed",
+            confidence: fromPicture ? "suspected" : "confirmed",
             expected: expected ? `Visible text "${expected}"` : action.assertion,
             actual: expected ? `"${expected}" did not appear.` : "Assertion did not hold.",
-            routeOrScreen: safeRoute(beforeObs.urlOrScreen),
+            routeOrScreen: cause?.route ?? safeRoute(beforeObs.urlOrScreen),
             reproSteps: [...history.slice(-6), `Assert: ${action.assertion}`],
             stepSeq: step.seq,
             stepId: step.stepId,
-            frame: bufferFromBase64(beforeObs.screenshotBase64),
+            frame: bufferFromBase64(shown.screenshotBase64),
             signals: newSignals,
             verificationRecipe: {
               routeOrScreen: safeRoute(beforeObs.urlOrScreen),
@@ -845,6 +921,7 @@ export class OmnitrixVisionAgent {
           });
           return "failed";
         }
+        if (!flowFailed) ctx.setActivity("passed", shortTitle(`Passed: ${action.assertion}`, 80));
         return flowFailed ? "failed" : "passed";
       }
 
@@ -1005,6 +1082,8 @@ export class OmnitrixVisionAgent {
         history.push(truncateActionOutput(`${actionLabel} -> ${safeRoute(afterObs.urlOrScreen)}`));
 
         if (hasSevereSignal) {
+          const first = newSignals[0];
+          if (first) crash = { causalKey: first.causalKey, route: safeRoute(afterObs.urlOrScreen) };
           this.recordCausalFailure(ctx, {
             flow,
             actionLabel,

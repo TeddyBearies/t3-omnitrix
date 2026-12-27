@@ -4,7 +4,16 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
+import {
+  DEFAULT_STAY_AWAKE_PREFS,
+  STAY_AWAKE_BATTERY_FLOORS,
+  type StayAwakePrefs,
+} from "@t3tools/contracts";
+
 export type OmnitrixPresetId = "full" | "essentials" | "vanilla" | "custom";
+
+const TESTER_KEEP_RECORDINGS = ["all", "month", "week"] as const;
+export type TesterKeepRecordings = (typeof TESTER_KEEP_RECORDINGS)[number];
 
 export interface OmnitrixServerModules {
   readonly flyingWatch: { readonly enabled: boolean };
@@ -23,9 +32,22 @@ export interface OmnitrixServerModules {
     readonly autoStartHeadlessDaemon: boolean;
   };
   readonly brainstorm: { readonly enabled: boolean };
+  /** Agents may drive desktop apps through Cua Driver. Off until the user turns it on. */
+  readonly desktopControl: {
+    readonly enabled: boolean;
+    /** macOS: work on a virtual screen of the agent's own. */
+    readonly ownScreen: boolean;
+    /** Offer only T3's desktop tool where a provider brings its own computer use. */
+    readonly replaceProviderTools: boolean;
+  };
+  readonly stayAwake: StayAwakePrefs;
   readonly appTester: {
     readonly enabled: boolean;
     readonly desktopLiveView: boolean;
+    /** Whether a thread's agent may start a test. */
+    readonly agentTests: boolean;
+    /** How long the pictures a test saves are kept. Results stay either way. */
+    readonly keepRecordings: TesterKeepRecordings;
   };
   readonly promptEnhancer: { readonly enabled: boolean };
   readonly previewStudio: {
@@ -210,10 +232,22 @@ export type OmnitrixServerConfigPatch = {
             }
           | undefined;
         readonly brainstorm?: { readonly enabled?: boolean | undefined } | undefined;
+        readonly desktopControl?:
+          | {
+              readonly enabled?: boolean | undefined;
+              readonly ownScreen?: boolean | undefined;
+              readonly replaceProviderTools?: boolean | undefined;
+            }
+            | undefined;
+        readonly stayAwake?:
+          | { readonly [K in keyof StayAwakePrefs]?: StayAwakePrefs[K] | undefined }
+          | undefined;
         readonly appTester?:
           | {
               readonly enabled?: boolean | undefined;
               readonly desktopLiveView?: boolean | undefined;
+              readonly agentTests?: boolean | undefined;
+              readonly keepRecordings?: TesterKeepRecordings | undefined;
             }
           | undefined;
         readonly promptEnhancer?: { readonly enabled?: boolean | undefined } | undefined;
@@ -270,7 +304,14 @@ export function createDefaultOmnitrixServerConfig(
       quickChat: { enabled: mod, hotkey: "Alt+Space", screenShareStealth: false },
       openDesignStudio: { enabled: power, autoStartHeadlessDaemon: power },
       brainstorm: { enabled: power },
-      appTester: { enabled: power, desktopLiveView: power },
+      desktopControl: { enabled: false, ownScreen: true, replaceProviderTools: true },
+      appTester: {
+        enabled: power,
+        desktopLiveView: power,
+        agentTests: true,
+        keepRecordings: "all",
+      },
+      stayAwake: DEFAULT_STAY_AWAKE_PREFS,
       promptEnhancer: { enabled: mod },
       previewStudio: { enabled: mod, autoApplyLiveCode: false },
       inlineMediaAndReasoning: { enabled: mod },
@@ -299,6 +340,23 @@ function asString(v: unknown, fallback: string): string {
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
   return Math.max(min, Math.min(max, Math.round(value * 100) / 100));
+}
+
+function normalizeStayAwake(raw: unknown, base: StayAwakePrefs): StayAwakePrefs {
+  const input = asObj(raw);
+  const floor = input["batteryFloor"];
+  return {
+    enabled: asBool(input["enabled"], base.enabled),
+    onPower: asBool(input["onPower"], base.onPower),
+    externalDisplay: asBool(input["externalDisplay"], base.externalDisplay),
+    remoteSession: asBool(input["remoteSession"], base.remoteSession),
+    calls: asBool(input["calls"], base.calls),
+    batteryFloor: STAY_AWAKE_BATTERY_FLOORS.some((allowed) => allowed === floor)
+      ? (floor as number)
+      : base.batteryFloor,
+    pauseWhenHot: asBool(input["pauseWhenHot"], base.pauseWhenHot),
+    lidClosed: asBool(input["lidClosed"], base.lidClosed),
+  };
 }
 
 function normalizeDialPrefs(
@@ -527,12 +585,23 @@ function normalizeOmnitrixServerConfig(raw: unknown): OmnitrixServerConfig {
       brainstorm: {
         enabled: asBool(bs["enabled"], def.modules.brainstorm.enabled),
       },
+      desktopControl: {
+        // Only an explicit `true` in the file turns this on.
+        enabled: asObj(m["desktopControl"])["enabled"] === true,
+        ownScreen: asBool(asObj(m["desktopControl"])["ownScreen"], true),
+        replaceProviderTools: asBool(asObj(m["desktopControl"])["replaceProviderTools"], true),
+      },
+      stayAwake: normalizeStayAwake(m["stayAwake"], def.modules.stayAwake),
       appTester: {
         enabled: asBool(asObj(m.appTester).enabled, def.modules.appTester.enabled),
         desktopLiveView: asBool(
           asObj(m.appTester).desktopLiveView,
           def.modules.appTester.desktopLiveView,
         ),
+        agentTests: asBool(asObj(m.appTester).agentTests, def.modules.appTester.agentTests),
+        keepRecordings:
+          TESTER_KEEP_RECORDINGS.find((value) => value === asObj(m.appTester).keepRecordings) ??
+          def.modules.appTester.keepRecordings,
       },
       promptEnhancer: { enabled: asBool(pe["enabled"], def.modules.promptEnhancer.enabled) },
       previewStudio: {
@@ -626,6 +695,11 @@ export function updateOmnitrixServerConfig(
     !patch.promptEnhancer
       ? {
           ...createDefaultOmnitrixServerConfig(patch.preset),
+          // Presets never change how the Mac sleeps.
+          modules: {
+            ...createDefaultOmnitrixServerConfig(patch.preset).modules,
+            stayAwake: current.modules.stayAwake,
+          },
           ...(currentDial ? { dial: currentDial } : {}),
           ...(currentNotch ? { notch: currentNotch } : {}),
           ...(currentPromptEnhancer ? { promptEnhancer: currentPromptEnhancer } : {}),
@@ -664,11 +738,27 @@ export function updateOmnitrixServerConfig(
             brainstorm: {
               enabled: patch.modules?.brainstorm?.enabled ?? current.modules.brainstorm.enabled,
             },
+            desktopControl: {
+              enabled:
+                patch.modules?.desktopControl?.enabled ?? current.modules.desktopControl.enabled,
+              ownScreen:
+                patch.modules?.desktopControl?.ownScreen ??
+                current.modules.desktopControl.ownScreen,
+              replaceProviderTools:
+                patch.modules?.desktopControl?.replaceProviderTools ??
+                current.modules.desktopControl.replaceProviderTools,
+            },
+            stayAwake: normalizeStayAwake(patch.modules?.stayAwake, current.modules.stayAwake),
             appTester: {
               enabled: patch.modules?.appTester?.enabled ?? current.modules.appTester.enabled,
               desktopLiveView:
                 patch.modules?.appTester?.desktopLiveView ??
                 current.modules.appTester.desktopLiveView,
+              agentTests:
+                patch.modules?.appTester?.agentTests ?? current.modules.appTester.agentTests,
+              keepRecordings:
+                patch.modules?.appTester?.keepRecordings ??
+                current.modules.appTester.keepRecordings,
             },
             promptEnhancer: {
               enabled:

@@ -33,6 +33,7 @@ import {
   writeExportedRegression,
 } from "./RegressionExporter.ts";
 import { openOnceBrowserIsInstalled } from "./browserInstall.ts";
+import { readCustomTesters, writeCustomTester } from "./customTesters.ts";
 import { RunBundleStore, type TesterEventListener } from "./RunBundleStore.ts";
 import {
   buildFailureDigest,
@@ -86,7 +87,7 @@ import type {
   TesterRunContext,
 } from "./types.ts";
 import { answersVisionQuestion, createVisionQuestion, TesterModelError } from "./modelRoute.ts";
-import { findSavedTests } from "./savedTests.ts";
+import { findSavedTests, isJourney, readJourney } from "./savedTests.ts";
 import { askForChecks, isInterfaceFile, suggestChecksForFiles } from "./vision/checkSuggestions.ts";
 import { buildDiffSuggestions } from "./vision/planningProtocol.ts";
 
@@ -203,6 +204,15 @@ function createController(
   };
 }
 
+/** Changes what the pointer shows, on runs where Juryrigg has one. */
+function pointerSays(
+  run: TesterRun,
+  kind: "bug" | "unsure" | "help",
+  label: string,
+): Partial<TesterRun> {
+  return run.activity ? { activity: { ...run.activity, kind, label, at: Date.now() } } : {};
+}
+
 function minutes(ms: number): string {
   const value = Math.round(ms / 60_000);
   return value >= 1 ? `${value}-minute` : `${Math.round(ms / 1000)}-second`;
@@ -257,6 +267,8 @@ export class TesterService {
   private readonly undoLocks = new Set<string>();
   /** Fixes being followed after their run ended, as `thread:run:loop`. */
   private readonly fixWatches = new Set<string>();
+  /** Threads whose agent is fixing bugs right now, counted per fix being waited for. */
+  private readonly fixingThreads = new Map<string, number>();
   /** What was last found running, by thread and project. `at` is 0 until someone has looked. */
   private readonly found = new Map<
     string,
@@ -353,15 +365,24 @@ export class TesterService {
     projectId: string,
     probe?: AdapterProbeContext,
   ): Promise<TesterState> {
+    if (probe) {
+      const targets = await this.registry.discoverTargets(probe);
+      const adapters = await this.registry.describeAdapters(probe);
+      this.found.set(foundKey(threadId, projectId), {
+        context: probe,
+        targets,
+        adapters,
+        at: Date.now(),
+      });
+    }
+    return this.snapshot(threadId, projectId);
+  }
+
+  private snapshot(threadId: string, projectId: string): TesterState {
     const active = this.activeRuns.get(threadId);
     const journal = this.store.readJournal(threadId, active?.runId ?? null);
     const project = this.store.readProjectSettings(projectId);
     const key = foundKey(threadId, projectId);
-    if (probe) {
-      const targets = await this.registry.discoverTargets(probe);
-      const adapters = await this.registry.describeAdapters(probe);
-      this.found.set(key, { context: probe, targets, adapters, at: Date.now() });
-    }
     const found = this.found.get(key);
 
     return {
@@ -375,8 +396,55 @@ export class TesterService {
       targets: [...(found?.targets ?? [])],
       adapters: [...(found?.adapters ?? [])],
       modelChecks: [...this.store.readModelChecks()],
+      customTesters: found
+        ? readCustomTesters(found.context.cwd).map((tester) => ({
+            ...tester,
+            allowed: project.allowedCommands?.includes(tester.command) ?? false,
+          }))
+        : [],
       ...(!found?.at && this.looks.has(key) ? { looking: true } : {}),
     };
+  }
+
+  isRunning(threadId: string): boolean {
+    return this.activeRuns.has(threadId);
+  }
+
+  isFixing(threadId: string): boolean {
+    return this.fixingThreads.has(threadId) || this.store.isFixThread(threadId);
+  }
+
+  rememberFixThread(threadId: string): void {
+    this.store.rememberFixThread(threadId);
+  }
+
+  onState(listener: (threadId: string, state: TesterState) => void): () => void {
+    return this.store.onState(listener);
+  }
+
+  latestRun(threadId: string): TesterRun | undefined {
+    return this.store.readJournal(threadId, this.activeRuns.get(threadId)?.runId ?? null).runs[0];
+  }
+
+  /** The setup an agent's test reuses: this thread's last, else the project's. */
+  savedSetup(threadId: string, projectId: string): TesterSetup | null {
+    return (
+      this.latestRun(threadId)?.setup ?? this.store.readProjectSettings(projectId).lastSetup ?? null
+    );
+  }
+
+  needsModel(setup: TesterSetup): boolean {
+    return this.registry.getProvider(setup.provider)?.card?.needsModel !== false;
+  }
+
+  private whileFixing<A>(targetThreadId: string, work: Promise<A>): Promise<A> {
+    const count = (by: number) => {
+      const next = (this.fixingThreads.get(targetThreadId) ?? 0) + by;
+      if (next > 0) this.fixingThreads.set(targetThreadId, next);
+      else this.fixingThreads.delete(targetThreadId);
+    };
+    count(1);
+    return work.finally(() => count(-1));
   }
 
   /** A fix nobody follows any more, such as after a restart, must not look like it's still going. */
@@ -411,11 +479,86 @@ export class TesterService {
     return check;
   }
 
-  async preflight(setup: TesterSetup, host: TesterHostBridge): Promise<ResolvedRunCapabilities> {
-    const capabilities = await this.registry.resolveCapabilities(
+  /** The AI tester follows one Android Journey itself, as a goal made of its steps. */
+  private fromJourney(
+    setup: TesterSetup,
+    cwd: string,
+  ): { readonly setup: TesterSetup; readonly refusal: string | null } {
+    const picked = setup.specFilter.split("\n").filter(isJourney);
+    const journeys =
+      picked.length > 0
+        ? picked
+        : findSavedTests(cwd)
+            .map((test) => test.path)
+            .filter(isJourney);
+    const [path] = journeys;
+    if (!path || journeys.length > 1) return { setup, refusal: "Pick one journey to run." };
+    const steps = readJourney(cwd, path);
+    if (steps.length === 0) return { setup, refusal: "That journey has no steps to follow." };
+    const list = steps.map((step, index) => `${index + 1}. ${step}`).join("\n");
+    return {
+      setup: {
+        ...setup,
+        runMode: "goal",
+        goal: `Follow these steps in order, and report any that fails:\n${list}`.slice(0, 1800),
+        specFilter: "",
+      },
+      refusal: null,
+    };
+  }
+
+  /**
+   * What the project's own files add to a setup. A project's tester runs the command its file
+   * holds now, and only once the person has allowed that exact command.
+   */
+  private fromProject(
+    setup: TesterSetup,
+    host: TesterHostBridge,
+  ): { readonly setup: TesterSetup; readonly refusal: string | null } {
+    if (setup.provider === "omnitrix-vision" && setup.runMode === "regression-suite") {
+      return this.fromJourney(setup, host.cwd);
+    }
+    const id = setup.providerOptions.customTester;
+    if (setup.provider !== "mcp-tester" || !id) return { setup, refusal: null };
+    const tester = readCustomTesters(host.cwd).find((candidate) => candidate.id === id);
+    if (!tester) {
+      return { setup, refusal: "This tester is no longer in the project's .omnitrix/testers." };
+    }
+    const allowed = this.store.readProjectSettings(host.projectId).allowedCommands ?? [];
+    const { mcpResults: _, ...options } = setup.providerOptions;
+    return {
+      setup: {
+        ...setup,
+        providerOptions: {
+          ...options,
+          mcpCommand: tester.command,
+          ...(tester.results ? { mcpResults: tester.results } : {}),
+        },
+      },
+      refusal: allowed.includes(tester.command) ? null : "Allow this command once before it runs.",
+    };
+  }
+
+  private allowCommand(projectId: string, command: string): void {
+    const settings = this.store.readProjectSettings(projectId);
+    this.store.saveProjectSettings(projectId, {
+      ...settings,
+      allowedCommands: [
+        command,
+        ...(settings.allowedCommands ?? []).filter((known) => known !== command),
+      ].slice(0, 50),
+    });
+  }
+
+  async preflight(asked: TesterSetup, host: TesterHostBridge): Promise<ResolvedRunCapabilities> {
+    const { setup, refusal } = this.fromProject(asked, host);
+    const resolved = await this.registry.resolveCapabilities(
       setup,
       await this.contextFor(setup, host),
     );
+    const capabilities = refusal
+      ? { ...resolved, ready: false, setupReason: refusal, setupAction: null }
+      : resolved;
     if (!capabilities.ready || (await localAppAnswers(setup.url))) return capabilities;
     return {
       ...capabilities,
@@ -479,6 +622,21 @@ export class TesterService {
     }
 
     switch (action._tag) {
+      case "saveTester": {
+        writeCustomTester(host.cwd, action);
+        this.allowCommand(host.projectId, action.command.trim());
+        return {
+          state: await this.publishState(threadId, host.projectId, "testers", "state_changed"),
+        };
+      }
+      case "allowTester": {
+        this.allowCommand(host.projectId, action.command);
+        return {
+          state: await this.publishState(threadId, host.projectId, "testers", "state_changed"),
+        };
+      }
+      case "answerAgent":
+        throw new Error("Approvals for an agent's test are answered by the server that asked.");
       case "profile": {
         const settings = this.store.readProjectSettings(host.projectId);
         const filtered = settings.profiles.filter((p) => p.name !== action.name);
@@ -605,11 +763,14 @@ export class TesterService {
   private async startRun(
     threadId: string,
     runId: string,
-    setup: TesterSetup,
+    asked: TesterSetup,
     host: TesterHostBridge,
   ): Promise<void> {
+    const { setup, refusal } = this.fromProject(asked, host);
+    if (refusal) throw new Error(refusal);
     const journal = this.store.readJournal(threadId, this.activeRuns.get(threadId)?.runId ?? null);
     if (journal.runs.some((r) => r.id === runId)) return; // Idempotent duplicate start
+    this.store.sweepRecordings(Date.now());
     if (this.activeRuns.has(threadId)) {
       throw new Error("Stop the active test run before starting another.");
     }
@@ -666,6 +827,13 @@ export class TesterService {
 
     const controller = createController(runId, threadId, host.projectId, setup);
     this.activeRuns.set(threadId, controller);
+    // An agent's test is a stricter copy of this, so it never replaces what the person chose.
+    if (!setup.startedBy) {
+      this.store.saveProjectSettings(host.projectId, {
+        ...this.store.readProjectSettings(host.projectId),
+        lastSetup: setup,
+      });
+    }
     await this.publishState(threadId, host.projectId, runId, "session_state");
 
     this.superviseRun(controller, setup, () =>
@@ -927,35 +1095,25 @@ export class TesterService {
         },
 
         setPhaseDetail: (detail) => {
-          this.patchRun(
-            threadId,
-            projectId,
-            runId,
-            (r) => ({
-              ...r,
-              phaseDetail: redactText(detail, { masker, maxLength: 180 }),
-            }),
-            "session_state",
-          );
+          this.patchLive(threadId, runId, (r) => ({
+            ...r,
+            phaseDetail: redactText(detail, { masker, maxLength: 180 }),
+          }));
         },
 
+        showPicture: (picture) => this.showPicture(threadId, runId, picture),
+
         setActivity: (kind, label, at) => {
-          this.patchRun(
-            threadId,
-            projectId,
-            runId,
-            (r) => ({
-              ...r,
-              activity: {
-                kind,
-                label: redactText(label, { masker, maxLength: 120 }),
-                point: at?.point ?? r.activity?.point ?? null,
-                size: at?.size ?? r.activity?.size ?? null,
-                at: Date.now(),
-              },
-            }),
-            "session_state",
-          );
+          this.patchLive(threadId, runId, (r) => ({
+            ...r,
+            activity: {
+              kind,
+              label: redactText(label, { masker, maxLength: 120 }),
+              point: at?.point ?? r.activity?.point ?? null,
+              size: at?.size ?? r.activity?.size ?? null,
+              at: Date.now(),
+            },
+          }));
         },
 
         requestTakeover: async (reason, message, capturePaused = false) => {
@@ -968,6 +1126,7 @@ export class TesterService {
               ...r,
               phase: "paused_human",
               phaseDetail: message,
+              ...pointerSays(r, "help", "Needs you"),
               takeover: {
                 reason,
                 message,
@@ -1157,7 +1316,8 @@ export class TesterService {
         recordFinding: (finding: RecordedFindingInput) => {
           const projectSettings = this.store.readProjectSettings(projectId);
           const dismissedSet = new Set(projectSettings.dismissedFingerprints);
-          const exactFingerprint = fingerprintForFinding(finding.causalKey, finding.routeOrScreen);
+          const exactFingerprint =
+            finding.fingerprint ?? fingerprintForFinding(finding.causalKey, finding.routeOrScreen);
           currentFindings.add(exactFingerprint);
           this.patchRun(
             threadId,
@@ -1172,7 +1332,19 @@ export class TesterService {
                 masker,
               });
               this.store.writeTicketsSnapshot(threadId, runId, nextTickets);
-              return { ...r, tickets: nextTickets };
+              const title = redactText(finding.title, { masker, maxLength: 90 });
+              const sure = finding.confidence === "confirmed";
+              return {
+                ...r,
+                tickets: nextTickets,
+                ...(dismissedSet.has(exactFingerprint)
+                  ? {}
+                  : pointerSays(
+                      r,
+                      sure ? "bug" : "unsure",
+                      `${sure ? "Bug found" : "Worth a look"}: ${title}`,
+                    )),
+              };
             },
             "tickets_updated",
           );
@@ -1464,6 +1636,7 @@ export class TesterService {
         destination,
         commandId,
         userNote: null,
+        fixModel: setup.fixModel,
         host,
       });
 
@@ -1553,6 +1726,7 @@ export class TesterService {
           commandId: buildCmdId,
           destination,
           fixThreadId: dispatched.targetThreadId,
+          modelSelection: setup.fixModel,
           text: [
             `## Juryrigg Tester Build Gate Error (Loop ${currentLoop}, Retry ${buildRetry + 1})`,
             `Your previous fix broke compilation or the dev server before re-testing could run:`,
@@ -1592,7 +1766,7 @@ export class TesterService {
     host: TesterHostBridge,
   ): Promise<{ readonly completed: boolean; readonly summary: string }> {
     const { threadId, projectId, runId } = controller;
-    return host.waitForFixTurnCompletion({
+    const fix = host.waitForFixTurnCompletion({
       targetThreadId,
       commandId,
       signal: controller.abort.signal,
@@ -1620,6 +1794,7 @@ export class TesterService {
         );
       },
     });
+    return this.whileFixing(targetThreadId, fix);
   }
 
   // -------------------------------------------------------------------------
@@ -1853,13 +2028,21 @@ export class TesterService {
       }
 
       const loopIndex = run.activeLoop;
+      const fixModel =
+        action.fixModel === undefined ? run.setup.fixModel : (action.fixModel ?? undefined);
+      const lastFix = run.loops.find((l) => l.loopIndex === loopIndex);
+      // A double click is one request. Asking again once the agent is done is another try.
+      const attempt =
+        lastFix?.fixState === "done" || lastFix?.fixState === "stopped"
+          ? `:after:${lastFix.handoffCommandId}`
+          : "";
       const commandId =
         action.commandId ||
         `tester:${stableId(
           `${run.id}:review:${loopIndex}:${selectedTickets
             .map((t) => t.id)
             .sort()
-            .join(",")}`,
+            .join(",")}${fixModel ? `:${JSON.stringify(fixModel)}` : ""}${attempt}`,
         )}`;
       const alreadySent = run.loops.some((l) => l.handoffCommandId === commandId);
       if (this.activeRuns.has(threadId)) {
@@ -1877,11 +2060,12 @@ export class TesterService {
           destination: action.destination ?? run.setup.fixDestination,
           commandId,
           userNote: action.note ?? null,
+          fixModel,
           host,
         });
 
       if (action.mode === "handoff-and-retest") {
-        await this.fixAndRetest(run, commandId, send, host);
+        await this.fixAndRetest(run, commandId, fixModel, send, host);
         return;
       }
 
@@ -1890,13 +2074,15 @@ export class TesterService {
       // The run itself is over; this only follows the fix so it can be undone.
       const watchKey = `${threadId}:${run.id}:${loopIndex}`;
       this.fixWatches.add(watchKey);
-      void host
-        .waitForFixTurnCompletion({
+      void this.whileFixing(
+        dispatched.targetThreadId,
+        host.waitForFixTurnCompletion({
           targetThreadId: dispatched.targetThreadId,
           commandId,
           signal: new AbortController().signal,
           onApprovalPause: () => undefined,
-        })
+        }),
+      )
         .then((fix) =>
           this.finalizePostFixUndoSnapshot(
             threadId,
@@ -1928,6 +2114,7 @@ export class TesterService {
     readonly destination: TesterSetup["fixDestination"];
     readonly commandId: string;
     readonly userNote: string | null;
+    readonly fixModel: ModelSelection | undefined;
     readonly host: TesterHostBridge;
   }): Promise<{
     readonly targetThreadId: string;
@@ -1943,6 +2130,7 @@ export class TesterService {
       destination,
       commandId,
       userNote,
+      fixModel,
       host,
     } = input;
     const journal = this.store.readJournal(threadId, this.activeRuns.get(threadId)?.runId ?? null);
@@ -2024,6 +2212,7 @@ export class TesterService {
       text: digest,
       destination,
       fixThreadId: separateThread ?? null,
+      modelSelection: fixModel,
     });
 
     // Clear pending handoff & record receipt on the loop and tickets
@@ -2046,6 +2235,7 @@ export class TesterService {
           l.loopIndex === loopIndex
             ? {
                 ...l,
+                fixModel,
                 preFixCheckpointRef: captured ? preFixCheckpointRef : l.preFixCheckpointRef,
                 handoffCommandId: commandId,
                 handoffThreadId: dispatched.targetThreadId,
@@ -2324,6 +2514,7 @@ export class TesterService {
   private async fixAndRetest(
     run: TesterRun,
     commandId: string,
+    fixModel: ModelSelection | undefined,
     send: () => Promise<{
       readonly targetThreadId: string;
       readonly preFixCheckpointRef: string | null;
@@ -2334,8 +2525,11 @@ export class TesterService {
     const { threadId, projectId } = host;
     const fixedLoop = run.activeLoop;
     const nextLoop = fixedLoop + 1;
+    const { fixModel: _before, ...sameSetup } = run.setup;
     const setup: TesterSetup = {
-      ...run.setup,
+      ...sameSetup,
+      // Automatic rounds after this one keep the model the person just picked.
+      ...(fixModel ? { fixModel } : {}),
       maxLoops: Math.min(10, Math.max(run.setup.maxLoops, nextLoop)),
     };
     const controller = createController(run.id, threadId, projectId, setup);
@@ -2502,8 +2696,37 @@ export class TesterService {
   ): Promise<TesterState> {
     const active = this.activeRuns.get(threadId);
     const journal = this.store.readJournal(threadId, active?.runId ?? null);
-    const state = await this.readState(threadId, projectId);
+    const state = this.snapshot(threadId, projectId);
     this.store.publishEvent(threadId, sessionId, kind, journal.eventSeq, state);
     return state;
+  }
+
+  private showPicture(threadId: string, runId: string, picture: string): void {
+    const journal = this.store.readJournal(threadId, this.activeRuns.get(threadId)?.runId ?? null);
+    const run = journal.runs.find((r) => r.id === runId);
+    if (!run) return;
+    this.store.publishLive(threadId, journal.eventSeq, {
+      runId,
+      phaseDetail: run.phaseDetail,
+      activity: run.activity ?? null,
+      picture,
+    });
+  }
+
+  /** What the agent is doing this moment. It skips the disk and the rest of the state. */
+  private patchLive(threadId: string, runId: string, update: (run: TesterRun) => TesterRun): void {
+    const journal = this.store.readJournal(threadId, this.activeRuns.get(threadId)?.runId ?? null);
+    const run = journal.runs.find((r) => r.id === runId);
+    if (!run) return;
+    const next = update(run);
+    this.store.holdJournal(threadId, {
+      ...journal,
+      runs: journal.runs.map((r) => (r === run ? next : r)),
+    });
+    this.store.publishLive(threadId, journal.eventSeq, {
+      runId: next.id,
+      phaseDetail: next.phaseDetail,
+      activity: next.activity ?? null,
+    });
   }
 }

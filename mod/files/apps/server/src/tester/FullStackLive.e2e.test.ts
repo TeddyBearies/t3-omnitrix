@@ -249,7 +249,7 @@ describe("Full-stack live Omnitrix Tester E2E (Real Chromium + Git + Loop 2 + Sa
       // Watch streamed events to confirm `targets` NEVER blanks out during live streaming!
       const streamedTargetCounts: number[] = [];
       const unsub = service.subscribe(threadId, (ev) => {
-        streamedTargetCounts.push(ev.state.targets.length);
+        if (ev.state) streamedTargetCounts.push(ev.state.targets.length);
       });
 
       const setup = {

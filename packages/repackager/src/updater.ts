@@ -14,6 +14,8 @@ import {
   repackMacAppFromDists,
   repackWinAppFromDists,
   runExec,
+  tarCommand,
+  windowsBaseApp,
 } from "./index.js";
 
 /** Where official T3 Code is released, and where your Omnitrix releases live. */
@@ -702,10 +704,50 @@ function createRunRecorder(
   };
 }
 
+/** Pids of the Windows app in `appPath`. This repacker runs on that app's Electron, so it is left out. */
+export function windowsAppPids(appPath: string): number[] {
+  const out = runExec(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($env:OMNITRIX_APP_DIR, 'OrdinalIgnoreCase') -and $_.CommandLine -notlike '*omnitrix-repack*' } | ForEach-Object { $_.ProcessId }",
+    ],
+    { env: { OMNITRIX_APP_DIR: `${appPath}\\` }, check: false },
+  );
+  return out
+    .split(/\s+/)
+    .map(Number)
+    .filter((pid) => pid > 0 && pid !== process.pid);
+}
+
+/**
+ * Ends the Windows app so its files can be replaced. Outright: asked politely, it would end its
+ * child processes on the way out, and this updater is one of them.
+ */
+async function quitWindowsApp(appPath: string): Promise<void> {
+  for (const pid of windowsAppPids(appPath)) {
+    try {
+      process.kill(pid);
+    } catch {}
+  }
+  for (let i = 0; i < 40 && windowsAppPids(appPath).length > 0; i += 1) await sleep(500);
+  if (windowsAppPids(appPath).length > 0) throw new Error("T3 Omnitrix didn't close. Close it and try again.");
+}
+
 /** Reopens whatever is installed now: the new build, or the untouched old one after a failure. */
 function relaunchIfClosed(target: string, relaunch: boolean) {
-  if (relaunch && process.platform === "darwin" && fs.existsSync(target) && appPids(target).main.length === 0) {
+  if (!relaunch || !fs.existsSync(target)) return;
+  if (process.platform === "darwin" && appPids(target).main.length === 0) {
     runExec("open", [target], { check: false });
+  }
+  if (process.platform === "win32" && windowsAppPids(target).length === 0) {
+    const exe = fs.readdirSync(target).find((name) => /^T3 .*\.exe$/i.test(name));
+    if (!exe) return;
+    // With this set the app would start as a bare Node process, as this updater did.
+    const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env;
+    childProcess.spawn(path.join(target, exe), [], { detached: true, stdio: "ignore", env }).unref();
   }
 }
 
@@ -806,7 +848,7 @@ export async function updateEverything(opts: {
     const extract = path.join(paths.workDir, "_modpack_extract");
     fs.rmSync(extract, { recursive: true, force: true });
     fs.mkdirSync(extract, { recursive: true });
-    runExec("tar", ["-xzf", archive, "-C", extract]);
+    runExec(tarCommand(), ["-xzf", archive, "-C", extract]);
     if (!fs.existsSync(path.join(extract, "web-dist", "index.html")) || !fs.existsSync(path.join(extract, "server-dist"))) {
       throw new Error(`The ${tag} mod-pack is missing web-dist/ or server-dist/.`);
     }
@@ -867,10 +909,13 @@ export async function updateEverything(opts: {
       swapBundle(staged, installs.omnitrixAppPath, backupAppPathFor(paths, installs.omnitrixAppPath));
       writeBackupRecord(paths, installs.omnitrixAppPath, before);
     } else if (installs.platform === "win32") {
-      if (!installs.officialAppPath) throw new Error("Official T3 Code was not found.");
+      // Decided before anything is quit, so a version that can't be built on leaves the app open.
+      const baseApp = windowsBaseApp(installs, t3Version);
+      step("Restarting Omnitrix");
+      await quitWindowsApp(installs.omnitrixAppPath);
       step("Repacking Omnitrix");
       repackWinAppFromDists({
-        upstreamAppPath: installs.officialAppPath,
+        upstreamAppPath: baseApp,
         targetAppPath: installs.omnitrixAppPath,
         webDistDir: path.join(extract, "web-dist"),
         serverDistDir: path.join(extract, "server-dist"),

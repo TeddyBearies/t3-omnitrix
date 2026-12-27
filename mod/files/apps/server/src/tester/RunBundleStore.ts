@@ -5,10 +5,11 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
+  readdirSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -19,7 +20,9 @@ import {
   TesterModelCheck,
   TesterRun,
   TesterRunProfile,
+  TesterSetup,
   type TesterEvent,
+  type TesterLiveUpdate,
   type TesterState,
 } from "@t3tools/contracts";
 import type { RecordedFixDelta } from "./UndoEngine.ts";
@@ -49,6 +52,10 @@ type ThreadJournal = typeof ThreadJournalSchema.Type;
 
 const ProjectSettingsSchema = Schema.Struct({
   version: Schema.Literal(2),
+  /** What the person last ran here, which an agent's test reuses. */
+  lastSetup: Schema.optional(TesterSetup),
+  /** Commands from project files that the person has allowed. */
+  allowedCommands: Schema.optional(Schema.Array(Schema.String)),
   profiles: Schema.Array(TesterRunProfile),
   authProfiles: Schema.Array(TesterAuthProfile),
   dismissedFingerprints: Schema.Array(Schema.String),
@@ -89,9 +96,65 @@ export class RunBundleStore {
   private readonly stateDir: string;
   private readonly listeners = new Map<string, Set<TesterEventListener>>();
   private readonly recentEvents = new Map<string, TesterEvent[]>();
+  /** Read once per thread: decoding the whole journal on every change made long runs slow. */
+  private readonly journals = new Map<string, ThreadJournal>();
+
+  private readonly stateListeners = new Set<(threadId: string, state: TesterState) => void>();
+
+  /** Every thread's full states, for what is shown outside the panel. */
+  onState(listener: (threadId: string, state: TesterState) => void): () => void {
+    this.stateListeners.add(listener);
+    return () => this.stateListeners.delete(listener);
+  }
+
+  /** Threads opened to fix bugs, which may not start tests of their own. */
+  private get fixThreadsFile(): string {
+    return join(this.stateDir, "tester-runs", "fix-threads.json");
+  }
+
+  isFixThread(threadId: string): boolean {
+    return this.readFixThreads().includes(threadId);
+  }
+
+  rememberFixThread(threadId: string): void {
+    if (this.isFixThread(threadId)) return;
+    atomicWrite(
+      this.fixThreadsFile,
+      JSON.stringify([threadId, ...this.readFixThreads()].slice(0, 500)),
+    );
+  }
+
+  private readFixThreads(): ReadonlyArray<string> {
+    return readJsonSafe(
+      this.fixThreadsFile,
+      Schema.decodeUnknownSync(Schema.Array(Schema.String)),
+      [],
+    );
+  }
 
   constructor(stateDir: string) {
     this.stateDir = stateDir;
+  }
+
+  /** How many days a test's pictures are kept. Null keeps them while the run is listed. */
+  keepRecordingDays: () => number | null = () => null;
+
+  /** Deletes pictures older than the person asked to keep. Results and bugs stay. */
+  sweepRecordings(now: number): void {
+    const days = this.keepRecordingDays();
+    if (days === null) return;
+    const cutoff = now - days * 86_400_000;
+    const list = (dir: string) => (existsSync(dir) ? readdirSync(dir) : []);
+    const threads = join(this.stateDir, "tester-runs", "threads");
+    for (const thread of list(threads)) {
+      const runs = join(threads, thread, "runs");
+      for (const run of list(runs)) {
+        const frames = join(runs, run, "frames");
+        if (existsSync(frames) && statSync(frames).mtimeMs < cutoff) {
+          rmSync(frames, { recursive: true, force: true });
+        }
+      }
+    }
   }
 
   private threadDir(threadId: string): string {
@@ -113,13 +176,15 @@ export class RunBundleStore {
   }
 
   readJournal(threadId: string, activeRunId: string | null): ThreadJournal {
-    const file = join(this.threadDir(threadId), "journal.json");
-    const saved = readJsonSafe(file, Schema.decodeUnknownSync(ThreadJournalSchema), {
-      version: 2 as const,
-      eventSeq: 0,
-      runs: [],
-      pendingHandoff: null,
-    });
+    const held = this.journals.get(threadId);
+    const saved =
+      held ??
+      readJsonSafe(
+        join(this.threadDir(threadId), "journal.json"),
+        Schema.decodeUnknownSync(ThreadJournalSchema),
+        { version: 2 as const, eventSeq: 0, runs: [], pendingHandoff: null },
+      );
+    if (!held) this.journals.set(threadId, saved);
 
     // Recover interrupted runs after a server restart
     const needsRecovery = saved.runs.some((r) => !r.finishedAt && r.id !== activeRunId);
@@ -190,10 +255,15 @@ export class RunBundleStore {
         force: true,
       });
     }
-    atomicWrite(
-      join(this.threadDir(threadId), "journal.json"),
-      JSON.stringify({ ...journal, runs: trimmedRuns }),
-    );
+    const text = JSON.stringify({ ...journal, runs: trimmedRuns });
+    atomicWrite(join(this.threadDir(threadId), "journal.json"), text);
+    // Parsed back so what is held matches the file, with no `undefined` keys.
+    this.journals.set(threadId, JSON.parse(text) as ThreadJournal);
+  }
+
+  /** Keeps a change that only the live view shows. The next save writes it. */
+  holdJournal(threadId: string, journal: ThreadJournal): void {
+    this.journals.set(threadId, journal);
   }
 
   readProjectSettings(projectId: string): ProjectSettings {
@@ -401,10 +471,24 @@ export class RunBundleStore {
     history.push(event);
     if (history.length > 40) history.splice(0, history.length - 40);
     this.recentEvents.set(threadId, history);
+    this.notify(threadId, event);
+    for (const listener of this.stateListeners) listener(threadId, state);
+  }
 
-    const subs = this.listeners.get(threadId);
-    if (!subs) return;
-    for (const listener of subs) {
+  /** Not kept for late subscribers: the state they get first already has it. */
+  publishLive(threadId: string, seq: number, live: TesterLiveUpdate): void {
+    this.notify(threadId, {
+      threadId: threadId as TesterEvent["threadId"],
+      sessionId: live.runId,
+      seq,
+      at: Date.now(),
+      kind: "activity",
+      live,
+    });
+  }
+
+  private notify(threadId: string, event: TesterEvent): void {
+    for (const listener of this.listeners.get(threadId) ?? []) {
       try {
         listener(event);
       } catch {

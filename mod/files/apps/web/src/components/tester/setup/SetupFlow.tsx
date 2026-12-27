@@ -252,9 +252,17 @@ export function SetupFlow(props: SetupFlowProps) {
     rules: { name: gt("Rules"), question: gt("What should happen while it runs?") },
   };
 
+  // A project tester's own box asks for the OK, so a banner above would only repeat it.
+  const asksToAllow =
+    setup.provider === "mcp-tester" &&
+    state.customTesters?.some(
+      (tester) => tester.id === setup.providerOptions.customTester && !tester.allowed,
+    );
+
   const body: Record<SetupStepId, ReactNode> = {
     app: (
       <AppStep
+        environmentId={props.environmentId}
         setup={setup}
         targets={facts.targets}
         signIns={state.authProfiles}
@@ -293,6 +301,9 @@ export function SetupFlow(props: SetupFlowProps) {
       <TesterStep
         setup={setup}
         testers={facts.testers}
+        customTesters={state.customTesters ?? []}
+        busy={props.busy}
+        onCommand={props.onCommand}
         recommendedId={recommendTester(setup, facts)?.id ?? null}
         next={next}
         onAnswer={onAnswer}
@@ -316,7 +327,16 @@ export function SetupFlow(props: SetupFlowProps) {
         onChangeDefault={props.onChangeDefaultModel}
       />
     ),
-    rules: <RulesStep setup={setup} tester={tester} onAnswer={onAnswer} />,
+    rules: (
+      <RulesStep
+        environmentId={props.environmentId}
+        models={props.models}
+        fixerIsNext={next === "fixer"}
+        setup={setup}
+        tester={tester}
+        onAnswer={onAnswer}
+      />
+    ),
   };
 
   const statusOf = (step: SetupStepId): DialStatus => {
@@ -432,7 +452,9 @@ export function SetupFlow(props: SetupFlowProps) {
           >
             {questions[open].question}
           </h3>
-          {issue && (reopened === open || issue.kind === "check") ? (
+          {issue &&
+          (reopened === open || issue.kind === "check") &&
+          !(open === "tester" && asksToAllow) ? (
             <Alert variant="warning" role="status">
               <TriangleAlertIcon />
               <AlertDescription>

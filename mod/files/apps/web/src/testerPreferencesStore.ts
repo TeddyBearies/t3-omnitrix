@@ -27,6 +27,8 @@ interface TesterPreferencesState {
   readonly byProject: Readonly<Record<string, TesterProjectPreferences>>;
   /** The model to start with in a project that has none yet, by environment. */
   readonly defaultModels: Readonly<Record<string, ModelSelection>>;
+  /** Other answers a project with none yet starts with, by environment. Set in Settings. */
+  readonly newProjectSetups: Readonly<Record<string, TesterSetupPatch>>;
   /** Saves answers. `chosen` names the ones the person gave, as opposed to ones filled in. */
   readonly answer: (
     projectKey: string,
@@ -44,6 +46,8 @@ interface TesterPreferencesState {
   ) => void;
   readonly reset: (projectKey: string) => void;
   readonly setDefaultModel: (environmentId: string, selection: ModelSelection | null) => void;
+  /** An `undefined` value in the patch goes back to the built-in start. */
+  readonly setNewProjectSetup: (environmentId: string, patch: TesterSetupPatch) => void;
 }
 
 export const ALL_TESTER_ANSWERS: ReadonlyArray<TesterAnswer> = [
@@ -78,14 +82,21 @@ export function patchTesterSetup(setup: TesterSetup, patch: TesterSetupPatch): T
 
 /**
  * A project's answers. Older versions kept one set per environment, so a project without its own
- * starts from that one.
+ * starts from that one, then from what Settings says new projects start with.
  */
 export function resolveTesterPreferences(
   byProject: Readonly<Record<string, TesterProjectPreferences>>,
   projectKey: string,
+  newProjectSetups: Readonly<Record<string, TesterSetupPatch>> = {},
 ): TesterProjectPreferences {
-  const stored = byProject[projectKey] ?? byProject[projectKey.split(":")[0] ?? ""];
-  if (!stored) return DEFAULT_PREFERENCES;
+  const environmentId = projectKey.split(":")[0] ?? "";
+  const stored = byProject[projectKey] ?? byProject[environmentId];
+  if (!stored) {
+    const start = newProjectSetups[environmentId];
+    return start
+      ? { ...DEFAULT_PREFERENCES, setup: patchTesterSetup(DEFAULT_PREFERENCES.setup, start) }
+      : DEFAULT_PREFERENCES;
+  }
   return {
     ...DEFAULT_PREFERENCES,
     ...stored,
@@ -128,7 +139,7 @@ export function migrateTesterPreferences(persisted: unknown): Partial<TesterPref
 
 export const useTesterPreferencesStore = create<TesterPreferencesState>()(
   persist(
-    (set) => {
+    (set, get) => {
       const change = (
         projectKey: string,
         update: (current: TesterProjectPreferences) => TesterProjectPreferences,
@@ -136,12 +147,15 @@ export const useTesterPreferencesStore = create<TesterPreferencesState>()(
         set((state) => ({
           byProject: {
             ...state.byProject,
-            [projectKey]: update(resolveTesterPreferences(state.byProject, projectKey)),
+            [projectKey]: update(
+              resolveTesterPreferences(state.byProject, projectKey, state.newProjectSetups),
+            ),
           },
         }));
       return {
         byProject: {},
         defaultModels: {},
+        newProjectSetups: {},
         answer(projectKey, patch, chosen = []) {
           change(projectKey, (current) => ({
             ...current,
@@ -165,9 +179,10 @@ export const useTesterPreferencesStore = create<TesterPreferencesState>()(
           }));
         },
         reset(projectKey) {
+          const start = get().newProjectSetups[projectKey.split(":")[0] ?? ""] ?? {};
           change(projectKey, (current) => ({
             ...current,
-            setup: DEFAULT_PREFERENCES.setup,
+            setup: patchTesterSetup(DEFAULT_PREFERENCES.setup, start),
             chosen: [],
             settled: [],
             setupDone: false,
@@ -177,6 +192,23 @@ export const useTesterPreferencesStore = create<TesterPreferencesState>()(
           set((state) => {
             const { [environmentId]: _, ...rest } = state.defaultModels;
             return { defaultModels: selection ? { ...rest, [environmentId]: selection } : rest };
+          });
+        },
+        setNewProjectSetup(environmentId, patch) {
+          set((state) => {
+            const next: Record<string, unknown> = {
+              ...state.newProjectSetups[environmentId],
+              ...patch,
+            };
+            for (const [key, value] of Object.entries(patch)) {
+              if (value === undefined) delete next[key];
+            }
+            return {
+              newProjectSetups: {
+                ...state.newProjectSetups,
+                [environmentId]: next as TesterSetupPatch,
+              },
+            };
           });
         },
       };

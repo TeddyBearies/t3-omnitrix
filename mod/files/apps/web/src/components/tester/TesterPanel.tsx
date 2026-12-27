@@ -155,7 +155,7 @@ function TesterWorkspace({ threadRef, visible }: TesterPanelProps) {
   const projectKey = testerProjectKey(environmentId, projectId ?? "");
 
   const store = useTesterPreferencesStore();
-  const preferences = resolveTesterPreferences(store.byProject, projectKey);
+  const preferences = resolveTesterPreferences(store.byProject, projectKey, store.newProjectSetups);
   const defaultModel = store.defaultModels[environmentId];
 
   const session = useTesterSession(threadRef);
@@ -173,15 +173,23 @@ function TesterWorkspace({ threadRef, visible }: TesterPanelProps) {
   const facts: SetupFacts = {
     targets: state?.targets ?? [],
     testers: (state?.adapters ?? []).filter((adapter) => adapter.kind === "provider"),
+    customTesters: state?.customTesters ?? [],
     suggestions: session.suggestions,
     modelChecks,
     recommendedModel: models.recommendedModel,
     modelProblem: models.modelProblem,
     modelName: models.modelName,
+    fixerProblem: models.fixers.modelProblem,
+    fixerName: models.fixers.modelName,
   };
   const setup = resolveSetup(preferences, facts);
   const runnable = runnableSetup(setup, facts.testers);
-  const { preflight, check } = useTesterPreflight(threadRef, runnable);
+  const { preflight, check } = useTesterPreflight(
+    threadRef,
+    runnable,
+    // Allowing a project's command changes the answer without changing the setup.
+    JSON.stringify(state?.customTesters ?? []),
+  );
 
   // The screen follows the run until the person picks another one.
   const threadKey = scopedThreadKey(threadRef);
@@ -492,6 +500,7 @@ function TesterWorkspace({ threadRef, visible }: TesterPanelProps) {
           run={run}
           busy={busy}
           notice={notice}
+          fixerName={models.fixers.modelName}
           onCommand={dispatchCommand}
           onOpenThread={openThread}
         />
@@ -502,6 +511,8 @@ function TesterWorkspace({ threadRef, visible }: TesterPanelProps) {
     return (
       <TesterResults
         key={round}
+        environmentId={environmentId}
+        models={models}
         triage={current}
         onTriage={(patch) => go({ triage: { ...current, ...patch, round } })}
         run={run}

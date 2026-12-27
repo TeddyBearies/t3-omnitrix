@@ -137,23 +137,25 @@ index 3759cecbc7c7d1b495d215101412a4ba1e1db4ef..397cb925aec7371ff153f8993904dcbb
    acpRegistryClient,
  ]);
 diff --git a/packages/client-runtime/src/rpc/client.ts b/packages/client-runtime/src/rpc/client.ts
-index 7c8f06cb1f08346d2429497a9f9ac996b0ff4555..838c50e2496132f289cbdf1f1ecda80381a7741c 100644
+index 7c8f06cb1f08346d2429497a9f9ac996b0ff4555..3894c8aa012eee1f3b61f062bfb971ed83e2824a 100644
 --- a/packages/client-runtime/src/rpc/client.ts
 +++ b/packages/client-runtime/src/rpc/client.ts
-@@ -70,10 +70,12 @@ export type EnvironmentSubscriptionRpcTag =
+@@ -70,10 +70,14 @@ export type EnvironmentSubscriptionRpcTag =
    | typeof WS_METHODS.subscribeServerConfig
    | typeof WS_METHODS.subscribeServerLifecycle
    | typeof WS_METHODS.scheduledTasksSubscribe
 +  | typeof WS_METHODS.brainstormSubscribe
++  | typeof WS_METHODS.stayAwakeSubscribe
    | typeof WS_METHODS.serverGetStorageCleanupReport
    | typeof WS_METHODS.serverGetDatabaseStorage
    | typeof WS_METHODS.subscribeTerminalMetadata
    | typeof WS_METHODS.subscribePreviewEvents
 +  | typeof WS_METHODS.testerSubscribe
++  | typeof WS_METHODS.testerNotices
    | typeof WS_METHODS.subscribeDiscoveredLocalServers
    | typeof WS_METHODS.subscribeDeviceState
    | typeof WS_METHODS.subscribeResourceTelemetry
-@@ -83,6 +85,7 @@ export type EnvironmentSubscriptionRpcTag =
+@@ -83,6 +87,7 @@ export type EnvironmentSubscriptionRpcTag =
    | typeof WS_METHODS.subscribeVcsBranch
    | typeof WS_METHODS.subscribeWorktreeSetup
    | typeof WS_METHODS.subscribeProjectClones
@@ -162,10 +164,18 @@ index 7c8f06cb1f08346d2429497a9f9ac996b0ff4555..838c50e2496132f289cbdf1f1ecda803
    | typeof WS_METHODS.terminalObserve;
  
 diff --git a/packages/client-runtime/src/state/preview.ts b/packages/client-runtime/src/state/preview.ts
-index 6bef0cc6825ab18cb8f1b73896738912ecb02c30..ebd5ae15497197953e4802c2ccfefe8f49c8c287 100644
+index 6bef0cc6825ab18cb8f1b73896738912ecb02c30..f871fc46cc0c5025ad92d9c045ad01363453f89e 100644
 --- a/packages/client-runtime/src/state/preview.ts
 +++ b/packages/client-runtime/src/state/preview.ts
-@@ -72,6 +72,32 @@ export function createPreviewEnvironmentAtoms<R, E>(
+@@ -9,6 +9,7 @@ import {
+   createEnvironmentRpcQueryAtomFamily,
+   createEnvironmentRpcSubscriptionAtomFamily,
+ } from "./runtime.ts";
++import { accumulateTesterEvents } from "./testerEvents.ts";
+ 
+ export function createPreviewEnvironmentAtoms<R, E>(
+   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+@@ -72,6 +73,36 @@ export function createPreviewEnvironmentAtoms<R, E>(
        tag: WS_METHODS.previewReportProfiles,
        concurrency: { mode: "latest", key: ({ environmentId }) => environmentId },
      }),
@@ -184,8 +194,12 @@ index 6bef0cc6825ab18cb8f1b73896738912ecb02c30..ebd5ae15497197953e4802c2ccfefe8f
 +    testerEvents: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
 +      label: "tester:events",
 +      tag: WS_METHODS.testerSubscribe,
-+      transform: (stream) => stream.pipe(Stream.rechunk(1)),
++      transform: accumulateTesterEvents,
 +      idleTtlMs: 0,
++    }),
++    testerNotices: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
++      label: "tester:notices",
++      tag: WS_METHODS.testerNotices,
 +    }),
 +    testerCommand: createEnvironmentRpcCommand(runtime, {
 +      label: "tester:command",
@@ -215,10 +229,10 @@ index b2930759d5cb8c78f42515d89050d6cca77c6a06..0a8b52ade915f07b24f1b0a2afc7f173
        label: "environment-data:projects:list-ignored-files",
        tag: WS_METHODS.projectsListIgnoredFiles,
 diff --git a/packages/client-runtime/src/state/server.ts b/packages/client-runtime/src/state/server.ts
-index 8cf0be6f31705ecf14b11f4d1f87fc46b5f23297..9cf72bb03467fce48f306f85783e2bd475e55a19 100644
+index 8cf0be6f31705ecf14b11f4d1f87fc46b5f23297..64aca95cdc855c2261c1cdc71c4a10b6a2b51931 100644
 --- a/packages/client-runtime/src/state/server.ts
 +++ b/packages/client-runtime/src/state/server.ts
-@@ -1900,6 +1900,106 @@ export function createServerEnvironmentAtoms<R, E>(
+@@ -1900,6 +1900,123 @@ export function createServerEnvironmentAtoms<R, E>(
        label: "environment-data:server:check-secret-source",
        tag: WS_METHODS.serverCheckSecretSource,
      }),
@@ -241,6 +255,23 @@ index 8cf0be6f31705ecf14b11f4d1f87fc46b5f23297..9cf72bb03467fce48f306f85783e2bd4
 +    omnitrixConfigUpdate: createEnvironmentRpcCommand(runtime, {
 +      label: "environment-data:server:omnitrix-config-update",
 +      tag: WS_METHODS.serverOmnitrixConfigUpdate,
++    }),
++    omnitrixDesktopStatus: createEnvironmentQueryAtomFamily(runtime, {
++      label: "environment-data:server:omnitrix-desktop-status",
++      execute: (input: EnvironmentRpcInput<typeof WS_METHODS.serverOmnitrixDesktopStatus>) =>
++        requestGuarded(WS_METHODS.serverOmnitrixDesktopStatus, input),
++    }),
++    omnitrixDesktopSetup: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:omnitrix-desktop-setup",
++      tag: WS_METHODS.serverOmnitrixDesktopSetup,
++    }),
++    stayAwake: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
++      label: "environment-data:server:stay-awake:status",
++      tag: WS_METHODS.stayAwakeSubscribe,
++    }),
++    stayAwakeAct: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:stay-awake:act",
++      tag: WS_METHODS.stayAwakeAct,
 +    }),
 +    brainstormCanvases: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
 +      label: "environment-data:server:brainstorm:canvases",
@@ -375,7 +406,7 @@ index f7f0f65e00e137699110d506112e08de9f0ee808..f41042bab0ae012acab4f79204df07b6
  
  export const BrowserImportResult = Schema.Struct({
 diff --git a/packages/contracts/src/clientRpcPermissions.ts b/packages/contracts/src/clientRpcPermissions.ts
-index 0b6164871a0ad22f652cb7524d031e913782e2ec..18a20e93072fcdf15b3803d2eb92aa94dabf53e8 100644
+index 0b6164871a0ad22f652cb7524d031e913782e2ec..09a79556c31f323de8fb51d81269296a1494ccb3 100644
 --- a/packages/contracts/src/clientRpcPermissions.ts
 +++ b/packages/contracts/src/clientRpcPermissions.ts
 @@ -1,5 +1,6 @@
@@ -385,7 +416,7 @@ index 0b6164871a0ad22f652cb7524d031e913782e2ec..18a20e93072fcdf15b3803d2eb92aa94
  import {
    AuthAccessWriteScope,
    AuthEnvironmentMaintainScope,
-@@ -20,6 +21,12 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
+@@ -20,6 +21,13 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
    [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
    [WS_METHODS.previewClose]: AuthPreviewOperateScope,
    // Stopping a server signals its processes, as closing a terminal does.
@@ -393,12 +424,13 @@ index 0b6164871a0ad22f652cb7524d031e913782e2ec..18a20e93072fcdf15b3803d2eb92aa94
 +  [WS_METHODS.testerPreflight]: AuthOrchestrationReadScope,
 +  [WS_METHODS.testerSuggestions]: AuthOrchestrationReadScope,
 +  [WS_METHODS.testerSubscribe]: AuthOrchestrationReadScope,
++  [WS_METHODS.testerNotices]: AuthOrchestrationReadScope,
 +  [WS_METHODS.testerEvidence]: AuthOrchestrationReadScope,
 +  [WS_METHODS.testerCommand]: AuthOrchestrationOperateScope,
    [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
    [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
    // Restarts the server, as an update does.
-@@ -61,6 +68,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
+@@ -61,6 +69,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
    [WS_METHODS.projectCloneStart]: AuthSourceControlWriteScope,
    [WS_METHODS.projectCloneCancel]: AuthSourceControlWriteScope,
    [WS_METHODS.projectCloneRetry]: AuthSourceControlWriteScope,
@@ -408,7 +440,7 @@ index 0b6164871a0ad22f652cb7524d031e913782e2ec..18a20e93072fcdf15b3803d2eb92aa94
    [WS_METHODS.vcsPull]: AuthSourceControlWriteScope,
    [WS_METHODS.gitRunStackedAction]: AuthSourceControlWriteScope,
    [WS_METHODS.gitPreparePullRequestThread]: AuthSourceControlWriteScope,
-@@ -71,6 +81,32 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
+@@ -71,6 +82,37 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
    [WS_METHODS.vcsInit]: AuthSourceControlWriteScope,
  
    // Starts an agent session on this environment that can read its logs and database.
@@ -417,6 +449,9 @@ index 0b6164871a0ad22f652cb7524d031e913782e2ec..18a20e93072fcdf15b3803d2eb92aa94
 +  [WS_METHODS.serverOpenDesignStudio]: AuthOrchestrationOperateScope,
 +  [WS_METHODS.serverOmnitrixConfigGet]: AuthOrchestrationOperateScope,
 +  [WS_METHODS.serverOmnitrixConfigUpdate]: AuthOrchestrationOperateScope,
++  [WS_METHODS.serverOmnitrixDesktopStatus]: AuthOrchestrationOperateScope,
++  // Installs software on the server's computer.
++  [WS_METHODS.serverOmnitrixDesktopSetup]: AuthEnvironmentMaintainScope,
 +  [WS_METHODS.serverExternalMcpList]: AuthOrchestrationOperateScope,
 +  [WS_METHODS.serverExternalMcpStartAuth]: AuthProvidersManageScope,
 +  [WS_METHODS.serverExternalMcpDisconnect]: AuthProvidersManageScope,
@@ -438,10 +473,12 @@ index 0b6164871a0ad22f652cb7524d031e913782e2ec..18a20e93072fcdf15b3803d2eb92aa94
 +  [WS_METHODS.brainstormSetBuildColours]: AuthOrchestrationOperateScope,
 +  [WS_METHODS.brainstormUpdateMap]: AuthOrchestrationOperateScope,
 +  [WS_METHODS.brainstormSetMapAuto]: AuthOrchestrationOperateScope,
++  [WS_METHODS.stayAwakeSubscribe]: AuthOrchestrationReadScope,
++  [WS_METHODS.stayAwakeAct]: AuthOrchestrationOperateScope,
    [WS_METHODS.serverPrepareTriage]: AuthOrchestrationOperateScope,
    [WS_METHODS.scheduledTasksUpsert]: AuthOrchestrationOperateScope,
    [WS_METHODS.scheduledTasksSetEnabled]: AuthOrchestrationOperateScope,
-@@ -91,11 +127,62 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
+@@ -91,11 +133,62 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
  
  const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
  const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
@@ -534,10 +571,10 @@ index a7316a9f0482d9ca4bee71beac166341a2e416dd..a1c69c3e8d384553272b0250acc4702e
    desktopAppChannelSwitch: Schema.optionalKey(Schema.Boolean),
    /** Subscribe to command output only when advertised; older servers never send it. */
 diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
-index c005fdd03900df4ef6ee9537ef7f4419209d5b12..2b42495cafa9d586cbda8157a0dee1c75372d6f9 100644
+index c005fdd03900df4ef6ee9537ef7f4419209d5b12..fb7a84764f069bc81b3398ead551972fdb823463 100644
 --- a/packages/contracts/src/index.ts
 +++ b/packages/contracts/src/index.ts
-@@ -55,13 +55,18 @@ export * from "./editor.ts";
+@@ -55,13 +55,19 @@ export * from "./editor.ts";
  export * from "./project.ts";
  export * from "./filesystem.ts";
  export * from "./agentSessions.ts";
@@ -548,6 +585,7 @@ index c005fdd03900df4ef6ee9537ef7f4419209d5b12..2b42495cafa9d586cbda8157a0dee1c7
  export * from "./mcpApps.ts";
 +export * from "./externalMcp.ts";
 +export * from "./brainstorm.ts";
++export * from "./stayAwake.ts";
  export * from "./browserImport.ts";
  export * from "./browserProfile.ts";
  export * from "./device.ts";
@@ -1230,6 +1268,28 @@ index 573607abc7e97450425bae03401b3030516b33c1..7b4d49abee2278e0464bd25eea7f0912
    createdAt: Schema.DateTimeUtc,
    updatedAt: Schema.DateTimeUtc,
    archivedAt: Schema.NullOr(Schema.DateTimeUtc),
+diff --git a/packages/contracts/src/previewAutomation.ts b/packages/contracts/src/previewAutomation.ts
+index eba5b37e6034f993a727679fb35822d9c4a93f8f..b58040793df9a49f41d215f4d5ce3ff162bded9c 100644
+--- a/packages/contracts/src/previewAutomation.ts
++++ b/packages/contracts/src/previewAutomation.ts
+@@ -155,7 +155,7 @@ export const PreviewAutomationOpenInput = Schema.Struct({
+   }),
+   open: Schema.optional(
+     Schema.Boolean.annotate({
+-      description: "Show the preview to the user. Default true. False for background only.",
++      description: "Show the preview. Default false. True only when the user asks to see it.",
+     }),
+   ),
+   show: Schema.optional(
+@@ -573,6 +573,8 @@ export type PreviewAutomationSnapshot = typeof PreviewAutomationSnapshot.Type;
+ export const PreviewAutomationSnapshotInput = Schema.Struct({
+   fullScreenshot: Schema.optional(Schema.Boolean),
+   pixelsRequired: Schema.optional(Schema.Boolean),
++  /** Only what can be clicked or typed into, from the whole page, without text or logs. */
++  clickable: Schema.optional(Schema.Boolean),
+ });
+ export type PreviewAutomationSnapshotInput = typeof PreviewAutomationSnapshotInput.Type;
+ 
 diff --git a/packages/contracts/src/project.ts b/packages/contracts/src/project.ts
 index 80848ba81f55784bce94210b40d475ce60b80f21..13372e5efb22afc8f802216c8c5b628cd2205a4d 100644
 --- a/packages/contracts/src/project.ts
@@ -1316,7 +1376,7 @@ index 446d4f1f318496b5ec0747b1eac33875d557122e..df9669bdcca448de48f451d25620ccad
  export const ServerProviderResetCreditOption = Schema.Struct({
    creditId: TrimmedNonEmptyString,
 diff --git a/packages/contracts/src/rpc.ts b/packages/contracts/src/rpc.ts
-index 41733dae5641731176842e06382d42ebc9b2644b..7c83f140a2d1a2bc58ec2b58bf5b901a243a0ef1 100644
+index 41733dae5641731176842e06382d42ebc9b2644b..ae55849fdb6e36e63486152683c0151ed5ff1ff4 100644
 --- a/packages/contracts/src/rpc.ts
 +++ b/packages/contracts/src/rpc.ts
 @@ -1,3 +1,4 @@
@@ -1361,9 +1421,18 @@ index 41733dae5641731176842e06382d42ebc9b2644b..7c83f140a2d1a2bc58ec2b58bf5b901a
  import {
    McpAppCallToolInput,
    McpAppCallToolResult,
-@@ -34,10 +65,26 @@ import {
+@@ -33,11 +64,36 @@ import {
+   ChatGptHandoffInput,
    ChatGptHandoffState,
  } from "./providerSetup.ts";
++import {
++  DEFAULT_STAY_AWAKE_PREFS,
++  StayAwakeAction,
++  StayAwakeError,
++  StayAwakePrefs,
++  StayAwakePrefsPatch,
++  StayAwakeStatus,
++} from "./stayAwake.ts";
  import * as Schema from "effect/Schema";
 +import * as Effect from "effect/Effect";
 +import {
@@ -1377,6 +1446,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..7c83f140a2d1a2bc58ec2b58bf5b901a
 +  TesterRead,
 +  TesterState,
 +  TesterSubscribeInput,
++  TesterNotices,
 +  TesterSuggestionsInput,
 +  TesterSuggestionsResult,
 +  ResolvedRunCapabilities,
@@ -1389,7 +1459,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..7c83f140a2d1a2bc58ec2b58bf5b901a
  import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
  import { SecretReference } from "./secretReference.ts";
  import {
-@@ -101,6 +148,21 @@ import {
+@@ -101,6 +157,21 @@ import {
    AgentSessionScanResult,
    AgentSessionScanError,
  } from "./agentSessions.ts";
@@ -1411,7 +1481,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..7c83f140a2d1a2bc58ec2b58bf5b901a
  import {
    AssetAccessError,
    AssetCreateUrlInput,
-@@ -271,6 +333,8 @@ import {
+@@ -271,6 +342,8 @@ import {
    ProjectListEntriesError,
    ProjectListEntriesInput,
    ProjectListEntriesResult,
@@ -1420,7 +1490,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..7c83f140a2d1a2bc58ec2b58bf5b901a
    ProjectListIgnoredFilesInput,
    ProjectListIgnoredFilesResult,
    ProjectReadFileError,
-@@ -443,6 +507,7 @@ import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
+@@ -443,6 +516,7 @@ import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
  export const WS_METHODS = {
    projectsListEntries: "projects.listEntries",
    projectsListIgnoredFiles: "projects.listIgnoredFiles",
@@ -1428,7 +1498,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..7c83f140a2d1a2bc58ec2b58bf5b901a
    projectsReadFile: "projects.readFile",
    projectsSearchContents: "projects.searchContents",
    projectsSearchEntries: "projects.searchEntries",
-@@ -458,6 +523,12 @@ export const WS_METHODS = {
+@@ -458,6 +532,12 @@ export const WS_METHODS = {
    filesystemGetMetadata: "filesystem.getMetadata",
    agentSessionsScan: "agentSessions.scan",
    agentSessionsImport: "agentSessions.import",
@@ -1441,7 +1511,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..7c83f140a2d1a2bc58ec2b58bf5b901a
    assetsCreateUrl: "assets.createUrl",
    assetsPersistChatAttachments: "assets.persistChatAttachments",
    attachmentsCreateUploadUrl: "attachments.createUploadUrl",
-@@ -518,6 +589,12 @@ export const WS_METHODS = {
+@@ -518,6 +598,13 @@ export const WS_METHODS = {
    previewClearProfile: "preview.clearProfile",
    previewReportProfiles: "preview.reportProfiles",
    previewReportStatus: "preview.reportStatus",
@@ -1449,12 +1519,13 @@ index 41733dae5641731176842e06382d42ebc9b2644b..7c83f140a2d1a2bc58ec2b58bf5b901a
 +  testerPreflight: "tester.preflight",
 +  testerSuggestions: "tester.suggestions",
 +  testerSubscribe: "tester.subscribe",
++  testerNotices: "tester.notices",
 +  testerCommand: "tester.command",
 +  testerEvidence: "tester.evidence",
    previewStopLocalServer: "preview.stopLocalServer",
  
    deviceConfigure: "device.configure",
-@@ -572,6 +649,16 @@ export const WS_METHODS = {
+@@ -572,6 +659,18 @@ export const WS_METHODS = {
    serverRetryResourceTelemetry: "server.retryResourceTelemetry",
    serverCheckOtlpEndpoint: "server.checkOtlpEndpoint",
    serverListTextGeneratorModels: "server.listTextGeneratorModels",
@@ -1463,6 +1534,8 @@ index 41733dae5641731176842e06382d42ebc9b2644b..7c83f140a2d1a2bc58ec2b58bf5b901a
 +  serverOpenDesignStudio: "server.openDesignStudio",
 +  serverOmnitrixConfigGet: "server.omnitrixConfigGet",
 +  serverOmnitrixConfigUpdate: "server.omnitrixConfigUpdate",
++  serverOmnitrixDesktopStatus: "server.omnitrixDesktopStatus",
++  serverOmnitrixDesktopSetup: "server.omnitrixDesktopSetup",
 +  serverExternalMcpList: "server.externalMcpList",
 +  serverExternalMcpStartAuth: "server.externalMcpStartAuth",
 +  serverExternalMcpDisconnect: "server.externalMcpDisconnect",
@@ -1471,13 +1544,17 @@ index 41733dae5641731176842e06382d42ebc9b2644b..7c83f140a2d1a2bc58ec2b58bf5b901a
    serverPrepareTriage: "server.prepareTriage",
    serverSignalProcess: "server.signalProcess",
    serverReportClientActivity: "server.reportClientActivity",
-@@ -579,6 +666,22 @@ export const WS_METHODS = {
+@@ -579,6 +678,26 @@ export const WS_METHODS = {
    serverRefreshUsageRates: "server.refreshUsageRates",
  
    scheduledTasksSubscribe: "scheduledTasks.subscribe",
 +
 +  brainstormSubscribe: "brainstorm.subscribe",
 +  brainstormSaveCanvas: "brainstorm.saveCanvas",
++
++  // Omnitrix Stay Awake
++  stayAwakeSubscribe: "stayAwake.subscribe",
++  stayAwakeAct: "stayAwake.act",
 +  brainstormSetProjectThread: "brainstorm.setProjectThread",
 +  brainstormSaveAsset: "brainstorm.saveAsset",
 +  brainstormSaveBrief: "brainstorm.saveBrief",
@@ -1494,7 +1571,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..7c83f140a2d1a2bc58ec2b58bf5b901a
    scheduledTasksUpsert: "scheduledTasks.upsert",
    scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
    scheduledTasksDelete: "scheduledTasks.delete",
-@@ -1058,6 +1161,620 @@ const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGen
+@@ -1058,6 +1177,674 @@ const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGen
    error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
  });
  
@@ -1655,11 +1732,34 @@ index 41733dae5641731176842e06382d42ebc9b2644b..7c83f140a2d1a2bc58ec2b58bf5b901a
 +      autoStartHeadlessDaemon: Schema.Boolean,
 +    }),
 +    brainstorm: Schema.Struct({ enabled: Schema.Boolean }),
++    desktopControl: Schema.Struct({
++      enabled: Schema.Boolean,
++      ownScreen: Schema.Boolean,
++      replaceProviderTools: Schema.Boolean,
++    }).pipe(
++      Schema.withDecodingDefaultKey(
++        Effect.succeed({ enabled: false, ownScreen: true, replaceProviderTools: true }),
++      ),
++    ),
++    stayAwake: StayAwakePrefs.pipe(
++      Schema.withDecodingDefaultKey(Effect.succeed(DEFAULT_STAY_AWAKE_PREFS)),
++    ),
 +    appTester: Schema.Struct({
 +      enabled: Schema.Boolean,
 +      desktopLiveView: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
++      agentTests: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
++      keepRecordings: Schema.Literals(["all", "month", "week"]).pipe(
++        Schema.withDecodingDefaultKey(Effect.succeed("all" as const)),
++      ),
 +    }).pipe(
-+      Schema.withDecodingDefaultKey(Effect.succeed({ enabled: false, desktopLiveView: true })),
++      Schema.withDecodingDefaultKey(
++        Effect.succeed({
++          enabled: false,
++          desktopLiveView: true,
++          agentTests: true,
++          keepRecordings: "all" as const,
++        }),
++      ),
 +    ),
 +    promptEnhancer: Schema.Struct({ enabled: Schema.Boolean }),
 +    previewStudio: Schema.Struct({
@@ -1703,6 +1803,27 @@ index 41733dae5641731176842e06382d42ebc9b2644b..7c83f140a2d1a2bc58ec2b58bf5b901a
 +  error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
 +});
 +
++/** Whether the desktop driver on the server's computer is ready, and what it still needs. */
++export const OmnitrixDesktopStatus = Schema.Struct({
++  state: Schema.Literals(["unsupported", "missing", "failed", "needs_permission", "ready"]),
++  platform: Schema.String,
++  version: Schema.optional(Schema.String),
++  detail: Schema.optional(Schema.String),
++});
++export type OmnitrixDesktopStatus = typeof OmnitrixDesktopStatus.Type;
++
++const WsServerOmnitrixDesktopStatusRpc = Rpc.make(WS_METHODS.serverOmnitrixDesktopStatus, {
++  payload: Schema.Struct({}),
++  success: OmnitrixDesktopStatus,
++  error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
++});
++
++const WsServerOmnitrixDesktopSetupRpc = Rpc.make(WS_METHODS.serverOmnitrixDesktopSetup, {
++  payload: Schema.Struct({ action: Schema.Literals(["install", "grant"]) }),
++  success: OmnitrixDesktopStatus,
++  error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
++});
++
 +const WsServerOmnitrixConfigUpdateRpc = Rpc.make(WS_METHODS.serverOmnitrixConfigUpdate, {
 +  payload: Schema.Struct({
 +    patch: Schema.Struct({
@@ -1731,10 +1852,20 @@ index 41733dae5641731176842e06382d42ebc9b2644b..7c83f140a2d1a2bc58ec2b58bf5b901a
 +            }),
 +          ),
 +          brainstorm: Schema.optional(Schema.Struct({ enabled: Schema.optional(Schema.Boolean) })),
++          desktopControl: Schema.optional(
++            Schema.Struct({
++              enabled: Schema.optional(Schema.Boolean),
++              ownScreen: Schema.optional(Schema.Boolean),
++              replaceProviderTools: Schema.optional(Schema.Boolean),
++            }),
++          ),
++          stayAwake: Schema.optional(StayAwakePrefsPatch),
 +          appTester: Schema.optional(
 +            Schema.Struct({
 +              enabled: Schema.optional(Schema.Boolean),
 +              desktopLiveView: Schema.optional(Schema.Boolean),
++              agentTests: Schema.optional(Schema.Boolean),
++              keepRecordings: Schema.optional(Schema.Literals(["all", "month", "week"])),
 +            }),
 +          ),
 +          promptEnhancer: Schema.optional(
@@ -2115,7 +2246,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..7c83f140a2d1a2bc58ec2b58bf5b901a
  const WsServerPrepareTriageRpc = Rpc.make(WS_METHODS.serverPrepareTriage, {
    payload: ServerPrepareTriageInput,
    success: ServerPrepareTriageResult,
-@@ -1540,6 +2257,12 @@ const WsProjectsListIgnoredFilesRpc = Rpc.make(WS_METHODS.projectsListIgnoredFil
+@@ -1540,6 +2327,12 @@ const WsProjectsListIgnoredFilesRpc = Rpc.make(WS_METHODS.projectsListIgnoredFil
    error: Schema.Union([ProjectListEntriesError, EnvironmentAuthorizationError]),
  });
  
@@ -2128,7 +2259,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..7c83f140a2d1a2bc58ec2b58bf5b901a
  const WsProjectsReadFileRpc = Rpc.make(WS_METHODS.projectsReadFile, {
    payload: ProjectReadFileInput,
    success: ProjectReadFileResult,
-@@ -1610,6 +2333,43 @@ const WsAgentSessionsImportRpc = Rpc.make(WS_METHODS.agentSessionsImport, {
+@@ -1610,6 +2403,43 @@ const WsAgentSessionsImportRpc = Rpc.make(WS_METHODS.agentSessionsImport, {
    ]),
  });
  
@@ -2172,7 +2303,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..7c83f140a2d1a2bc58ec2b58bf5b901a
  const WsAssetsCreateUrlRpc = Rpc.make(WS_METHODS.assetsCreateUrl, {
    payload: AssetCreateUrlInput,
    success: AssetCreateUrlResult,
-@@ -2173,6 +2933,88 @@ const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe
+@@ -2173,6 +3003,101 @@ const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe
    stream: true,
  });
  
@@ -2181,6 +2312,19 @@ index 41733dae5641731176842e06382d42ebc9b2644b..7c83f140a2d1a2bc58ec2b58bf5b901a
 +  success: BrainstormSnapshot,
 +  error: Schema.Union([BrainstormError, EnvironmentAuthorizationError]),
 +  stream: true,
++});
++
++const WsStayAwakeSubscribeRpc = Rpc.make(WS_METHODS.stayAwakeSubscribe, {
++  payload: Schema.Struct({}),
++  success: StayAwakeStatus,
++  error: EnvironmentAuthorizationError,
++  stream: true,
++});
++
++const WsStayAwakeActRpc = Rpc.make(WS_METHODS.stayAwakeAct, {
++  payload: Schema.Struct({ action: StayAwakeAction }),
++  success: StayAwakeStatus,
++  error: Schema.Union([StayAwakeError, EnvironmentAuthorizationError]),
 +});
 +
 +const WsBrainstormSaveCanvasRpc = Rpc.make(WS_METHODS.brainstormSaveCanvas, {
@@ -2261,7 +2405,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..7c83f140a2d1a2bc58ec2b58bf5b901a
  const WsScheduledTasksUpsertRpc = Rpc.make(WS_METHODS.scheduledTasksUpsert, {
    payload: ScheduledTaskUpsertInput,
    success: ScheduledTaskMutationResult,
-@@ -2326,11 +3168,36 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2326,11 +3251,40 @@ export const WsRpcGroup = RpcGroup.make(
    WsServerRetryResourceTelemetryRpc,
    WsServerCheckOtlpEndpointRpc,
    WsServerListTextGeneratorModelsRpc,
@@ -2270,6 +2414,8 @@ index 41733dae5641731176842e06382d42ebc9b2644b..7c83f140a2d1a2bc58ec2b58bf5b901a
 +  WsServerOpenDesignStudioRpc,
 +  WsServerOmnitrixConfigGetRpc,
 +  WsServerOmnitrixConfigUpdateRpc,
++  WsServerOmnitrixDesktopStatusRpc,
++  WsServerOmnitrixDesktopSetupRpc,
 +  WsServerExternalMcpListRpc,
 +  WsServerExternalMcpStartAuthRpc,
 +  WsServerExternalMcpDisconnectRpc,
@@ -2282,6 +2428,8 @@ index 41733dae5641731176842e06382d42ebc9b2644b..7c83f140a2d1a2bc58ec2b58bf5b901a
    WsScheduledTasksSubscribeRpc,
 +  WsBrainstormSubscribeRpc,
 +  WsBrainstormSaveCanvasRpc,
++  WsStayAwakeSubscribeRpc,
++  WsStayAwakeActRpc,
 +  WsBrainstormSetProjectThreadRpc,
 +  WsBrainstormSaveAssetRpc,
 +  WsBrainstormSaveBriefRpc,
@@ -2298,7 +2446,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..7c83f140a2d1a2bc58ec2b58bf5b901a
    WsScheduledTasksUpsertRpc,
    WsScheduledTasksSetEnabledRpc,
    WsScheduledTasksDeleteRpc,
-@@ -2392,6 +3259,7 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2392,6 +3346,7 @@ export const WsRpcGroup = RpcGroup.make(
    WsSubscribeProjectClonesRpc,
    WsProjectsListEntriesRpc,
    WsProjectsListIgnoredFilesRpc,
@@ -2306,7 +2454,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..7c83f140a2d1a2bc58ec2b58bf5b901a
    WsProjectsReadFileRpc,
    WsProjectsSearchContentsRpc,
    WsProjectsSearchEntriesRpc,
-@@ -2405,6 +3273,12 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2405,6 +3360,12 @@ export const WsRpcGroup = RpcGroup.make(
    WsFilesystemGetMetadataRpc,
    WsAgentSessionsScanRpc,
    WsAgentSessionsImportRpc,
@@ -2319,7 +2467,7 @@ index 41733dae5641731176842e06382d42ebc9b2644b..7c83f140a2d1a2bc58ec2b58bf5b901a
    WsAssetsCreateUrlRpc,
    WsAssetsPersistChatAttachmentsRpc,
    WsAttachmentsCreateUploadUrlRpc,
-@@ -2450,6 +3324,37 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2450,6 +3411,43 @@ export const WsRpcGroup = RpcGroup.make(
    WsPreviewReportProfilesRpc,
    WsPreviewReportStatusRpc,
    WsSubscribePreviewEventsRpc,
@@ -2337,6 +2485,12 @@ index 41733dae5641731176842e06382d42ebc9b2644b..7c83f140a2d1a2bc58ec2b58bf5b901a
 +    payload: TesterSuggestionsInput,
 +    success: TesterSuggestionsResult,
 +    error: Schema.Union([TesterError, EnvironmentAuthorizationError]),
++  }),
++  Rpc.make(WS_METHODS.testerNotices, {
++    payload: Schema.Struct({}),
++    success: TesterNotices,
++    error: Schema.Union([TesterError, EnvironmentAuthorizationError]),
++    stream: true,
 +  }),
 +  Rpc.make(WS_METHODS.testerSubscribe, {
 +    payload: TesterSubscribeInput,
@@ -2703,10 +2857,44 @@ index c8dd21cc02634912afd730b0d559ababec54fe57..bdb3d79d0084e6fc6f74ed40371ae530
 +  });
  });
 diff --git a/packages/provider-core/src/server/orchestrationInstructions.ts b/packages/provider-core/src/server/orchestrationInstructions.ts
-index 4ce08d71119fe466b8424e8bf57ca623566caf49..5afda193113d51fb468db41b961e185f8b9db815 100644
+index 4ce08d71119fe466b8424e8bf57ca623566caf49..d1b35838bd84bf92284574bc76448269efb6e811 100644
 --- a/packages/provider-core/src/server/orchestrationInstructions.ts
 +++ b/packages/provider-core/src/server/orchestrationInstructions.ts
-@@ -71,6 +71,8 @@ export interface T3AcpInstructionState {
+@@ -21,6 +21,7 @@ Ordinary coding tasks need no T3 tools.
+   `### Visuals and preview
+ 
+ - Answer data with a trend or comparison with a chart and show any visual the user asks for here: pass an HTML file path or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot on disk or a text description doesn't show it. Never start a server for it. Page tools write only on user request. Never use them to show results. Asked for an image to post, send or use elsewhere: a \`.png\` file and its path, never \`html_render\`.
++- Preview tabs run in the background: pass \`open=true\` only when the user asks to see the preview or watch.
+ - Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
+ ];
+ 
+@@ -63,6 +64,25 @@ const T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS = `## T3 Code interaction mode: Defa
+ 
+ Prefer making reasonable assumptions and carrying out the user's request. Ask a concise question only when a missing user decision would materially change the result. Treat this mode as active until T3 Code supplies a different interaction-mode instruction.`;
+ 
++/** What the user chose under Desktop control. The server fills this in; off by default. */
++let readDesktopToolSettings: () => {
++  readonly enabled: boolean;
++  readonly replacesProviderTools: boolean;
++} = () => ({ enabled: false, replacesProviderTools: false });
++
++export const setDesktopToolSettings = (read: typeof readDesktopToolSettings): void => {
++  readDesktopToolSettings = read;
++};
++export const desktopToolSettings = () => readDesktopToolSettings();
++
++/** Only while the tool exists: instructions for a missing tool would mislead. */
++export const desktopToolInstructions = (): ReadonlyArray<string> =>
++  readDesktopToolSettings().enabled
++    ? [
++        "A native app or the screen: use T3's `desktop` tool (load it first if deferred). To show the user that work, or the previewer for it, call its `preview` action, not `preview_open`. Unless the user names another, don't use a different computer-use skill or tool, AppleScript, `screencapture` or `open`.",
++      ]
++    : [];
++
+ const T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS = `## T3 Code interaction mode: Plan
+ 
+ Investigate with read-only actions and do not edit files or otherwise execute the implementation. Resolve discoverable facts before asking questions. When the requirements are decision complete, return a concrete implementation plan and do not start implementing it. Treat this mode as active until T3 Code supplies a different interaction-mode instruction.`;
+@@ -71,6 +91,8 @@ export interface T3AcpInstructionState {
    readonly interactionMode: ProviderInteractionMode;
    readonly hasT3Mcp: boolean;
    readonly hasDeviceTools: boolean;
@@ -2715,7 +2903,7 @@ index 4ce08d71119fe466b8424e8bf57ca623566caf49..5afda193113d51fb468db41b961e185f
  }
  
  /** ACP lacks system/developer fields; inject context on first prompt and tool/mode changes. */
-@@ -84,10 +86,14 @@ export function t3AcpPromptWithInstructions(input: {
+@@ -84,10 +106,14 @@ export function t3AcpPromptWithInstructions(input: {
    if (
      input.previousState?.interactionMode === input.state.interactionMode &&
      input.previousState.hasT3Mcp === input.state.hasT3Mcp &&
@@ -2731,15 +2919,33 @@ index 4ce08d71119fe466b8424e8bf57ca623566caf49..5afda193113d51fb468db41b961e185f
    const instructions = [
      input.state.interactionMode === "plan"
        ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
-@@ -98,6 +104,7 @@ export function t3AcpPromptWithInstructions(input: {
+@@ -97,7 +123,9 @@ export function t3AcpPromptWithInstructions(input: {
+           T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(),
            ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
            T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
++          ...desktopToolInstructions(),
            T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
 +          ...extraNotes,
          ]
        : []),
    ];
-@@ -120,12 +127,18 @@ export function t3OrchestrationPrompt(input: {
+@@ -105,9 +133,12 @@ export function t3AcpPromptWithInstructions(input: {
+ }
+ 
+ const orchestrationInstructions = (hasDeviceTools: boolean) =>
+-  hasDeviceTools
+-    ? `${T3_CODE_ORCHESTRATION_INSTRUCTIONS}\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS}\n`
+-    : T3_CODE_ORCHESTRATION_INSTRUCTIONS;
++  [
++    hasDeviceTools
++      ? `${T3_CODE_ORCHESTRATION_INSTRUCTIONS}\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS}\n`
++      : T3_CODE_ORCHESTRATION_INSTRUCTIONS,
++    ...desktopToolInstructions(),
++  ].join("\n");
+ 
+ function prependT3OrchestrationInstructions(prompt: string, instructions: string): string {
+   return `<t3_code_orchestration_instructions>${instructions.trim()}</t3_code_orchestration_instructions>\n\n<user_request>\n${prompt}\n</user_request>`;
+@@ -120,12 +151,18 @@ export function t3OrchestrationPrompt(input: {
    readonly hasDeviceTools: boolean;
    readonly orchestrationDelivered: boolean;
    readonly deviceInstructionsDelivered: boolean;

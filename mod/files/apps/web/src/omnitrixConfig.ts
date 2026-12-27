@@ -1,3 +1,4 @@
+import { DEFAULT_STAY_AWAKE_PREFS, type StayAwakePrefs } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 import {
   readOmnitrixDialPrefs,
@@ -34,9 +35,19 @@ export interface OmnitrixServerModules {
     readonly autoStartHeadlessDaemon: boolean;
   };
   readonly brainstorm: { readonly enabled: boolean };
+  readonly desktopControl: {
+    readonly enabled: boolean;
+    readonly ownScreen: boolean;
+    readonly replaceProviderTools: boolean;
+  };
+  readonly stayAwake: StayAwakePrefs;
   readonly appTester: {
     readonly enabled: boolean;
     readonly desktopLiveView: boolean;
+    /** Whether a thread's agent may start a test. */
+    readonly agentTests: boolean;
+    /** How long the pictures a test saves are kept. */
+    readonly keepRecordings: "all" | "month" | "week";
   };
   readonly promptEnhancer: { readonly enabled: boolean };
   readonly previewStudio: {
@@ -94,7 +105,14 @@ export function createDefaultOmnitrixConfig(
       quickChat: { enabled: mod, hotkey: "Alt+Space", screenShareStealth: false },
       openDesignStudio: { enabled: power, autoStartHeadlessDaemon: power },
       brainstorm: { enabled: power },
-      appTester: { enabled: power, desktopLiveView: power },
+      desktopControl: { enabled: false, ownScreen: true, replaceProviderTools: true },
+      appTester: {
+        enabled: power,
+        desktopLiveView: power,
+        agentTests: true,
+        keepRecordings: "all",
+      },
+      stayAwake: DEFAULT_STAY_AWAKE_PREFS,
       promptEnhancer: { enabled: mod },
       previewStudio: { enabled: mod, autoApplyLiveCode: false },
       inlineMediaAndReasoning: { enabled: mod },
@@ -111,6 +129,15 @@ export function createDefaultOmnitrixConfig(
 const DEFAULT_SNAPSHOT = createDefaultOmnitrixConfig("full");
 const listeners = new Set<() => void>();
 let cachedSnapshot: OmnitrixServerConfig | null = null;
+
+/** A saved or older config may lack any of these: control stays off, the rest default on. */
+const readDesktopControl = (
+  saved: Partial<OmnitrixServerModules["desktopControl"]> | undefined,
+): OmnitrixServerModules["desktopControl"] => ({
+  enabled: saved?.enabled === true,
+  ownScreen: saved?.ownScreen !== false,
+  replaceProviderTools: saved?.replaceProviderTools !== false,
+});
 
 function readFromStorage(): OmnitrixServerConfig {
   if (typeof window === "undefined") return DEFAULT_SNAPSHOT;
@@ -143,11 +170,15 @@ function readFromStorage(): OmnitrixServerConfig {
           ...DEFAULT_SNAPSHOT.modules.brainstorm,
           ...(parsed.modules.brainstorm ?? {}),
         },
+        desktopControl: readDesktopControl(parsed.modules.desktopControl),
+        stayAwake: {
+          ...DEFAULT_SNAPSHOT.modules.stayAwake,
+          ...parsed.modules.stayAwake,
+        },
         appTester: {
           ...DEFAULT_SNAPSHOT.modules.appTester,
           enabled: parsed.modules.appTester?.enabled ?? parsed.preset === "full",
-          desktopLiveView:
-            parsed.modules.appTester?.desktopLiveView ?? parsed.preset === "full",
+          desktopLiveView: parsed.modules.appTester?.desktopLiveView ?? parsed.preset === "full",
         },
         promptEnhancer: {
           ...DEFAULT_SNAPSHOT.modules.promptEnhancer,
@@ -200,6 +231,11 @@ export function setOmnitrixConfigSnapshot(next: OmnitrixServerConfig): void {
       brainstorm: {
         ...DEFAULT_SNAPSHOT.modules.brainstorm,
         ...(next.modules.brainstorm ?? {}),
+      },
+      desktopControl: readDesktopControl(next.modules.desktopControl),
+      stayAwake: {
+        ...DEFAULT_SNAPSHOT.modules.stayAwake,
+        ...next.modules.stayAwake,
       },
       omnitrixControlCenter: { enabled: true },
     },
@@ -266,7 +302,14 @@ export function applyLocalOmnitrixPatch(patch: OmnitrixServerConfigPatch): Omnit
   const current = readOmnitrixConfig();
   const next: OmnitrixServerConfig =
     patch.preset && patch.preset !== "custom" && !patch.modules
-      ? createDefaultOmnitrixConfig(patch.preset)
+      ? {
+          ...createDefaultOmnitrixConfig(patch.preset),
+          // Presets never change how the Mac sleeps.
+          modules: {
+            ...createDefaultOmnitrixConfig(patch.preset).modules,
+            stayAwake: current.modules.stayAwake,
+          },
+        }
       : {
           schemaVersion: 1,
           preset: patch.preset ?? "custom",
@@ -291,6 +334,11 @@ export function applyLocalOmnitrixPatch(patch: OmnitrixServerConfigPatch): Omnit
               ...current.modules.brainstorm,
               ...(patch.modules?.brainstorm ?? {}),
             },
+            desktopControl: {
+              ...current.modules.desktopControl,
+              ...patch.modules?.desktopControl,
+            },
+            stayAwake: { ...current.modules.stayAwake, ...patch.modules?.stayAwake },
             appTester: { ...current.modules.appTester, ...(patch.modules?.appTester ?? {}) },
             promptEnhancer: {
               ...current.modules.promptEnhancer,

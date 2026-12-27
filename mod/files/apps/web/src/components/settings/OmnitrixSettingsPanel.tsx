@@ -16,6 +16,7 @@ import { Button } from "../ui/button";
 import { useOmnitrixUpdateState } from "../../state/omnitrixUpdate";
 import { CustomUpdateSection } from "./CustomUpdateSection";
 import { OmnitrixChromastoneSection } from "./omnitrix/OmnitrixChromastoneSection";
+import { OmnitrixDesktopSection } from "./omnitrix/OmnitrixDesktopSection";
 import { OmnitrixFeatureCard, OmnitrixFeatureIconTile } from "./omnitrix/OmnitrixFeatureCard";
 import {
   changedPages as computeChangedPages,
@@ -40,6 +41,7 @@ import { OmnitrixBrainstormSection } from "./omnitrix/OmnitrixBrainstormSection"
 import { OmnitrixJetrayLinkButton, OmnitrixJetraySection } from "./omnitrix/OmnitrixJetraySection";
 import { OmnitrixOpenDesignSection } from "./omnitrix/OmnitrixOpenDesignSection";
 import { OmnitrixTesterSection } from "./omnitrix/OmnitrixTesterSection";
+import { OmnitrixStayAwakeSection } from "./omnitrix/OmnitrixStayAwakeSection";
 import { omnitrixPageLabel, OmnitrixSettingsRail } from "./omnitrix/OmnitrixSettingsRail";
 import { OmnitrixNotchPreview, OmnitrixWatchPreview } from "./omnitrix/OmnitrixSurfacePreview";
 import {
@@ -63,12 +65,14 @@ export function OmnitrixSettingsPanel() {
   const linkedPage =
     hash === "omnitrix-updates"
       ? "updates"
-      : hash.includes("omnitrix-open-design") ||
-          hash.includes("omnitrix-brainstorm") ||
-          hash.includes("omnitrix-connections") ||
-          hash.includes("omnitrix-feature-jetray")
-        ? "connections"
-        : "overview";
+      : hash === "omnitrix-feature-desktopControl"
+        ? "features"
+        : hash.includes("omnitrix-open-design") ||
+            hash.includes("omnitrix-brainstorm") ||
+            hash.includes("omnitrix-connections") ||
+            hash.includes("omnitrix-feature-jetray")
+          ? "connections"
+          : "overview";
   const [selection, setSelection] = useState<{ hash: string; page: OmnitrixSettingsPage }>({
     hash,
     page: linkedPage,
@@ -516,14 +520,38 @@ function NotchPage({ controller }: { readonly controller: OmnitrixSettingsContro
 
 // ── Features ─────────────────────────────────────────────────────────────────────────────────────
 
+function StayAwakeFeatureCard({ controller }: { readonly controller: OmnitrixSettingsController }) {
+  const feature = getOmnitrixFeature("stayAwake");
+  return (
+    <div className="@2xl:col-span-2">
+      <FeatureCard controller={controller} feature={feature}>
+        {isFeatureEnabled(feature, controller.state) ? (
+          <OmnitrixStayAwakeSection
+            prefs={controller.state.config.modules.stayAwake}
+            onChange={(patch) =>
+              void controller.apply({ server: { modules: { stayAwake: patch } } })
+            }
+          />
+        ) : null}
+      </FeatureCard>
+    </div>
+  );
+}
+
 const FEATURE_CATEGORIES = ["workspace", "previews", "ai", "everywhere"] as const;
 
 function FeaturesPage({ controller }: { readonly controller: OmnitrixSettingsController }) {
   const features = featuresForPage("features");
   const [category, setCategory] = useState<"all" | (typeof FEATURE_CATEGORIES)[number]>("all");
   const groups = category === "all" ? FEATURE_CATEGORIES : [category];
+  const hash = useLocation({ select: (location) => location.hash });
+  // A link to one feature lands on its card, not at the top of the list.
+  const reveal = (page: HTMLDivElement | null) => {
+    if (!hash.startsWith("omnitrix-feature-")) return;
+    page?.querySelector(`[id="${hash}"]`)?.scrollIntoView({ block: "center" });
+  };
   return (
-    <div className="@container space-y-5">
+    <div ref={reveal} className="@container space-y-5">
       <PageHeader
         title="Features"
         description="Choose the workspace, chat, and model tools you want to use."
@@ -551,12 +579,17 @@ function FeaturesPage({ controller }: { readonly controller: OmnitrixSettingsCon
             </h3>
           ) : null}
           <div className={cn("grid gap-2", group !== "everywhere" && "@2xl:grid-cols-2")}>
+            {group === "workspace" ? <StayAwakeFeatureCard controller={controller} /> : null}
             {features
-              .filter((feature) => feature.group === group)
+              .filter((feature) => feature.group === group && feature.id !== "stayAwake")
               .map((feature) => (
                 <FeatureCard key={feature.id} controller={controller} feature={feature}>
                   {feature.id === "testerCore" && isFeatureEnabled(feature, controller.state) ? (
-                    <OmnitrixTesterSection />
+                    <OmnitrixTesterSection environmentId={controller.environmentId} />
+                  ) : null}
+                  {feature.id === "desktopControl" &&
+                  isFeatureEnabled(feature, controller.state) ? (
+                    <OmnitrixDesktopSection environmentId={controller.environmentId} />
                   ) : null}
                   {feature.id === "pooledUsage" ? (
                     <div className="flex flex-wrap gap-2">

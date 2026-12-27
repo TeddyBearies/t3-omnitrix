@@ -286,7 +286,7 @@ function SavedTests(props: {
     return (
       <p className="text-muted-foreground text-sm">
         {gt(
-          "Saved tests are Playwright or Maestro files that live in the project, and there are none here yet. Pick another goal, or run a command such as npm test in the next step.",
+          "Saved tests are Playwright, Maestro or Android Journey files that live in the project, and there are none here yet. Pick another goal, or run a command such as npm test in the next step.",
         )}
       </p>
     );

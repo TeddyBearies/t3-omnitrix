@@ -1,41 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="374" viewBox="0 0 960 374" role="img" aria-label="New in v0.3.3: Juryrigg, Clips, Brainstorm, Prompt Enhancer, Chromastone, projects and updates" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Helvetica,Arial,sans-serif">
-<title>New in v0.3.3: Juryrigg, Clips, Brainstorm, Prompt Enhancer, Chromastone, projects and updates</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="182" viewBox="0 0 960 182" role="img" aria-label="New in v0.3.5: Stay Awake, Desktop control, Juryrigg (early)" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Helvetica,Arial,sans-serif">
+<title>New in v0.3.5: Stay Awake, Desktop control, Juryrigg (early)</title>
 <defs><linearGradient id="card" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#121917"/><stop offset="1" stop-color="#0A0E0C"/></linearGradient>
-<clipPath id="c0"><rect x="0" y="0" width="308" height="182" rx="18"/></clipPath><radialGradient id="g0" cx="34" cy="30" r="170" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#F87171" stop-opacity="0.2"/><stop offset="1" stop-color="#F87171" stop-opacity="0"/></radialGradient>
-<clipPath id="c1"><rect x="326" y="0" width="308" height="182" rx="18"/></clipPath><radialGradient id="g1" cx="360" cy="30" r="170" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#10B981" stop-opacity="0.2"/><stop offset="1" stop-color="#10B981" stop-opacity="0"/></radialGradient>
-<clipPath id="c2"><rect x="652" y="0" width="308" height="182" rx="18"/></clipPath><radialGradient id="g2" cx="686" cy="30" r="170" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#A78BFA" stop-opacity="0.2"/><stop offset="1" stop-color="#A78BFA" stop-opacity="0"/></radialGradient>
-<clipPath id="c3"><rect x="0" y="192" width="308" height="182" rx="18"/></clipPath><radialGradient id="g3" cx="34" cy="222" r="170" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#818CF8" stop-opacity="0.2"/><stop offset="1" stop-color="#818CF8" stop-opacity="0"/></radialGradient>
-<clipPath id="c4"><rect x="326" y="192" width="308" height="182" rx="18"/></clipPath><radialGradient id="g4" cx="360" cy="222" r="170" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#EC4899" stop-opacity="0.2"/><stop offset="1" stop-color="#EC4899" stop-opacity="0"/></radialGradient>
-<clipPath id="c5"><rect x="652" y="192" width="308" height="182" rx="18"/></clipPath><radialGradient id="g5" cx="686" cy="222" r="170" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#F59E0B" stop-opacity="0.2"/><stop offset="1" stop-color="#F59E0B" stop-opacity="0"/></radialGradient>
+<clipPath id="c0"><rect x="0" y="0" width="308" height="182" rx="18"/></clipPath><radialGradient id="g0" cx="34" cy="30" r="170" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#F59E0B" stop-opacity="0.2"/><stop offset="1" stop-color="#F59E0B" stop-opacity="0"/></radialGradient>
+<clipPath id="c1"><rect x="326" y="0" width="308" height="182" rx="18"/></clipPath><radialGradient id="g1" cx="360" cy="30" r="170" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#818CF8" stop-opacity="0.2"/><stop offset="1" stop-color="#818CF8" stop-opacity="0"/></radialGradient>
+<clipPath id="c2"><rect x="652" y="0" width="308" height="182" rx="18"/></clipPath><radialGradient id="g2" cx="686" cy="30" r="170" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#F87171" stop-opacity="0.2"/><stop offset="1" stop-color="#F87171" stop-opacity="0"/></radialGradient>
 </defs>
-<rect x="0.5" y="0.5" width="307" height="181" rx="18" fill="url(#card)" stroke="#F87171" stroke-opacity="0.22"/><g clip-path="url(#c0)"><rect x="0" y="0" width="308" height="182" fill="url(#g0)"/></g>
-<rect x="20" y="20" width="44" height="44" rx="13" fill="#F87171" fill-opacity=".13" stroke="#F87171" stroke-opacity=".34"/><g transform="translate(30 30)" fill="none" stroke="#FCA5A5" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></g>
-<text x="20" y="104" font-size="17" font-weight="700" fill="#F2F5F3">Juryrigg</text>
-<text x="20" y="132" font-size="13.5" fill="#9AA69F">Opens faster, remembers each chat,</text>
-<text x="20" y="152" font-size="13.5" fill="#9AA69F">and shows where the agent clicks.</text>
-<rect x="326.5" y="0.5" width="307" height="181" rx="18" fill="url(#card)" stroke="#10B981" stroke-opacity="0.22"/><g clip-path="url(#c1)"><rect x="326" y="0" width="308" height="182" fill="url(#g1)"/></g>
-<rect x="346" y="20" width="44" height="44" rx="13" fill="#10B981" fill-opacity=".13" stroke="#10B981" stroke-opacity=".34"/><g transform="translate(356 30)" fill="none" stroke="#6EE7B7" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6"/></g>
-<text x="346" y="104" font-size="17" font-weight="700" fill="#F2F5F3">Clips</text>
-<text x="346" y="132" font-size="13.5" fill="#9AA69F">Built to keep screenshot access after</text>
-<text x="346" y="152" font-size="13.5" fill="#9AA69F">updates, and says when it is blocked.</text>
-<rect x="652.5" y="0.5" width="307" height="181" rx="18" fill="url(#card)" stroke="#A78BFA" stroke-opacity="0.22"/><g clip-path="url(#c2)"><rect x="652" y="0" width="308" height="182" fill="url(#g2)"/></g>
-<rect x="672" y="20" width="44" height="44" rx="13" fill="#A78BFA" fill-opacity=".13" stroke="#A78BFA" stroke-opacity=".34"/><g transform="translate(682 30)" fill="none" stroke="#C4B5FD" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5.9 1.2.9 2.1h5.2c0-.9.3-1.600.9-2.1A6 6 0 0 0 12 3z"/></g>
-<text x="672" y="104" font-size="17" font-weight="700" fill="#F2F5F3">Brainstorm</text>
-<text x="672" y="132" font-size="13.5" fill="#9AA69F">A tidier MagicPath board that hands</text>
-<text x="672" y="152" font-size="13.5" fill="#9AA69F">your ideas back to the chat.</text>
-<rect x="0.5" y="192.5" width="307" height="181" rx="18" fill="url(#card)" stroke="#818CF8" stroke-opacity="0.22"/><g clip-path="url(#c3)"><rect x="0" y="192" width="308" height="182" fill="url(#g3)"/></g>
-<rect x="20" y="212" width="44" height="44" rx="13" fill="#818CF8" fill-opacity=".13" stroke="#818CF8" stroke-opacity=".34"/><g transform="translate(30 222)" fill="none" stroke="#A5B4FC" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4l1.8 5.200L18 11l-5.200 1.800L11 18l-1.800-5.200L4 11l5.200-1.800z"/><path d="M18 4v4M16 6h4"/></g>
-<text x="20" y="296" font-size="17" font-weight="700" fill="#F2F5F3">Prompt Enhancer</text>
-<text x="20" y="324" font-size="13.5" fill="#9AA69F">A clearer review of the rewrite</text>
-<text x="20" y="344" font-size="13.5" fill="#9AA69F">before it replaces your prompt.</text>
-<rect x="326.5" y="192.5" width="307" height="181" rx="18" fill="url(#card)" stroke="#EC4899" stroke-opacity="0.22"/><g clip-path="url(#c4)"><rect x="326" y="192" width="308" height="182" fill="url(#g4)"/></g>
-<rect x="346" y="212" width="44" height="44" rx="13" fill="#EC4899" fill-opacity=".13" stroke="#EC4899" stroke-opacity=".34"/><g transform="translate(356 222)" fill="none" stroke="#F9A8D4" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l6 7-6 13L6 9z"/><path d="M6 9h12M12 2v20"/></g>
-<text x="346" y="296" font-size="17" font-weight="700" fill="#F2F5F3">Chromastone</text>
-<text x="346" y="324" font-size="13.5" fill="#9AA69F">New art, a saucer for Goop, and</text>
-<text x="346" y="344" font-size="13.5" fill="#9AA69F">Big Chill to sleep idle tabs.</text>
-<rect x="652.5" y="192.5" width="307" height="181" rx="18" fill="url(#card)" stroke="#F59E0B" stroke-opacity="0.22"/><g clip-path="url(#c5)"><rect x="652" y="192" width="308" height="182" fill="url(#g5)"/></g>
-<rect x="672" y="212" width="44" height="44" rx="13" fill="#F59E0B" fill-opacity=".13" stroke="#F59E0B" stroke-opacity=".34"/><g transform="translate(682 222)" fill="none" stroke="#FCD34D" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 16v-5M9.500 13.500L12 11l2.500 2.500"/></g>
-<text x="672" y="296" font-size="17" font-weight="700" fill="#F2F5F3">Projects &amp; updates</text>
-<text x="672" y="324" font-size="13.5" fill="#9AA69F">Turn chats into projects, and update</text>
-<text x="672" y="344" font-size="13.5" fill="#9AA69F">with one Omnitrix button.</text>
+<rect x="0.5" y="0.5" width="307" height="181" rx="18" fill="url(#card)" stroke="#F59E0B" stroke-opacity="0.22"/><g clip-path="url(#c0)"><rect x="0" y="0" width="308" height="182" fill="url(#g0)"/></g>
+<rect x="20" y="20" width="44" height="44" rx="13" fill="#F59E0B" fill-opacity=".13" stroke="#F59E0B" stroke-opacity=".34"/><g transform="translate(30 30)" fill="none" stroke="#FCD34D" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h13v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM17 10h1.5a2.5 2.5 0 0 1 0 5H17M8 3v3M12 3v3"/></g>
+<text x="20" y="104" font-size="17" font-weight="700" fill="#F2F5F3">Stay Awake</text>
+<text x="20" y="132" font-size="13.5" fill="#9AA69F">Keeps your computer awake while</text>
+<text x="20" y="152" font-size="13.5" fill="#9AA69F">agents work, then lets it sleep.</text>
+<rect x="326.5" y="0.5" width="307" height="181" rx="18" fill="url(#card)" stroke="#818CF8" stroke-opacity="0.22"/><g clip-path="url(#c1)"><rect x="326" y="0" width="308" height="182" fill="url(#g1)"/></g>
+<rect x="346" y="20" width="44" height="44" rx="13" fill="#818CF8" fill-opacity=".13" stroke="#818CF8" stroke-opacity=".34"/><g transform="translate(356 30)" fill="none" stroke="#A5B4FC" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4M10 8l5 3-2.2.6-1 2.1z"/></g>
+<text x="346" y="104" font-size="17" font-weight="700" fill="#F2F5F3">Desktop control</text>
+<text x="346" y="132" font-size="13.5" fill="#9AA69F">Agents can see and use desktop</text>
+<text x="346" y="152" font-size="13.5" fill="#9AA69F">apps. Off until you turn it on.</text>
+<rect x="652.5" y="0.5" width="307" height="181" rx="18" fill="url(#card)" stroke="#F87171" stroke-opacity="0.22"/><g clip-path="url(#c2)"><rect x="652" y="0" width="308" height="182" fill="url(#g2)"/></g>
+<rect x="672" y="20" width="44" height="44" rx="13" fill="#F87171" fill-opacity=".13" stroke="#F87171" stroke-opacity=".34"/><g transform="translate(682 30)" fill="none" stroke="#FCA5A5" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></g>
+<text x="672" y="104" font-size="17" font-weight="700" fill="#F2F5F3">Juryrigg · early</text>
+<text x="672" y="132" font-size="13.5" fill="#9AA69F">Now tests desktop and phone apps,</text>
+<text x="672" y="152" font-size="13.5" fill="#9AA69F">with live pictures. Rough edges.</text>
 </svg>

@@ -5,6 +5,7 @@ import {
   EnvironmentId,
   ProjectId,
   ProviderDriverKind,
+  ProviderInstanceId,
   type ServerProvider,
   type TesterCommand,
   type TesterState,
@@ -133,7 +134,14 @@ const PROVIDER: ServerProvider = {
   slashCommands: [],
   skills: [],
 };
-const PROVIDERS = new Map([["env", [PROVIDER]]]);
+const CODEX: ServerProvider = {
+  ...PROVIDER,
+  instanceId: ProviderInstanceId.make("codex"),
+  driver: ProviderDriverKind.make("codex"),
+  displayName: "Codex",
+  models: [{ slug: "codex-test", name: "Codex Test", isCustom: false, capabilities: null }],
+};
+const PROVIDERS = new Map([["env", [PROVIDER, CODEX]]]);
 vi.mock("~/state/environments", async (original) => ({
   ...(await original<typeof import("~/state/environments")>()),
   useEnvironmentProviders: () => PROVIDERS,
@@ -553,6 +561,47 @@ describe("shortcuts", () => {
   });
 });
 
+/** Chooses Codex in the picker for the AI that fixes the bugs. */
+async function pickFixer() {
+  await userEvent.click(button("The AI that fixes the bugs"));
+  await userEvent.fill(page.getByPlaceholder("Search models..."), "Codex Test");
+  await userEvent.keyboard("{Enter}");
+}
+
+describe("fixing in a loop", () => {
+  it("uses the AI you pick for the fixes, and says which one is at work", async () => {
+    using _server = freshServer();
+    useTesterPreferencesStore.getState().update("env:project", { setupDone: true });
+    await using screen = await show();
+    await userEvent.click(button(/^Rules/));
+    // There's no loop to pick for while the person decides what gets fixed.
+    await expect.element(button("The AI that fixes the bugs")).not.toBeInTheDocument();
+    await userEvent.click(page.getByRole("radio", { name: /Fix confirmed bugs/ }));
+    await pickFixer();
+    await userEvent.click(button("Done"));
+    await expect.element(screen.getByText(/Codex Test fixes the bugs/)).toBeVisible();
+    await userEvent.click(button("Start test"));
+    await expect.poll(lastAction).toMatchObject({
+      _tag: "start",
+      setup: { handoffMode: "auto-confirmed", fixModel: { instanceId: "codex" } },
+    });
+
+    const started = server.current!.state.runs[0]!;
+    const { fixModel } = started.setup;
+    const [round] = started.loops;
+    patchState({
+      runs: [
+        {
+          ...started,
+          phase: "fixing",
+          loops: [{ ...round!, fixState: "working", fixModel }],
+        },
+      ],
+    });
+    await expect.element(screen.getByText("Fixing with Codex Test")).toBeVisible();
+  });
+});
+
 describe("going through the results", () => {
   const bugs = [
     bugFixture("coupon", { title: "Coupon doesn't change the total", severity: "blocker" }),
@@ -583,6 +632,44 @@ describe("going through the results", () => {
       });
     },
   );
+
+  it("lets you pick the AI that fixes them, and go back to this thread's", async () => {
+    using _server = freshServer();
+    patchState({ runs: [withBugs] });
+    await using screen = await show(960);
+    await userEvent.click(button("Fix this"));
+    await userEvent.click(button("Skip for now"));
+    await expect.element(screen.getByText("Same as this thread")).toBeVisible();
+    await pickFixer();
+    await expect.element(screen.getByText(/This thread switches to Codex Test/)).toBeVisible();
+    await userEvent.click(button("Fix only"));
+    expect(lastAction()).toMatchObject({
+      fixModel: { instanceId: "codex", model: "codex-test" },
+    });
+
+    await userEvent.click(button("Fix this"));
+    await userEvent.click(button("Skip for now"));
+    await pickFixer();
+    await userEvent.click(button("Same as this thread"));
+    await userEvent.click(button("Fix only"));
+    expect(lastAction()).toMatchObject({ fixModel: null });
+  });
+
+  it("says why automatic fixing left a bug alone", async () => {
+    using _server = freshServer();
+    const unsure = runFixture({
+      outcome: "findings",
+      tickets: [bugFixture("maybe", { confidence: "suspected" })],
+    });
+    patchState({ runs: [unsure] });
+    await using screen = await show(360);
+    await expect.element(screen.getByText("Worth a look")).toBeVisible();
+    await expect.element(screen.getByText(/Not fixed automatically/)).not.toBeInTheDocument();
+    patchState({
+      runs: [{ ...unsure, setup: { ...unsure.setup, handoffMode: "auto-confirmed" } }],
+    });
+    await expect.element(screen.getByText(/Not fixed automatically/)).toBeVisible();
+  });
 
   it("keeps what you decided about each bug after switching chats", async () => {
     using _server = freshServer();

@@ -4,12 +4,15 @@ import type {
   TesterRun,
   TesterStep,
 } from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useGT } from "gt-react";
 import { EyeIcon, EyeOffIcon } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
 
 import { ServerBrowserSurface, type ServerBrowserHandle } from "~/browser/ServerBrowserSurface";
 import { Button } from "~/components/ui/button";
+import { useTesterMemory } from "~/state/testerMemory";
+import { DeviceStreamView } from "~/components/device/DeviceStreamView";
 import { AgentPointer } from "./AgentPointer";
 import { JuryriggDial } from "./Juryrigg";
 import { Segments } from "./parts";
@@ -48,7 +51,8 @@ export function TesterLiveStage(props: TesterLiveStageProps) {
   const live = tabId !== null;
   const shownStep = selectedStep ?? run.steps.at(-1) ?? null;
   // The bar above already names the check being run, so its opening step isn't repeated here.
-  const activity = !selectedStep && run.phase === "running" ? (run.activity ?? null) : null;
+  const pointing = run.phase === "running" || run.activity?.kind === "help";
+  const activity = !selectedStep && pointing ? (run.activity ?? null) : null;
   const caption = activity?.label ?? shownStep?.title ?? run.phaseDetail;
   const captionIsNews =
     selectedStep !== null || activity !== null || caption !== checkProgress(run).current?.title;
@@ -63,6 +67,21 @@ export function TesterLiveStage(props: TesterLiveStageProps) {
     side === "before"
       ? (evidence?.beforeBase64 ?? evidence?.afterBase64)
       : (evidence?.afterBase64 ?? evidence?.beforeBase64);
+  // Phones have no browser tab: T3's own device viewer shows them.
+  const { surfaceKind, deviceId, deviceHostId } = run.setup;
+  const phone =
+    !selectedStep &&
+    isRunActive(run) &&
+    (surfaceKind === "ios" || surfaceKind === "android") &&
+    deviceId &&
+    deviceHostId
+      ? { platform: surfaceKind, deviceId, hostId: deviceHostId }
+      : null;
+  const memory = useTesterMemory(scopedThreadKey(props.threadRef));
+  const pictured =
+    !selectedStep && isRunActive(run) && memory.picture?.runId === run.id
+      ? memory.picture.data
+      : null;
   const hasMarkers = Boolean(
     shownStep?.targetRect ?? shownStep?.searchAreaRect ?? shownStep?.logicalPoint,
   );
@@ -116,6 +135,24 @@ export function TesterLiveStage(props: TesterLiveStageProps) {
               }
             />
           </div>
+        ) : phone ? (
+          <div className="relative size-full">
+            <DeviceStreamView
+              environmentId={props.threadRef.environmentId}
+              platform={phone.platform}
+              deviceId={phone.deviceId}
+              hostId={phone.hostId}
+              visible={props.visible}
+              viewId="tester"
+            />
+          </div>
+        ) : pictured ? (
+          <img
+            // A desktop window arrives as PNG, a browser picture as JPEG.
+            src={`data:image/${pictured.startsWith("iVBOR") ? "png" : "jpeg"};base64,${pictured}`}
+            alt={gt("The app being tested")}
+            className="max-h-full max-w-full rounded-md border border-border object-contain"
+          />
         ) : (
           <RunProgress run={run} selectedStep={selectedStep} />
         )}
@@ -212,9 +249,13 @@ function RunProgress(props: { readonly run: TesterRun; readonly selectedStep: Te
                 count: failed,
                 tester: run.capabilities.providerLabel,
               })
-            : gt("{tester} has no live view, so progress shows here.", {
-                tester: run.capabilities.providerLabel,
-              })}
+            : run.setup.provider === "playwright" &&
+                (run.setup.providerOptions.playwrightMode ?? run.setup.playwrightMode) !==
+                  "watch-live"
+              ? gt("To watch the test browser, choose One at a time under Tester.")
+              : gt("{tester} has no live view, so progress shows here.", {
+                  tester: run.capabilities.providerLabel,
+                })}
         </p>
       ) : null}
     </div>

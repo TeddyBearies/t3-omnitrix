@@ -199,6 +199,7 @@ export type OmnitrixFeatureIcon =
   | "palette"
   | "brain"
   | "zap"
+  | "coffee"
   /** The Chromastone extension's own logo, not a line icon. */
   | "chromastone";
 
@@ -279,6 +280,8 @@ export type OmnitrixFeatureId =
   | "pooledUsage"
   | "openDesign"
   | "brainstorm"
+  | "desktopControl"
+  | "stayAwake"
   | "jetray"
   | "chromastone";
 
@@ -643,6 +646,27 @@ export const OMNITRIX_FEATURES: ReadonlyArray<OmnitrixFeature> = [
     options: [],
   },
   {
+    id: "stayAwake",
+    name: "Stay Awake",
+    description:
+      "Keeps your Mac or Windows PC awake while agents work, during calls, or for as long as you ask, and lets it sleep when the battery is low.",
+    page: "features",
+    group: "workspace",
+    icon: "coffee",
+    keywords: [
+      "sleep",
+      "caffeinate",
+      "keepresso",
+      "amphetamine",
+      "lid",
+      "closed",
+      "battery",
+      "timer",
+    ],
+    enabled: moduleBinding("stayAwake", "enabled"),
+    options: [],
+  },
+  {
     id: "clipboard",
     name: "Clipboard history",
     description: "Also collect items you copy. Drops are saved separately to shared Clips.",
@@ -780,7 +804,32 @@ export const OMNITRIX_FEATURES: ReadonlyArray<OmnitrixFeature> = [
       "loop",
     ],
     enabled: moduleBinding("appTester", "enabled"),
-    options: [],
+    options: [
+      {
+        kind: "switch",
+        id: "testerAgentTests",
+        section: "Agents",
+        label: "Agents can start tests",
+        description:
+          "A thread's agent can test the app it's building. Subscription models start right away and use your plan's limits. Models billed to an API account always ask you first.",
+        keywords: ["agent", "automatic", "cost", "subscription", "api"],
+        binding: moduleBinding("appTester", "agentTests"),
+      },
+      {
+        kind: "choice",
+        id: "testerKeepRecordings",
+        section: "Storage",
+        label: "Keep pictures from tests",
+        description: "Results and bugs stay either way. Older pictures go when a test starts.",
+        keywords: ["recordings", "screenshots", "storage", "delete", "retention"],
+        choices: [
+          { value: "all", label: "Last 20 runs", hint: "Per thread" },
+          { value: "month", label: "30 days" },
+          { value: "week", label: "7 days" },
+        ],
+        binding: moduleBinding("appTester", "keepRecordings") as FeatureBinding<string>,
+      },
+    ],
   },
   {
     id: "testerLiveView",
@@ -795,6 +844,41 @@ export const OMNITRIX_FEATURES: ReadonlyArray<OmnitrixFeature> = [
     enabled: moduleBinding("appTester", "desktopLiveView"),
     keywords: ["electron", "tauri", "desktop", "tester", "live"],
     options: [],
+  },
+  {
+    id: "desktopControl",
+    name: "Desktop control",
+    description:
+      "Let every agent use apps on this computer in the background. Ask for the previewer to watch and stop them.",
+    page: "features",
+    group: "previews",
+    icon: "preview",
+    privacy:
+      "Agents in Full access can read and control app windows and see your screen. Omnitrix, password managers and System Settings are refused.",
+    keywords: ["desktop", "computer", "screen", "cua", "mac", "windows", "apps", "agent"],
+    enabled: moduleBinding("desktopControl", "enabled"),
+    options: [
+      {
+        kind: "switch",
+        id: "desktopOwnScreen",
+        section: "Agents",
+        label: "Give agents their own screen",
+        description:
+          "Mac only. Windows an agent works in move to a virtual screen and come back afterwards, so your screen stays as it is.",
+        keywords: ["virtual", "display", "background", "space", "screen"],
+        binding: moduleBinding("desktopControl", "ownScreen"),
+      },
+      {
+        kind: "switch",
+        id: "desktopReplaceProviderTools",
+        section: "Agents",
+        label: "Use this instead of Codex's computer use",
+        description:
+          "In new T3 chats, Codex gets this tool in place of its own Computer Use plugin, so every agent behaves the same. Codex outside T3 is not changed.",
+        keywords: ["codex", "computer use", "plugin", "replace"],
+        binding: moduleBinding("desktopControl", "replaceProviderTools"),
+      },
+    ],
   },
   {
     id: "promptEnhancer",
@@ -1081,8 +1165,9 @@ export const OMNITRIX_PRESETS: ReadonlyArray<OmnitrixPreset> = [
 ];
 
 /**
- * Feature switches a preset sets. Presets never touch clipboard history (privacy) or system-wide
- * shortcuts (they can collide with other apps); those stay a personal choice.
+ * Feature switches a preset sets. Presets never touch clipboard history (privacy), system-wide
+ * shortcuts (they can collide with other apps) or Stay Awake (it changes how the Mac sleeps); those
+ * stay a personal choice.
  */
 const PRESET_FEATURES: ReadonlyArray<OmnitrixFeatureId> = [
   "watch",
@@ -1099,6 +1184,12 @@ const PRESET_FEATURES: ReadonlyArray<OmnitrixFeatureId> = [
   "openDesign",
   "brainstorm",
 ];
+
+/** No preset turns these on, so that stays the user's own choice; Plain T3 turns them off. */
+const OPT_IN_FEATURES: ReadonlyArray<OmnitrixFeatureId> = ["desktopControl"];
+
+const presetFeatures = (preset: OmnitrixPresetChoice) =>
+  preset === "vanilla" ? [...PRESET_FEATURES, ...OPT_IN_FEATURES] : PRESET_FEATURES;
 
 function presetValue(
   preset: OmnitrixPresetChoice,
@@ -1129,7 +1220,7 @@ export function presetPatch(
   context: OmnitrixFeatureContext = UNKNOWN_FEATURE_CONTEXT,
 ): OmnitrixFeaturePatch {
   const definition = OMNITRIX_PRESETS.find((entry) => entry.id === preset);
-  const writes = PRESET_FEATURES.map((id) => {
+  const writes = presetFeatures(preset).map((id) => {
     const binding = getOmnitrixFeature(id).enabled;
     return binding ? binding.write(presetValue(preset, id, context)) : {};
   });
@@ -1144,7 +1235,7 @@ export function matchingPreset(
   context: OmnitrixFeatureContext = UNKNOWN_FEATURE_CONTEXT,
 ): OmnitrixPresetChoice | null {
   for (const preset of OMNITRIX_PRESETS) {
-    const all = PRESET_FEATURES.every((id) => {
+    const all = presetFeatures(preset.id).every((id) => {
       const feature = getOmnitrixFeature(id);
       return isFeatureEnabled(feature, state) === presetValue(preset.id, id, context);
     });
